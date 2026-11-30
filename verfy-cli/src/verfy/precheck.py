@@ -802,7 +802,54 @@ def _on_allow_list(url: str, ctx: _Ctx) -> bool:
     return bool(parts) and any(host_match(pat, parts[0]) for pat in ctx.p["network"]["allow"])
 
 
-def check_url(url: str, ctx: _Ctx) -> list[dict]:
+def _path_glob(pattern: str, path: str) -> bool:
+    """``*`` matches any run of characters, ``/`` included; everything else matches itself."""
+    return re.fullmatch("".join(".*" if c == "*" else re.escape(c) for c in pattern), path, re.S) is not None
+
+
+def check_endpoints(host: str, rest: str, method: str | None, net: dict) -> list[dict]:
+    """``network.endpoints`` (0.36.0): for a host listed there, only the methods and paths it allows, as
+    ``{"host": "api.github.com", "allow": ["GET /repos/*", "POST /repos/*/issues"], "then": "ask"}``. Every entry whose
+    host matches must allow the request. A method Verfy cannot tell matches only ``*``."""
+    path = rest.split("#", 1)[0].split("?", 1)[0] or "/"
+    m = (method or "").upper()
+    for ep in net.get("endpoints") or []:
+        if not isinstance(ep, dict) or not isinstance(ep.get("host"), str) or not host_match(ep["host"], host):
+            continue
+        allow = [a for a in ep.get("allow") or [] if isinstance(a, str)]
+        ok = False
+        for a in allow:
+            am, _, ap = a.strip().partition(" ")
+            if (am == "*" or (m and am.upper() == m)) and _path_glob(ap.strip() or "/*", path):
+                ok = True
+                break
+        if not ok:
+            then = ep.get("then") if ep.get("then") in ("ask", "deny") else "ask"
+            what = f"{m} {path}" if m else f"a request to {path} (its method is not known)"
+            return [_f("VFY-NET-002", then, f"`{what}` on `{host}` is not one of the endpoints the policy allows ({', '.join(allow)[:200] or 'none'}).")]
+    return []
+
+
+def shell_method(cmd: str) -> str | None:
+    """The HTTP method a curl or wget command uses, as far as its flags show; None when the command is neither."""
+    m = re.search(r"(?:^|\s)(?:-X|--request)(?:\s+|=)?['\"]?([A-Za-z]+)", cmd)
+    if m:
+        return m.group(1).upper()
+    m = re.search(r"--method[= ]['\"]?([A-Za-z]+)", cmd)
+    if m:
+        return m.group(1).upper()
+    if re.search(r"(?:^|\s)(?:-d|--data(?:-raw|-binary|-urlencode)?|-F|--form|--json|--post-data|--post-file)(?:\s|=|$)", cmd):
+        return "POST"
+    if re.search(r"(?:^|\s)(?:-T|--upload-file)(?:\s|=)", cmd):
+        return "PUT"
+    if re.search(r"(?:^|\s)(?:-I|--head)(?:\s|$)", cmd):
+        return "HEAD"
+    if re.search(r"(?:^|[\s;&|(])(?:curl|wget)(?:\.exe)?(?:\s|$)", cmd):
+        return "GET"
+    return None
+
+
+def check_url(url: str, ctx: _Ctx, method: str | None = None) -> list[dict]:
     out: list[dict] = []
     parts = _url_parts(url)
     if not parts:
@@ -824,6 +871,7 @@ def check_url(url: str, ctx: _Ctx) -> list[dict]:
             v = net.get("unknown", "ask")
             if v in ("ask", "deny"):
                 out.append(_f("VFY-NET-002", v, f"`{host}` is not on the network allow list."))
+    out.extend(check_endpoints(host, rest, method, net))
     if ":" in userinfo:
         out.append(_f("VFY-NET-003", "deny", "The URL carries a username and password."))
     for k, v in re.findall(r"[?&]([^=&#]+)=([^&#]*)", rest):
@@ -1042,8 +1090,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True) -> tuple[list[dict], bo
         if rx(pat, flags).search(cmd):
             out.append(_f(rule, verdict, msg))
     if network:
+        method = shell_method(cmd)
         for u in _urls(cmd):
-            out.extend(check_url(u, ctx))
+            out.extend(check_url(u, ctx, method))
     plain = _substituted(cmd)
     if again and plain != cmd:
         more, net = check_shell(plain, ctx, False)
@@ -1285,8 +1334,9 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                         touchy = True
         urls = [v for k, v in args.items() if str(k).lower() in PATTERNS["url_keys"] and isinstance(v, str)]
         if kind in ("network", "message"):
+            given = next((v for k, v in args.items() if str(k).lower() == "method" and isinstance(v, str)), None)
             for v in urls:
-                out.extend(check_url(v, ctx))
+                out.extend(check_url(v, ctx, given or "GET"))
         for path_, text in flatten_strings(args):
             for s in scan_secrets(text):
                 if s["severity"] == "high" and (network or kind in ("network", "message", "payment")):

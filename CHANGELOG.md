@@ -2,6 +2,14 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.36.0 (2026-11-30)
+
+A receipt for what came of each call, not only for the decision, and network limits down to the method and path.
+
+- **Result receipts.** Claude Code's PostToolUse hook (`verfy hook post-tool-use`, which `verfy setup --write` now adds) writes a second receipt for every call the PreToolUse hook let through: the same action and decision, and an outcome with `ok` or `error`, the salted hash of the tool's response, how long the call took, and `of`, the id of the decision's receipt. A blocked call gets none, because it never ran. It never blocks and prints nothing. Format: [docs/spec/receipt.md](docs/spec/receipt.md). Verfy Cloud takes the two new outcome fields; run `verfy setup --write` again to add the hook.
+- **Network endpoints.** `network.endpoints` narrows a host to the methods and paths it lists, such as `{"host": "api.github.com", "allow": ["GET /repos/*", "POST /repos/*/issues"], "then": "deny"}`. The method comes from a fetch tool's `method` argument and from curl and wget flags; a method Verfy cannot tell matches only `*`. A cloned policy may add entries, and every matching entry must allow a request. The JavaScript engine does the same, checked against shared cases.
+- What of the 30 November list is not built, and why, is in [docs/SECURITY_LIMITATIONS.md](docs/SECURITY_LIMITATIONS.md).
+
 ## 0.35.0 (2026-11-30)
 
 The parts of the trust layer that 0.34.0 left out: whose agent it is, what each agent may do, whether anything got past Verfy, and evidence checked by someone other than Verfy.

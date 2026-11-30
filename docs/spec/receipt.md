@@ -49,6 +49,8 @@ to the receipt before it, so a ledger cannot be edited, cut or reordered without
 | `decision.approved_by` | who approved an `ask` (at most 100 characters) |
 | `outcome.status` | `ok`, `error`, `blocked` (a rule denied it; it never ran), `declined` (nobody approved it; it never ran), `pending` or `asked` |
 | `outcome.result_sha256` | the salted hash of the result, or `null` |
+| `outcome.of` | optional (0.36.0): in a result receipt, the `id` of the receipt of the decision it completes |
+| `outcome.duration_ms` | optional (0.36.0): how long the call took, in whole milliseconds, at most a day |
 | `tool_sha256` | for MCP tools: the hash of the tool's definition when it ran, else `null` |
 | `kid` | `atl_` and the first 16 hex characters of SHA-256 of the 32-byte public key |
 | `sig` | Ed25519 over the canonical JSON of every other field, base64url |
@@ -84,3 +86,12 @@ readable only by its owner.
 
 The Python recorder keeps both in `~/.verfy` (`VERFY_HOME`), the Node.js recorder in `~/.verfy/node`
 (`VERFY_NODE_HOME`). The two use different locks, so they must not write the same ledger at the same time.
+
+## Result receipts (0.36.0)
+
+A hook that runs before a call can only record the decision, with `outcome.status` `pending` or `asked`. When the agent
+reports what came of the call (Claude Code's PostToolUse), Verfy appends a second receipt for the same call: the same
+`action` (so the same `args_sha256`) and `decision`, and an `outcome` with `status` `ok` or `error`, the salted hash of
+the tool's response in `result_sha256`, `of` (the id of the first receipt) and `duration_ms`. A checker pairs the two by
+`of`. A call that was blocked never ran, so it has no result receipt; a pending receipt without a result means the
+call's result was not reported (an older hook, an agent without such an event, or a call that never finished).

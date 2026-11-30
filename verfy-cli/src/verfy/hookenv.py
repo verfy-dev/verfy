@@ -10,6 +10,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from ._util import real_file, verfy_home
 from .fileio import atomic_write
@@ -110,9 +111,52 @@ def _hook_fail_mode() -> str:
 
 
 
+def record_result(payload: Any, home: Path | None = None) -> dict | None:
+    """Claude Code's PostToolUse: one more receipt for a call the PreToolUse hook let through, with what came of it.
+    Nothing is written for a call the PreToolUse hook did not see (hook.take_call); the decision was recorded then."""
+    import time
+
+    from . import hook as hooks
+    from .receipts import salted_digest
+    if not isinstance(payload, dict) or not isinstance(payload.get("tool_name"), str):
+        return None
+    home = home or verfy_home()
+    kp = home / "key.json"
+    if not kp.exists():
+        return None
+    pre = hooks.take_call(home, payload)
+    if not pre or not isinstance(pre.get("of"), str):
+        return None
+    actions = hooks.action_from_payload(payload)
+    action = actions[0] if isinstance(actions, list) else actions
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    policy = _hook_policy(cwd)
+    resp = payload.get("tool_response")
+    outcome = {"status": "error" if hooks.response_failed(payload) else "ok",
+               "result_sha256": salted_digest(resp, Key.load(kp).hash_salt()) if resp is not None else None,
+               "of": pre["of"], "duration_ms": max(0, min(86_400_000, int((time.time() - float(pre.get("t", time.time()))) * 1000)))}
+    decision = {"verdict": pre.get("verdict", "allow"), "kind": pre.get("kind", "other"),
+                "findings": [{"rule": r} for r in pre.get("rules") or [] if isinstance(r, str)]}
+    return _hook_record(action=action, decision=decision, session=str(payload.get("session_id") or ""), policy=policy, outcome=outcome)
+
+
+def run_post_tool_use() -> int:
+    """``verfy hook post-tool-use``: never blocks and prints nothing; the call has already run."""
+    from . import hook as hooks
+    try:
+        raw = hooks.read_input(sys.stdin)
+        if len(raw) <= hooks.MAX_STDIN:
+            record_result(json.loads(raw))
+    except Exception:  # noqa: BLE001 - a result that cannot be recorded must not disturb the agent
+        pass
+    return 0
+
+
 def run(event: str) -> int | None:
     """``verfy hook EVENT`` for an agent; None when EVENT is not an agent's hook, so the full CLI answers."""
     from . import hook as hooks
+    if event == "post-tool-use":
+        return run_post_tool_use()
     if event not in hooks.AGENTS:
         return None
     agent = {"pre-tool-use": None, "cursor": "cursor", "prompt": None}.get(event, event)  # the prompt guard names its agent itself
