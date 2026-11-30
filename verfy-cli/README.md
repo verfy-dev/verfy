@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.35.0
+    rev: cli-v0.36.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.35.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.36.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -718,12 +718,15 @@ JSON merged over `src/verfy/data/default_policy.json`. Precedence: `--policy FIL
   "fail_mode": "ask",
   "tools": {"deny": ["github/delete_*"], "ask": ["merge_pull_request"]},
   "agents": {"codex": {"kinds": {"ask": ["shell"]}}, "ci-*": {"tools": {"deny": ["github/*"]}, "kinds": {"deny": ["payment"]}}},
-  "network": {"allow": ["github.com", "*.python.org"], "unknown": "ask"},
+  "network": {"allow": ["github.com", "*.python.org"], "unknown": "ask",
+              "endpoints": [{"host": "api.github.com", "allow": ["GET /repos/*", "POST /repos/*/issues"], "then": "ask"}]},
   "rules": [{"id": "no-prod-db", "pattern": "prod-db", "verdict": "deny", "message": "Production is off-limits."}],
   "lock": {"on_new": "ask"},
   "receipts": {"include_args": false}
 }
 ```
+
+`network.endpoints` (0.36.0) narrows a host to the methods and paths it lists: `"METHOD /path"`, `*` for any method, `*` in a path for anything. Every entry whose host matches must allow the request; otherwise its `then` applies (VFY-NET-002). The method comes from a fetch tool's `method` argument (GET when there is none) and from curl and wget flags (`-X`, `--request`, `-d`, `--json`, `-T`, `-I`, `--method`, `--post-data`); a command whose method Verfy cannot tell matches only `*`.
 
 `agents` (0.35.0) adds limits for some agents only, by the name the hook, gateway, SDK or ACS Guardian signs as (`claude-code`, `cursor`, `codex`, `acs:<id>`, a recorder's name), or a `*` pattern: `tools` lists tool names, `kinds` what Verfy reads a call as (`shell`, `sql`, `payment`, `file_read`, `file_write`, `file_delete`, `network`, `message`, `other`). They only add limits, also to a trusted tool, and a cloned `verfy.policy.json` may add them too. SDK rules take `"agent"` the same way: `{"agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "then": "ask"}`.
 

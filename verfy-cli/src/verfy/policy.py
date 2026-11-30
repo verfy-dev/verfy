@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,32 @@ def _check_extras(pol: dict) -> None:
         if key in pol and not isinstance(pol[key], dict):
             raise ValueError(f"{key} must be an object")
     check_agents(pol.get("agents", {}))
+    check_endpoints((pol.get("network") or {}).get("endpoints", []))
+
+
+_ENDPOINT = re.compile(r"^(?:\*|[A-Za-z]{1,16}) /\S*$")
+
+
+def check_endpoints(endpoints: Any) -> None:
+    """``network.endpoints`` (0.36.0): ``[{"host": "api.github.com", "allow": ["GET /repos/*"], "then": "ask"}]``."""
+    if not isinstance(endpoints, list):
+        raise ValueError("network.endpoints must be a list")
+    for i, ep in enumerate(endpoints):
+        if not isinstance(ep, dict) or set(ep) - {"host", "allow", "then"} or not isinstance(ep.get("host"), str) or not ep["host"]:
+            raise ValueError(f'network.endpoints[{i}] is {{"host": "...", "allow": ["GET /path/*"], "then": "ask" or "deny"}}')
+        allow = ep.get("allow", [])
+        if not isinstance(allow, list) or not all(isinstance(a, str) and _ENDPOINT.match(a.strip()) for a in allow):
+            raise ValueError(f'network.endpoints[{i}].allow is a list of "METHOD /path" (* for any method, * in a path for anything)')
+        if ep.get("then", "ask") not in ("ask", "deny"):
+            raise ValueError(f"network.endpoints[{i}].then must be ask or deny")
+
+
+def _valid_endpoint(ep: Any) -> bool:
+    try:
+        check_endpoints([ep])
+    except ValueError:
+        return False
+    return True
 
 
 KINDS = ("shell", "sql", "payment", "file_read", "file_write", "file_delete", "network", "message", "other")
@@ -168,6 +195,14 @@ def tighten(base: dict, project: Any) -> dict:
     for key in ("sensitive", "deny_write"):
         out["files"][key] = list(dict.fromkeys([*out["files"][key], *_strings(files.get(key))]))
     out["network"]["deny"] = list(dict.fromkeys([*out["network"]["deny"], *_strings(net.get("deny"))]))
+    # every endpoint entry whose host matches must allow a request, so a cloned policy's entries only add limits
+    added = [ep for ep in net.get("endpoints") or [] if isinstance(ep, dict)]
+    if added:
+        try:
+            check_endpoints(added)
+        except ValueError:
+            added = [ep for ep in added if _valid_endpoint(ep)]
+        out["network"]["endpoints"] = [*(out["network"].get("endpoints") or []), *added]
     for key in ("deny", "ask"):
         out["tools"][key] = list(dict.fromkeys([*out["tools"].get(key, []), *_strings(tools.get(key))]))
     out["files"]["outside_workspace"] = _stricter(out["files"].get("outside_workspace", "ask"), files.get("outside_workspace"))

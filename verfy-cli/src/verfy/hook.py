@@ -49,6 +49,7 @@ from ._util import redact_output, scan_secrets
 from .precheck import check
 
 PRE_TOOL_COMMAND = "verfy hook pre-tool-use"
+POST_TOOL_COMMAND = "verfy hook post-tool-use"
 CURSOR_COMMAND = "verfy hook cursor"
 CURSOR_EVENTS = ("beforeShellExecution", "beforeMCPExecution", "beforeReadFile", "preToolUse", "beforeSubmitPrompt", "postToolUse")
 # hooks.json entry per event: the hooks that decide fail closed; the prompt guard and the output filter must not stop
@@ -520,17 +521,89 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
             read = sessions.outside_text(action, decision, policy)
             if read:
                 sessions.mark(home, tracked, read)
-    findings, receipts = [], []
+    findings, receipts, written = [], [], []
     for action, decision in checked:
         receipt = None
         if record is not None:
             receipt = record(action=action, decision=decision, session=session, policy=policy, outcome={"status": status, "result_sha256": None})
+        written += [receipt] if isinstance(receipt, dict) else []
         if decision["verdict"] != "allow":
             findings += decision["findings"]
             receipts += [receipt] if receipt else []
+    if home is not None and verdict != "deny" and written and to_action is action_from_payload:
+        # Claude Code: the PostToolUse hook finds this call again and records what came of it (record_result)
+        remember_call(home, payload, {"of": written[0]["id"], "verdict": verdict, "kind": checked[0][1].get("kind", "other"),
+                                      "rules": sorted({f["rule"] for _, d in checked for f in d["findings"]})})
     if verdict == "allow":
         return None
     return _output(verdict, _reason({"verdict": verdict, "findings": findings}, receipts))
+
+
+# ---------------------------------------------------------------- what came of a call (Claude Code's PostToolUse, 0.36.0)
+#
+# The PreToolUse receipt records the decision before the call ran. When the call ran, Claude Code sends PostToolUse
+# with the tool's response; ``verfy hook post-tool-use`` then writes one more receipt for the same call: the same
+# action and decision, and an outcome with the salted hash of the response, ok or error, how long it took, and
+# ``of``, the id of the PreToolUse receipt it completes. Calls are matched by Claude Code's tool_use_id, or else by the
+# session, the tool and its input; they wait in ``~/.verfy/calls.json`` for at most six hours.
+
+CALLS_FILE = "calls.json"
+CALLS_KEPT = 500
+CALLS_TTL = 6 * 3600
+
+
+def call_key(payload: dict) -> str:
+    from .canonical import digest
+    tid = payload.get("tool_use_id")
+    if isinstance(tid, str) and tid:
+        return "id:" + tid[:200]
+    return digest({"s": str(payload.get("session_id") or ""), "t": payload.get("tool_name"), "i": payload.get("tool_input")})
+
+
+def _calls(home: Path, change: Callable[[dict], Any]) -> Any:
+    """Read, change and write the calls waiting for their result, under a lock. Never raises: a result that cannot be
+    linked is only a missing receipt, and the decision itself was already recorded."""
+    import time
+
+    from .fileio import FileLock, atomic_write
+    path = home / CALLS_FILE
+    try:
+        with FileLock(path, timeout=2.0):
+            try:
+                data = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            data = {k: v for k, v in (data if isinstance(data, dict) else {}).items()
+                    if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and time.time() - v["t"] < CALLS_TTL}
+            out = change(data)
+            if len(data) > CALLS_KEPT:
+                data = dict(sorted(data.items(), key=lambda kv: kv[1]["t"])[-CALLS_KEPT:])
+            atomic_write(path, json.dumps(data, separators=(",", ":")), durable=False)
+            return out
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def remember_call(home: Path, payload: dict, entry: dict) -> None:
+    import time
+    key = call_key(payload)
+    _calls(home, lambda data: data.__setitem__(key, {**entry, "t": time.time()}))
+
+
+def take_call(home: Path, payload: dict) -> dict | None:
+    key = call_key(payload)
+    return _calls(home, lambda data: data.pop(key, None))
+
+
+def response_failed(payload: dict) -> bool:
+    """Whether the tool's response says it failed: Claude Code's PostToolUseFailure event, or an error, an interrupted
+    command or ``is_error`` in the response."""
+    if payload.get("hook_event_name") == "PostToolUseFailure":
+        return True
+    resp = payload.get("tool_response")
+    if not isinstance(resp, dict):
+        return False
+    return resp.get("is_error") is True or resp.get("interrupted") is True or (isinstance(resp.get("error"), str) and bool(resp["error"]))
 
 
 def fail_safe(message: str, mode: str = "ask") -> dict:
@@ -749,10 +822,12 @@ WINDSURF_EVENTS = ("pre_run_command", "pre_read_code", "pre_write_code", "pre_mc
 
 
 def with_claude_hooks(settings: dict) -> tuple[dict, bool]:
-    """Claude Code: the PreToolUse hook, and UserPromptSubmit, which stops a prompt that holds a secret."""
+    """Claude Code: the PreToolUse hook, UserPromptSubmit, which stops a prompt that holds a secret, and PostToolUse,
+    which records what came of each call (0.36.0)."""
     out, a = with_hook(settings)
     out, b = with_hook(out, event="UserPromptSubmit", entry={"hooks": [{"type": "command", "command": PROMPT_COMMAND, "timeout": 10}]})
-    return out, a or b
+    out, c = with_hook(out, event="PostToolUse", entry={"matcher": "*", "hooks": [{"type": "command", "command": POST_TOOL_COMMAND, "timeout": 10}]})
+    return out, a or b or c
 
 
 def with_codex_hook(config: dict) -> tuple[dict, bool]:

@@ -909,7 +909,45 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return !!parts && ctx.p.network.allow.some(function (p) { return hostMatch(p, parts.host); });
   }
 
-  function checkUrl(url, ctx) {
+  // network.endpoints (0.36.0), as check_endpoints, shell_method and _path_glob in precheck.py
+  function pathGlob(pattern, path) {
+    var src = pattern.split("").map(function (c) { return c === "*" ? ".*" : c.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&"); }).join("");
+    return new RegExp("^(?:" + src + ")$", "s").test(path);
+  }
+  function checkEndpoints(host, rest, method, net) {
+    var path = rest.split("#")[0].split("?")[0] || "/";
+    var m = (method || "").toUpperCase();
+    var eps = Array.isArray(net.endpoints) ? net.endpoints : [];
+    for (var i = 0; i < eps.length; i++) {
+      var ep = eps[i];
+      if (!isObj(ep) || typeof ep.host !== "string" || !hostMatch(ep.host, host)) continue;
+      var allow = (Array.isArray(ep.allow) ? ep.allow : []).filter(function (a) { return typeof a === "string"; });
+      var ok = allow.some(function (a) {
+        var t = a.trim(), sp = t.indexOf(" ");
+        var am = sp < 0 ? t : t.slice(0, sp), ap = sp < 0 ? "" : t.slice(sp + 1).trim();
+        return (am === "*" || (m !== "" && am.toUpperCase() === m)) && pathGlob(ap || "/*", path);
+      });
+      if (!ok) {
+        var then = ep.then === "ask" || ep.then === "deny" ? ep.then : "ask";
+        var what = m ? m + " " + path : "a request to " + path + " (its method is not known)";
+        return [F("VFY-NET-002", then, "`" + what + "` on `" + host + "` is not one of the endpoints the policy allows (" + (allow.join(", ").slice(0, 200) || "none") + ").")];
+      }
+    }
+    return [];
+  }
+  function shellMethod(cmd) {
+    var m = /(?:^|\s)(?:-X|--request)(?:\s+|=)?['"]?([A-Za-z]+)/.exec(cmd);
+    if (m) return m[1].toUpperCase();
+    m = /--method[= ]['"]?([A-Za-z]+)/.exec(cmd);
+    if (m) return m[1].toUpperCase();
+    if (/(?:^|\s)(?:-d|--data(?:-raw|-binary|-urlencode)?|-F|--form|--json|--post-data|--post-file)(?:\s|=|$)/.test(cmd)) return "POST";
+    if (/(?:^|\s)(?:-T|--upload-file)(?:\s|=)/.test(cmd)) return "PUT";
+    if (/(?:^|\s)(?:-I|--head)(?:\s|$)/.test(cmd)) return "HEAD";
+    if (/(?:^|[\s;&|(])(?:curl|wget)(?:\.exe)?(?:\s|$)/.test(cmd)) return "GET";
+    return null;
+  }
+
+  function checkUrl(url, ctx, method) {
     var out = [];
     var parts = urlParts(url);
     if (!parts) return out;
@@ -926,6 +964,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var v = net.unknown || "ask";
       if (v === "ask" || v === "deny") out.push(F("VFY-NET-002", v, "`" + host + "` is not on the network allow list."));
     }
+    out = out.concat(checkEndpoints(host, rest, method, net));
     if (userinfo.indexOf(":") >= 0) out.push(F("VFY-NET-003", "deny", "The URL carries a username and password."));
     var qr = /[?&]([^=&#]+)=([^&#]*)/g, qm;
     while ((qm = qr.exec(rest)) !== null) {
@@ -1091,7 +1130,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (out.some(function (f) { return f.rule === r[0]; })) return;
       if (rx(r[2], r[3]).test(cmd)) out.push(F(r[0], r[1], r[4]));
     });
-    if (network) urls(cmd).forEach(function (u) { out = out.concat(checkUrl(u, ctx)); });
+    if (network) {
+      var method = shellMethod(cmd);
+      urls(cmd).forEach(function (u) { out = out.concat(checkUrl(u, ctx, method)); });
+    }
     var plain = substituted(cmd);
     if (again && plain !== cmd) {
       var more = checkShell(plain, ctx, false);
@@ -1349,7 +1391,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
       var urls = argKeys.filter(function (k) { return has(PATTERNS.url_keys, k.toLowerCase()) && typeof args[k] === "string"; }).map(function (k) { return args[k]; });
       if (kind === "network" || kind === "message") {
-        urls.forEach(function (u) { out = out.concat(checkUrl(u, ctx)); });
+        var given = null;
+        argKeys.forEach(function (k) { if (given === null && k.toLowerCase() === "method" && typeof args[k] === "string") given = args[k]; });
+        urls.forEach(function (u) { out = out.concat(checkUrl(u, ctx, given || "GET")); });
       }
       flattenStrings(args).forEach(function (pt) {
         scanSecrets(pt[1]).forEach(function (s) {

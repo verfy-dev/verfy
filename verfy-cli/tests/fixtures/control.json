@@ -1641,6 +1641,302 @@
      }
     ]
    }
+  },
+  {
+   "name": "endpoints: a GET the policy allows",
+   "action": {
+    "tool": "fetch_url",
+    "arguments": {
+     "url": "https://api.github.com/repos/a/b"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "network",
+    "findings": []
+   }
+  },
+  {
+   "name": "endpoints: a method the policy does not allow",
+   "action": {
+    "tool": "http_request",
+    "arguments": {
+     "url": "https://api.github.com/repos/a/b",
+     "method": "delete"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "network",
+    "findings": [
+     {
+      "rule": "VFY-NET-002",
+      "verdict": "deny",
+      "message": "`DELETE /repos/a/b` on `api.github.com` is not one of the endpoints the policy allows (GET /repos/*, POST /repos/*/issues)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoints: curl -X DELETE",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "curl -X DELETE https://api.github.com/repos/a/b"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-NET-002",
+      "verdict": "deny",
+      "message": "`DELETE /repos/a/b` on `api.github.com` is not one of the endpoints the policy allows (GET /repos/*, POST /repos/*/issues)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoints: curl -d is a POST to an allowed path",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "curl -d '{\"title\":\"x\"}' https://api.github.com/repos/a/b/issues"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "shell",
+    "findings": []
+   }
+  },
+  {
+   "name": "endpoints: a path outside the allowed ones",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "curl https://api.github.com/user/keys"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-NET-002",
+      "verdict": "deny",
+      "message": "`GET /user/keys` on `api.github.com` is not one of the endpoints the policy allows (GET /repos/*, POST /repos/*/issues)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoints: a method Verfy cannot tell",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "http https://api.stripe.com/v1/charges"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SH-029",
+      "verdict": "ask",
+      "message": "Calls a payment API directly."
+     },
+     {
+      "rule": "VFY-NET-002",
+      "verdict": "ask",
+      "message": "`a request to /v1/charges (its method is not known)` on `api.stripe.com` is not one of the endpoints the policy allows (GET /v1/*)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoints: another host is not limited",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "curl -X POST https://example.com/anything"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [],
+     "deny": [],
+     "unknown": "ask",
+     "endpoints": [
+      {
+       "host": "api.github.com",
+       "allow": [
+        "GET /repos/*",
+        "POST /repos/*/issues"
+       ],
+       "then": "deny"
+      },
+      {
+       "host": "*.stripe.com",
+       "allow": [
+        "GET /v1/*"
+       ]
+      }
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "shell",
+    "findings": []
+   }
   }
  ]
 }

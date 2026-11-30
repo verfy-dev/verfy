@@ -2895,7 +2895,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_setup)
 
     p = sub.add_parser("hook", help="the hook an agent runs before each tool call (pre-tool-use is Claude Code's), or `hook install`")
-    p.add_argument("event", choices=[*hooks.AGENTS, "install"])
+    p.add_argument("event", choices=[*hooks.AGENTS, "post-tool-use", "install"])
     which = p.add_mutually_exclusive_group()
     which.add_argument("--cursor", action="store_true", help="install Cursor's hook into ~/.cursor/hooks.json")
     which.add_argument("--codex", action="store_true", help="install Codex CLI's hook into ~/.codex/hooks.json")
