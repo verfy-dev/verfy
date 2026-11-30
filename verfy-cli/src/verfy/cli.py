@@ -935,6 +935,53 @@ def cmd_log_watch(args) -> int:
     return 0
 
 
+def cmd_log_cosign(args) -> int:
+    from . import cosign, tlog
+    if not home_file("key.json").exists():
+        raise SystemExit("verfy log cosign: this machine has no key yet; run verfy init")
+    log = _log_client(args)
+    try:
+        head = log.watch()
+        keys_doc = tlog._get(log.transport, tlog.key_url_for(log.url))
+        log_vkey = ((keys_doc or {}).get("checkpoint") or {}).get("vkey") if isinstance(keys_doc, dict) else None
+        if not log_vkey:
+            raise cosign.CosignError("the log's site publishes no checkpoint key")
+        note = cosign.fetch_text(log.url + "/checkpoint")
+        res = cosign.cosign_log(home=verfy_home(), key=Key.load(home_file("key.json")), log_vkey=log_vkey,
+                                checkpoint_note=note, head=head, name=args.name)
+    except (tlog.LogError, cosign.CosignError, OSError) as e:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+        else:
+            print(f"{c('FAILED', '31;1')}  {e}")
+        return 1
+    if args.json:
+        print(json.dumps({"ok": True, **res}, indent=2))
+        return 0
+    print(f"{c('COSIGNED', '32;1')}  {res['origin']} at {res['tree_size']} receipts, after checking it only grew.")
+    print(f"  saved     {res['file']}")
+    print(f"  witness   {res['vkey']}")
+    print("  Anyone with that verifier key can check it: verfy log cosigned FILE --witness KEY")
+    return 0
+
+
+def cmd_log_cosigned(args) -> int:
+    from datetime import datetime, timezone
+
+    from . import cosign
+    try:
+        res = cosign.check_cosignature(Path(args.file).read_text("utf-8"), args.witness)
+    except (cosign.CosignError, OSError) as e:
+        print(f"{c('FAILED', '31;1')}  {e}")
+        return 1
+    if res["ok"]:
+        when = datetime.fromtimestamp(res["time"], timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        print(f"{c('VERIFIED', '32;1')}  {res['witness']} saw {res['origin']} at {res['tree_size']} receipts on {when}.")
+        return 0
+    print(f"{c('FAILED', '31;1')}  " + "; ".join(res["problems"]))
+    return 1
+
+
 def cmd_incident_export(args) -> int:
     from . import incident, tlog
     if not home_file("key.json").exists():
@@ -2699,10 +2746,17 @@ def build_parser() -> argparse.ArgumentParser:
     x.set_defaults(fn=cmd_log_prove)
     x2 = lg.add_parser("watch", help="check the newest signed head extends every head this machine saw before")
     x2.set_defaults(fn=cmd_log_watch)
-    for y in (x, x2):
+    x3 = lg.add_parser("cosign", help="be an independent witness: check the log, then cosign its checkpoint (C2SP tlog-cosignature)")
+    x3.add_argument("--name", help="this witness's name (default verfy-witness/<your key id>)")
+    x3.set_defaults(fn=cmd_log_cosign)
+    for y in (x, x2, x3):
         y.add_argument("--url", default="https://verfy.dev/api/v1/log", help="the log (default: %(default)s)")
         y.add_argument("--key", help="Verfy's witness public key (base64url); default: read it from the log's site")
         y.add_argument("--json", action="store_true")
+    x4 = lg.add_parser("cosigned", help="check a witness's cosignature on a checkpoint, offline")
+    x4.add_argument("file", help="the cosigned checkpoint (what verfy log cosign wrote)")
+    x4.add_argument("--witness", required=True, help="the witness's verifier key (name+id+key, as verfy log cosign printed it)")
+    x4.set_defaults(fn=cmd_log_cosigned)
 
     p = sub.add_parser("incident", help="one file with the evidence for a stretch of an agent's work, and checking it")
     ic = p.add_subparsers(dest="incident_cmd", metavar="action")

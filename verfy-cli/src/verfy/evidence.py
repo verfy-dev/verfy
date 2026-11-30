@@ -40,6 +40,20 @@ FRAMEWORKS: dict[str, dict] = {
         ("Art. 12", "Record-keeping", "Automatic, tamper-evident logs of the agent's tool calls over its lifetime."),
         ("Art. 14", "Human oversight", "Rules that ask stop the agent until a person decides; `verfy stop` interrupts every agent."),
         ("Art. 26(6)", "Deployers keep the logs", "The ledger stays on your computers and in Verfy Cloud if you use it; keep it at least six months.")]},
+    "nist-ai-rmf": {"name": "NIST AI Risk Management Framework 1.0 (AI 100-1)", "controls": [
+        ("GOVERN 1.4", "Risk management through transparent policies and controls", "One readable policy decides each agent tool call before it runs; its hash is in every receipt."),
+        ("GOVERN 6.1", "Policies for risks from third-party entities", "Third-party MCP servers are pinned (verfy.lock) and a changed tool is blocked until a person approves it."),
+        ("MEASURE 2.7", "Security and resilience evaluated and documented", "Denied and asked calls and the rules behind them, counted in this report from signed receipts."),
+        ("MANAGE 2.4", "Mechanisms to disengage or deactivate AI systems", "`verfy stop` halts every agent on a computer, or a team's devices from Verfy Cloud, until a person resumes them."),
+        ("MANAGE 4.1", "Post-deployment monitoring", "Every checked call is a receipt; `verfy coverage` shows calls that never reached Verfy.")]},
+    "owasp-asi": {"name": "OWASP Top 10 for Agentic Applications (2026)", "controls": [
+        ("ASI01", "Agent Goal Hijack", "After outside text reaches a session, risky actions need a person; a session that tried something blocked is held."),
+        ("ASI02", "Tool Misuse and Exploitation", "Each tool call is checked against the rules before it runs; limits per action, per agent and per day."),
+        ("ASI03", "Identity and Privilege Abuse", "Agents have their own keys and certificates; hand-overs can only narrow what the next agent may do; per-agent policy limits."),
+        ("ASI04", "Agentic Supply Chain", "MCP tool definitions are pinned; packages run through npx and similar are asked about the first time."),
+        ("ASI05", "Unexpected Code Execution", "Shell commands are parsed and the scripts they start are read before they run."),
+        ("ASI09", "Human-Agent Trust Exploitation", "Approvals can require a passkey bound to the exact arguments, and two people."),
+        ("ASI10", "Rogue Agents", "Signed, chained receipts of every checked call, `verfy stop`, and `verfy coverage` for calls outside Verfy.")]},
 }
 
 

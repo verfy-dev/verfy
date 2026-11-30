@@ -6,9 +6,11 @@ A rule names which actions it covers and what happens to them::
     {"id": "refund-day", "kind": "payment", "amount": "amount", "daily": 2000, "then": "deny"}
     {"id": "no-drop", "action": "drop_table", "then": "deny"}
     {"system": "prod-*", "kind": "delete", "then": "ask"}
+    {"agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "then": "ask"}
 
 * ``kind``, ``system`` and ``action`` select actions; each is a name, a ``*`` pattern or a list of them. A rule
-  without any of them covers every action.
+  without any of them covers every action. ``agent`` (0.35.0) selects the agents a rule is for, by the name the
+  recorder signs as, so one agent may pay up to 50 and another up to 500.
 * ``amount`` is the dotted path of a number in the arguments ("amount", "payment.total"). ``over`` covers an action
   whose amount is above it; ``daily`` an action that would take today's total (UTC) above it. An action a rule with
   a limit covers but whose amount is missing or not a number counts as over the limit: a guard fails closed.
@@ -36,7 +38,7 @@ from .fileio import FileLock, atomic_write
 THEN = ("ask", "deny")
 SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-_FIELDS = {"id", "kind", "system", "action", "amount", "over", "daily", "then", "message"}
+_FIELDS = {"id", "kind", "system", "action", "agent", "amount", "over", "daily", "then", "message"}
 
 
 class RuleError(ValueError):
@@ -62,7 +64,7 @@ def normalize(rule: Any) -> dict:
         raise RuleError(f"rule {rule.get('id', '?')}: unknown field(s) {', '.join(sorted(extra))}")
     if rule.get("then") not in THEN:
         raise RuleError(f"rule {rule.get('id', '?')}: then must be ask or deny")
-    for key in ("kind", "system", "action"):
+    for key in ("kind", "system", "action", "agent"):
         _names(rule, key)
     for key in ("over", "daily"):
         v = rule.get(key)
@@ -153,7 +155,8 @@ def evaluate(rules: list[dict], *, action: str, system: str, kind: str, args: An
     findings: list[dict] = []
     amounts: dict[str, float] = {}
     for r in rules:
-        if not (_matches(_names(r, "kind"), kind) and _matches(_names(r, "system"), system) and _matches(_names(r, "action"), action)):
+        if not (_matches(_names(r, "kind"), kind) and _matches(_names(r, "system"), system) and _matches(_names(r, "action"), action)
+                and _matches(_names(r, "agent"), agent)):
             continue
         hit, why = True, None
         if "amount" in r:

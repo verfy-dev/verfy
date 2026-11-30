@@ -23,6 +23,16 @@ def _person(what: str) -> bool:
     return False
 
 
+def _seconds(text: str) -> int:
+    """``900``, ``15m``, ``2h`` or ``1d`` as seconds."""
+    t = str(text).strip().lower()
+    mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(t[-1:], None)
+    try:
+        return int(t[:-1]) * mult if mult else int(t)
+    except ValueError:
+        raise SystemExit(f"verfy: {text!r} is not a time such as 900, 15m or 2h") from None
+
+
 def _user_policy_file() -> Path:
     return _cli().home_file("policy.json")
 
@@ -434,8 +444,58 @@ def cmd_agent(args) -> int:
         for p in res["problems"]:
             print("  " + p)
         return 0 if res["ok"] else 1
+    if args.action == "token-verify":
+        from datetime import datetime, timezone
+        raw = args.name or ""
+        text = Path(raw).read_text("utf-8").strip() if raw and len(raw) < 1024 and Path(raw).is_file() else raw
+        if not args.owner:
+            print("verfy agent token-verify: --owner names the owner's key (base64url or did:key)", file=sys.stderr)
+            return 2
+        owner_pub = identity.public_from_did(args.owner) if args.owner.startswith("did:key:") else public_from(args.owner)
+        revs = [json.loads(Path(f).read_text("utf-8")) for f in args.revocation or []]
+        res = identity.verify_agent_jwt(text, owner_pub, audience=args.aud, revocations=revs)
+        cl = res["claims"]
+        until = datetime.fromtimestamp(cl["exp"], timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if isinstance(cl.get("exp"), int) else "?"
+        print(("VERIFIED" if res["ok"] else "FAILED") + f"  agent {cl.get('agent')} ({cl.get('sub')}), owner {cl.get('iss')}, until {until}"
+              + (f", scope {cl['scope']}" if cl.get("scope") else ""))
+        for p in res["problems"]:
+            print("  " + p)
+        return 0 if res["ok"] else 1
     owner = cli.get_key(None)
+    if args.action == "did" and not args.name:
+        print(f"owner  {identity.did_key(owner.public)}")
+        print(f"jwk    {json.dumps(identity.jwk(owner.public))}")
+        return 0
+    if not args.name:
+        print(f"usage: verfy agent {args.action} NAME", file=sys.stderr)
+        return 2
     folder = d / args.name
+    if args.action in ("did", "token"):
+        from .receipts import unb64u
+        try:
+            cert = json.loads((folder / "cert.json").read_text("utf-8"))
+        except OSError:
+            print(f"verfy: no agent {args.name}; make it with verfy agent create {args.name}", file=sys.stderr)
+            return 1
+        if args.action == "did":
+            print(f"agent  {identity.did_key(unb64u(cert['agent_public']))}  ({args.name})")
+            print(f"owner  {identity.did_key(owner.public)}")
+            print(f"jwk    {json.dumps(identity.jwk(owner.public))}  (a service checks agent tokens with this key)")
+            return 0
+        if (folder / "revoked.json").exists():
+            print(f"verfy: {args.name} is revoked; it gets no token.", file=sys.stderr)
+            return 1
+        if not _person("verfy agent token"):
+            return 1
+        ttl = _seconds(args.ttl)
+        try:
+            jwt = identity.agent_jwt(owner, cert, ttl=ttl, scope=args.scope, audience=args.aud)
+        except ValueError as e:
+            print(f"verfy agent token: {e}", file=sys.stderr)
+            return 1
+        sys.stdout.write(jwt + "\n")
+        print(f"[verfy] a JWT (EdDSA) for {args.name}, good for {ttl} s; check it with verfy agent token-verify TOKEN --owner {identity.did_key(owner.public)}", file=sys.stderr)
+        return 0
     if args.action == "revoke":
         cert = json.loads((folder / "cert.json").read_text("utf-8"))
         identity.save_json(folder / "revoked.json", identity.revoke(owner, cert, args.reason or ""))
@@ -454,6 +514,86 @@ def cmd_agent(args) -> int:
     print(f"  key   {folder / 'key.json'}  (Recorder(key=...) signs with it; keep it private)")
     print(f"  cert  {folder / 'cert.json'}  (share it; verfy agent verify {folder / 'cert.json'} --owner {owner.to_json(False)['public']})")
     return 0
+
+
+def cmd_coverage(args) -> int:
+    from . import coverage
+    from .receipts import read_ledger
+    cli = _cli()
+    led = cli.home_file("ledger.jsonl")
+    receipts = read_ledger(led) if led.exists() else []
+    rep = coverage.report(coverage.claude_sessions(Path(args.root) if args.root else None, days=args.days), receipts)
+    if args.json:
+        print(json.dumps(rep, indent=2))
+        return 1 if rep["missed"] else 0
+    if not rep["receipts_seen"]:
+        print("No receipts on this computer yet, so there is nothing to compare with. Run verfy setup --write first.")
+        return 1
+    if not rep["sessions"]:
+        print(f"No Claude Code tool calls in the last {args.days} days since Verfy's first receipt here.")
+        return 0
+    print(f"{rep['calls']} tool calls in {len(rep['sessions'])} Claude Code sessions in the last {args.days} days; "
+          f"{rep['missed']} of them have no Verfy receipt.")
+    for row in rep["sessions"]:
+        if row["state"] == "guarded" and not args.all:
+            continue
+        print(f"  {row['state']:9} {row['calls']:6} calls {row['receipts']:6} receipts  {row['first']}  {row['cwd'] or ''}")
+    if rep["missed"]:
+        print("Those calls ran without Verfy. In that folder, check verfy setup and verfy posture (a hook switched off, or never added).")
+    else:
+        print("Every session since Verfy's first receipt here had a receipt for each call.")
+    return 1 if rep["missed"] else 0
+
+
+def cmd_facts(args) -> int:
+    import re as _re
+
+    from . import witness
+    from .canonical import digest
+    from .cosign import fetch_text
+    site = args.site.rstrip("/")
+    if not site.startswith("https://") and not _re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?$", site):
+        print("verfy facts: the site must use https", file=sys.stderr)
+        return 2
+    try:
+        if args.file:
+            data = json.loads(Path(args.file).read_text("utf-8"))
+        elif args.server and _re.fullmatch(r"[a-z0-9-]{1,80}", args.server):
+            data = json.loads(fetch_text(f"{site}/servers/{args.server}/facts.json"))
+        else:
+            print("usage: verfy facts SERVER (an id from verfy.dev/servers), or --file FILE", file=sys.stderr)
+            return 2
+        keys = witness.keys_from(json.loads(fetch_text(f"{site}/.well-known/verfy-witness.json")))
+    except (OSError, ValueError) as e:
+        print(f"verfy facts: {e}", file=sys.stderr)
+        return 1
+    facts = {k: v for k, v in data.items() if k != "witness"} if isinstance(data, dict) else {}
+    stmt = data.get("witness") if isinstance(data, dict) else None
+    problems = []
+    if not isinstance(stmt, dict):
+        problems.append("the facts carry no witness statement")
+    else:
+        pub = keys.get(str(stmt.get("kid")))
+        if pub is None:
+            problems.append(f"no published key {stmt.get('kid')}")
+        elif not witness.verify_statement(stmt, pub):
+            problems.append("Verfy's signature on the facts does not check out")
+        if stmt.get("type") != "registry_facts" or stmt.get("server") != facts.get("server"):
+            problems.append("the statement is about something else")
+        if stmt.get("facts_sha256") != digest(facts):
+            problems.append("the facts were changed after Verfy signed them")
+    if args.save and not problems:
+        Path(args.save).write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+    if args.json:
+        print(json.dumps({"ok": not problems, "problems": problems, "facts": facts, "witness": stmt}, indent=2))
+        return 0 if not problems else 1
+    versions = facts.get("versions") if isinstance(facts.get("versions"), list) else []
+    print(("VERIFIED" if not problems else "FAILED") + f"  {facts.get('server')} ({facts.get('ecosystem')} {facts.get('package')}): "
+          f"{len(versions)} releases, {len(facts.get('advisories') or [])} advisories"
+          + (f", signed {stmt.get('issued_at')} by {stmt.get('kid')}" if isinstance(stmt, dict) else ""))
+    for p in problems:
+        print("  " + p)
+    return 0 if not problems else 1
 
 
 def cmd_claim(args) -> int:
@@ -650,7 +790,7 @@ def register(sub, pol) -> None:
     p.add_argument("--ledger")
     p.set_defaults(fn=cmd_disclose)
     p = sub.add_parser("evidence", help="a zip for an auditor: receipts mapped to SOC 2, ISO/IEC 42001, AIUC-1 and EU AI Act controls")
-    p.add_argument("--framework", default="all", help="all, or a comma list of soc2, iso42001, aiuc1, eu-ai-act")
+    p.add_argument("--framework", default="all", help="all, or a comma list of soc2, iso42001, aiuc1, eu-ai-act, nist-ai-rmf, owasp-asi")
     p.add_argument("--since")
     p.add_argument("--until")
     p.add_argument("--out")
@@ -675,14 +815,33 @@ def register(sub, pol) -> None:
     p.add_argument("--ledger")
     p.set_defaults(fn=cmd_dispute)
     p = sub.add_parser("agent", help="keys for each agent, certified by your key, so receipts show whose agent acted")
-    p.add_argument("action", choices=["create", "list", "revoke", "verify"])
-    p.add_argument("name", nargs="?", help="the agent's name (verify: the cert.json file)")
+    p.add_argument("action", choices=["create", "list", "revoke", "verify", "did", "token", "token-verify"],
+                   help="did: the agent's and owner's did:key; token: a short-lived JWT for the agent; token-verify: check one")
+    p.add_argument("name", nargs="?", help="the agent's name (verify: the cert.json file; token-verify: the token or a file with it)")
     p.add_argument("--days", type=int, default=365)
     p.add_argument("--reason")
-    p.add_argument("--owner", help="verify: the owner's public key")
+    p.add_argument("--owner", help="verify, token-verify: the owner's public key (base64url or did:key)")
     p.add_argument("--ledger", help="verify: the agent's ledger too")
     p.add_argument("--revocation", action="append")
+    p.add_argument("--ttl", default="1h", help="token: how long it is good for (60 s to 1 day; default 1h)")
+    p.add_argument("--scope", action="append", help="token: a scope word for the service that reads it (repeat for more)")
+    p.add_argument("--aud", help="token: the service it is for; token-verify: the audience to require")
     p.set_defaults(fn=cmd_agent)
+
+    p = sub.add_parser("coverage", help="tool calls Claude Code made on this computer that Verfy never saw (a hook that was off)")
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--all", action="store_true", help="also list sessions where every call had a receipt")
+    p.add_argument("--root", help="where the transcripts are (default ~/.claude/projects)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_coverage)
+
+    p = sub.add_parser("facts", help="the trust registry's signed facts about one MCP server, checked with Verfy's published key")
+    p.add_argument("server", nargs="?", help="the server's id on verfy.dev/servers (for example airtable)")
+    p.add_argument("--file", help="check a facts file saved before, instead of fetching")
+    p.add_argument("--save", help="also write the facts and their signature to this file")
+    p.add_argument("--site", default="https://verfy.dev")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_facts)
     p = sub.add_parser("mandate", help="check a payment against an AP2 mandate or x402 payment requirements")
     p.add_argument("action", choices=["check"])
     p.add_argument("file")

@@ -116,6 +116,29 @@ def _check_extras(pol: dict) -> None:
     for key in ("stop", "breakglass"):
         if key in pol and not isinstance(pol[key], dict):
             raise ValueError(f"{key} must be an object")
+    check_agents(pol.get("agents", {}))
+
+
+KINDS = ("shell", "sql", "payment", "file_read", "file_write", "file_delete", "network", "message", "other")
+
+
+def check_agents(agents: Any) -> None:
+    """``"agents": {"name or * pattern": {"tools": {"deny": [...], "ask": [...]}, "kinds": {"deny": [...], "ask": [...]}}}``:
+    stricter lists for some agents only (0.35.0). Read where used and left out of the default policy."""
+    if not isinstance(agents, dict):
+        raise ValueError("agents must map an agent name or * pattern to its limits")
+    for name, scope in agents.items():
+        if not isinstance(scope, dict) or set(scope) - {"tools", "kinds"}:
+            raise ValueError(f'agents.{name} takes "tools" and "kinds"')
+        for part in ("tools", "kinds"):
+            lists = scope.get(part, {})
+            if not isinstance(lists, dict) or set(lists) - {"deny", "ask"}:
+                raise ValueError(f'agents.{name}.{part} must be {{"deny": [...], "ask": [...]}}')
+            for verdict, values in lists.items():
+                if not isinstance(values, list) or not all(isinstance(x, str) and x for x in values):
+                    raise ValueError(f"agents.{name}.{part}.{verdict} must be a list of names")
+                if part == "kinds" and set(values) - set(KINDS):
+                    raise ValueError(f"agents.{name}.kinds.{verdict}: kinds are {', '.join(KINDS)}")
 
 
 # "hooks" asks where an agent can put the question to a person (its hooks) and leaves the MCP gateway alone
@@ -189,6 +212,20 @@ def tighten(base: dict, project: Any) -> dict:
         v = pay.get(key)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and (out["payments"].get(key) is None or v < out["payments"][key]):
             out["payments"][key] = v
+    agents = part("agents")
+    if agents:  # more limits for an agent: always stricter, so a cloned policy may add them
+        mine = copy.deepcopy(out.get("agents") or {})
+        for name, scope in agents.items():
+            if not isinstance(name, str) or not isinstance(scope, dict):
+                continue
+            for p in ("tools", "kinds"):
+                src = scope.get(p) if isinstance(scope.get(p), dict) else {}
+                for verdict in ("deny", "ask"):
+                    add = [x for x in _strings(src.get(verdict)) if p == "tools" or x in KINDS]
+                    if add:
+                        lists = mine.setdefault(name, {}).setdefault(p, {})
+                        lists[verdict] = list(dict.fromkeys([*lists.get(verdict, []), *add]))
+        out["agents"] = mine
     rules = project.get("rules")
     if isinstance(rules, list):
         out["rules"] = [*out.get("rules", []), *[r for r in rules if isinstance(r, dict) and isinstance(r.get("pattern"), str) and r.get("verdict", "ask") in ("ask", "deny")]]

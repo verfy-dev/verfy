@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.34.0
+    rev: cli-v0.35.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.34.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.35.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -424,6 +424,8 @@ Verfy Cloud adds every receipt it accepts to one public, append-only Merkle tree
 ```bash
 verfy log prove sha256:…            # or a receipt file: Verfy's signed log holds this receipt, at this position
 verfy log watch                     # the newest signed head only added to the heads this machine saw before
+verfy log cosign                    # then sign it as an independent witness (C2SP tlog-cosignature)
+verfy log cosigned FILE --witness KEY   # anyone checks a witness's cosignature, offline
 ```
 
 A head published earlier binds Verfy: it cannot later drop, change or reorder a receipt it accepted without a check failing. The format: [docs/spec/log.md](../docs/spec/log.md).
@@ -663,6 +665,11 @@ JavaScript, tested against the same vectors.
 ```bash
 verfy agent create buyer-bot      # its own key, certified by yours: receipts prove whose agent acted
 verfy agent verify ~/.verfy/agents/buyer-bot/cert.json --owner OWNER_KEY --ledger ~/.verfy/agents/buyer-bot/ledger.jsonl
+verfy agent did buyer-bot         # its did:key and yours, and your key as a JWK
+verfy agent token buyer-bot --ttl 15m --scope refund --aud https://shop.example   # a JWT (EdDSA) any JWT library checks
+verfy agent token-verify TOKEN --owner did:key:z6Mk...
+verfy coverage                    # Claude Code tool calls on this computer that never reached Verfy
+verfy facts airtable              # the trust registry's facts about a server, checked with Verfy's published key
 verfy mandate check cart.json --amount 42.50 --currency USD --payee shop   # AP2 mandates, x402 payment requirements
 verfy mandate check cart.json --amount 42.50 --key merchant.jwk               # also the merchant's or user's signature inside
 verfy claim build dispute.json                  # one signed file for an insurer or arbitrator (open attribution rules)
@@ -710,12 +717,15 @@ JSON merged over `src/verfy/data/default_policy.json`. Precedence: `--policy FIL
   "on_ask": "deny",
   "fail_mode": "ask",
   "tools": {"deny": ["github/delete_*"], "ask": ["merge_pull_request"]},
+  "agents": {"codex": {"kinds": {"ask": ["shell"]}}, "ci-*": {"tools": {"deny": ["github/*"]}, "kinds": {"deny": ["payment"]}}},
   "network": {"allow": ["github.com", "*.python.org"], "unknown": "ask"},
   "rules": [{"id": "no-prod-db", "pattern": "prod-db", "verdict": "deny", "message": "Production is off-limits."}],
   "lock": {"on_new": "ask"},
   "receipts": {"include_args": false}
 }
 ```
+
+`agents` (0.35.0) adds limits for some agents only, by the name the hook, gateway, SDK or ACS Guardian signs as (`claude-code`, `cursor`, `codex`, `acs:<id>`, a recorder's name), or a `*` pattern: `tools` lists tool names, `kinds` what Verfy reads a call as (`shell`, `sql`, `payment`, `file_read`, `file_write`, `file_delete`, `network`, `message`, `other`). They only add limits, also to a trusted tool, and a cloned `verfy.policy.json` may add them too. SDK rules take `"agent"` the same way: `{"agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "then": "ask"}`.
 
 ## Receipt format (`verfy.receipt/1`)
 
