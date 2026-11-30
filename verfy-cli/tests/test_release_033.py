@@ -1,4 +1,4 @@
-"""0.33.0: Verfy's open responsibility rules, verfy claim, signatures inside AP2 mandates."""
+"""0.33.0: Verfy's open attribution rules (named responsibility rules in 0.33.0), verfy claim, signatures inside AP2 mandates."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from verfy import claim, dispute, ed25519, liability, mandate  # noqa: E402
+from verfy import attribution as liability, claim, dispute, ed25519, mandate  # noqa: E402
 from verfy.canonical import canonical_bytes  # noqa: E402
 from verfy.receipts import Key, read_ledger, receipt_hash  # noqa: E402
 from verfy.recorder import Recorder  # noqa: E402
@@ -43,7 +43,7 @@ class LiabilityTests(unittest.TestCase):
         for (finding, pk, tool), want in cases.items():
             d = liability.decide(finding, passkey_ok=pk, tool_changed=tool)
             self.assertEqual((d["rule"], d["party"]), want, finding)
-            self.assertEqual(d["v"], "verfy.liability/1")
+            self.assertEqual(d["v"], "verfy.attribution/1")
 
     def test_unchecked_tool_is_said_out_loud(self):
         self.assertIn("open", liability.decide("policy_allowed"))
@@ -76,23 +76,23 @@ class ClaimTests(unittest.TestCase):
     def test_build_and_verify(self):
         c = claim.build(self.doc, self.receipts, self.rec.key, verdict=self.verdict())
         self.assertTrue(c["ledger"]["receipt_in_ledger"])
-        self.assertEqual(c["liability"]["party"], liability.decide(self.doc["finding"])["party"])
+        self.assertEqual(c["attribution"]["party"], liability.decide(self.doc["finding"])["party"])
         res = claim.verify(json.loads(json.dumps(c)))
         self.assertTrue(res["ok"], res["problems"])
 
     def test_changed_claim_fails(self):
         c = claim.build(self.doc, self.receipts, self.rec.key)
-        c["liability"]["party"] = "approver"
+        c["attribution"]["party"] = "approver"
         self.assertFalse(claim.verify(c)["ok"])
 
     def test_forged_rule_with_valid_signature_fails(self):
         c = claim.build(self.doc, self.receipts, self.rec.key)
         body = {k: v for k, v in c.items() if k != "sig"}
-        body["liability"] = {**body["liability"], "rule": "R5", "party": "approver"}
+        body["attribution"] = {**body["attribution"], "rule": "R5", "party": "approver"}
         forged = {**body, "sig": b64u(ed25519.sign(self.rec.key.secret, canonical_bytes(body)))}
         res = claim.verify(forged)
         self.assertFalse(res["ok"])
-        self.assertTrue(any("responsibility rule" in p for p in res["problems"]))
+        self.assertTrue(any("attribution rule" in p for p in res["problems"]))
 
     def test_verdict_for_another_dispute_is_refused(self):
         with self.assertRaises(ValueError):

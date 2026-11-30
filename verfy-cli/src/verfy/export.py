@@ -2,6 +2,9 @@
 
 * ``ocsf``: OCSF 1.3.0 API Activity events (class_uid 6003), one JSON object per line, for a SIEM. Not signed; each
   event carries the Verfy receipt id and hash, so it can be checked against the signed ledger.
+* ``otel``: one OpenTelemetry OTLP/JSON logs request, a log record per receipt, for an OpenTelemetry Collector or any
+  backend that takes OTLP (``verfy export --format otel --to http://localhost:4318/v1/logs`` sends it). Not signed
+  either; each record carries the receipt id and hash.
 * ``acta``: receipts in the envelope of the IETF draft "Acta Signed Receipts" (draft-farley-acta-signed-receipts-04):
   ``{"payload": {...}, "signature": {"alg": "EdDSA", "kid", "sig"}}``, the payload canonicalized with JCS (RFC 8785)
   and signed with Ed25519 directly.
@@ -73,6 +76,77 @@ def ocsf(receipts: list[dict], version: str, host: str | None = None) -> list[di
         }
         out.append(ev)
     return out
+
+
+# ---------------------------------------------------------------- OpenTelemetry (OTLP/JSON logs)
+
+SEVERITY = {"allow": (9, "INFO"), "ask": (13, "WARN"), "deny": (17, "ERROR")}
+
+
+def _ns(ts: str) -> str:
+    """RFC 3339 as Unix nanoseconds, written as a string as OTLP/JSON writes 64-bit integers."""
+    t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    return str(int(t.timestamp()) * 1_000_000_000 + t.microsecond * 1000)
+
+
+def _value(v: Any) -> dict:
+    if isinstance(v, bool):
+        return {"boolValue": v}
+    if isinstance(v, int):
+        return {"intValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    if isinstance(v, (list, tuple)):
+        return {"arrayValue": {"values": [_value(x) for x in v]}}
+    return {"stringValue": str(v)}
+
+
+def _attrs(pairs: list[tuple[str, Any]]) -> list[dict]:
+    return [{"key": k, "value": _value(v)} for k, v in pairs if v is not None and v != ""]
+
+
+def otel(receipts: list[dict], version: str, host: str | None = None) -> dict:
+    """The ledger as one OTLP/JSON logs request (the body of ``POST /v1/logs``): one log record per receipt, named with
+    OpenTelemetry's GenAI attributes where they exist (``gen_ai.operation.name`` ``execute_tool``, ``gen_ai.tool.name``,
+    ``gen_ai.agent.name``, ``session.id``) and ``verfy.*`` for the rest. Severity: allow INFO, ask WARN, deny ERROR. Not
+    signed; each record carries the receipt's id and hash, so it can be checked against the signed ledger."""
+    host = host or platform.node() or "localhost"
+    records = []
+    for r in receipts:
+        a, d, o = r.get("action") or {}, r.get("decision") or {}, r.get("outcome") or {}
+        verdict = d.get("verdict", "allow")
+        number, text = SEVERITY.get(verdict, (17, "ERROR"))
+        records.append({
+            "timeUnixNano": _ns(r["issued_at"]),
+            "observedTimeUnixNano": _ns(r["issued_at"]),
+            "severityNumber": number,
+            "severityText": text,
+            "eventName": "verfy.receipt",
+            "body": {"stringValue": f"{_name(r)}: {verdict}" + (f" ({', '.join(d.get('rules', []))})" if d.get("rules") else "") + f", {o.get('status', '')}"},
+            "attributes": _attrs([
+                ("gen_ai.operation.name", "execute_tool"),
+                ("gen_ai.tool.name", a.get("tool")),
+                ("gen_ai.agent.name", r.get("agent")),
+                ("session.id", r.get("session")),
+                ("verfy.receipt.id", r.get("id")),
+                ("verfy.receipt.seq", r.get("seq")),
+                ("verfy.receipt.sha256", receipt_hash(r)),
+                ("verfy.receipt.kid", r.get("kid")),
+                ("verfy.action.server", a.get("server")),
+                ("verfy.action.kind", a.get("kind")),
+                ("verfy.action.args_sha256", a.get("args_sha256")),
+                ("verfy.decision.verdict", verdict),
+                ("verfy.decision.rules", list(d.get("rules") or [])),
+                ("verfy.decision.policy_sha256", d.get("policy_sha256")),
+                ("verfy.decision.breakglass", d.get("breakglass")),
+                ("verfy.outcome.status", o.get("status")),
+                ("verfy.outcome.result_sha256", o.get("result_sha256")),
+            ]),
+        })
+    return {"resourceLogs": [{
+        "resource": {"attributes": _attrs([("service.name", "verfy"), ("service.version", version), ("host.name", host)])},
+        "scopeLogs": [{"scope": {"name": "verfy", "version": version}, "logRecords": records}],
+    }]}
 
 
 # ---------------------------------------------------------------- Acta (draft-farley-acta-signed-receipts-04)

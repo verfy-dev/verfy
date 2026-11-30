@@ -1502,14 +1502,15 @@
    "~/.copilot/mcp-config.json"
   ],
   "secret": {
-   "_comment": "Verfy's signing key and device token (in ~/.verfy). An agent that reads them can sign its own receipts or upload as this device.",
+   "_comment": "Verfy's signing key, device token and ACS secret (in ~/.verfy). An agent that reads them can sign its own receipts, upload as this device or forge ACS requests.",
    "files": [
     "key.json",
-    "team.json"
+    "team.json",
+    "acs.json"
    ],
-   "token": "(?:^|[\\\\/])\\.verfy[\\\\/]*(?:(?:key|team)\\.json|[^\\\\/]*[*?\\[{][^\\\\/]*)?[\\\\/]*$",
-   "text": "\\.verfy\\b[\\s\\S]*\\b(?:key|team)\\.json\\b|\\b(?:key|team)\\.json\\b[\\s\\S]*\\.verfy\\b",
-   "name": "^(?:key|team)\\.json$",
+   "token": "(?:^|[\\\\/])\\.verfy[\\\\/]*(?:(?:key|team|acs)\\.json|[^\\\\/]*[*?\\[{][^\\\\/]*)?[\\\\/]*$",
+   "text": "\\.verfy\\b[\\s\\S]*\\b(?:key|team|acs)\\.json\\b|\\b(?:key|team|acs)\\.json\\b[\\s\\S]*\\.verfy\\b",
+   "name": "^(?:key|team|acs)\\.json$",
    "finders": [
     "find",
     "fd",

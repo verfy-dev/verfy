@@ -332,13 +332,32 @@ def cmd_export(args) -> int:
         elif args.format == "aar":
             res = export.verify_aar([x for x in text.splitlines() if x.strip()], pub.hex())
         else:
-            print("verfy: OCSF events are not signed; check the ledger they came from with verfy verify.", file=sys.stderr)
+            print("verfy: OCSF events and OTLP logs are not signed; check the ledger they came from with verfy verify.", file=sys.stderr)
             return 2
         print(("VERIFIED" if res["ok"] else "FAILED") + f"  {res['count']} receipts ({res['draft']})")
         for e in res["errors"][:20]:
             print("  " + e)
         return 0 if res["ok"] else 1
     receipts = read_ledger(cli._ledger_path(args))
+    if args.format == "otel":
+        body = export.otel(receipts, __version__)
+        if args.to:
+            import urllib.request
+            req = urllib.request.Request(args.to, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - the collector the person named
+                    print(f"Sent {len(receipts)} receipts as OTLP log records to {args.to} (HTTP {resp.status}).", file=sys.stderr)
+            except OSError as e:
+                print(f"verfy export: {args.to} did not take the logs ({e}).", file=sys.stderr)
+                return 1
+            return 0
+        text = json.dumps(body, separators=(",", ":")) + "\n"
+        if args.out:
+            Path(args.out).write_text(text, "utf-8")
+            print(f"Wrote {len(receipts)} receipts as OTLP log records to {args.out}.", file=sys.stderr)
+        else:
+            sys.stdout.write(text)
+        return 0
     if args.format == "ocsf":
         lines = [json.dumps(e, separators=(",", ":")) for e in export.ocsf(receipts, __version__)]
     elif args.format == "acta":
@@ -438,12 +457,12 @@ def cmd_agent(args) -> int:
 
 
 def cmd_claim(args) -> int:
-    from . import claim, liability
+    from . import attribution, claim
     from .receipts import read_ledger
     cli = _cli()
     if args.action == "rules":
-        print(f"Verfy responsibility rules ({liability.VERSION}):")
-        for code, (party, why) in liability.RULES.items():
+        print(f"Verfy attribution rules ({attribution.VERSION}): whose side an action came from, not who must pay.")
+        for code, (party, why) in attribution.RULES.items():
             print(f"  {code}  {party:<15} {why}")
         return 0
     if not args.file:
@@ -452,7 +471,7 @@ def cmd_claim(args) -> int:
     doc = json.loads(Path(args.file).read_text("utf-8"))
     if args.action == "verify":
         res = claim.verify(doc)
-        print(("VERIFIED" if res["ok"] else "FAILED") + f"  responsibility: {res.get('party')} ({res.get('rule')})")
+        print(("VERIFIED" if res["ok"] else "FAILED") + f"  attribution: {res.get('party')} ({res.get('rule')})")
         for p in res["problems"]:
             print("  " + p)
         return 0 if res["ok"] else 1
@@ -466,13 +485,89 @@ def cmd_claim(args) -> int:
         return 1
     path = Path(args.out or f"{out['id']}.json")
     path.write_text(json.dumps(out, indent=2) + "\n", "utf-8")
-    li = out["liability"]
-    print(f"Responsibility ({li['rule']}): {li['party']}. {li['why']}")
+    li = out["attribution"]
+    print(f"Attribution ({li['rule']}): {li['party']}. {li['why']}")
     if li.get("open"):
         print(f"  Open: {li['open']}")
     print(f"Wrote {path}. Anyone can check it: verfy claim verify {path}")
     print("Nothing was sent: Verfy has no insurance or arbitration partner yet.")
     return 0
+
+
+def cmd_acs(args) -> int:
+    import ipaddress
+    import uuid as _uuid
+
+    from . import __version__, acs
+    cli = _cli()
+    store = Path(args.acs_file) if args.acs_file else cli.home_file("acs.json")
+    where = str(store)
+    if args.action == "init":
+        if store.exists() and not args.force:
+            print(f"{where} already exists (add --force to replace it; ACS clients that use it stop working).")
+            return 1
+        label = args.key_id or acs.default_label()
+        acs.write_store(store, acs.new_store(label))
+        print(f"Wrote a new HMAC-SHA256 key, key_id {label}, to {where} (readable by you only).")
+        print("Give the same key_id and key to your ACS client. Agents may not read this file (VFY-SELF-006).")
+        return 0
+    try:
+        keys = acs.load_store(store)
+        label = acs.store_label(store)
+    except FileNotFoundError:
+        print(f"verfy acs: nothing at {where}; run verfy acs init first.", file=sys.stderr)
+        return 1
+    except ValueError:
+        print(f"verfy acs: {where} is not a store verfy acs init wrote (each key must be base64 of at least 32 bytes).", file=sys.stderr)
+        return 1
+    if args.action == "serve":
+        try:
+            loopback = ipaddress.ip_address(args.host).is_loopback
+        except ValueError:
+            loopback = args.host == "localhost"
+        if not loopback:
+            print(f"[verfy] listening on {args.host}: anyone who can reach it and holds the key can ask for decisions. Plain HTTP; put TLS in front of it.", file=sys.stderr)
+        guardian = acs.Guardian(keys, ask_as=args.ask_as, version=__version__)
+
+        def ready(httpd):
+            host, port = httpd.server_address[:2]
+            print(f"Verfy ACS Guardian (ACS {acs.ACS_VERSION}) at http://{host}:{port}/acs, on_decision_failure deny, ask as {args.ask_as}.", flush=True)
+            print("It evaluates steps/toolCallRequest with this computer's Verfy rules and writes a receipt for each call. Ctrl+C stops it.", flush=True)
+        try:
+            acs.serve(guardian, args.host, args.port, ready=ready)
+        except KeyboardInterrupt:
+            pass
+        except OSError as e:
+            print(f"verfy acs: {e}", file=sys.stderr)
+            return 1
+        return 0
+    # try: one handshake and one tool call against a running Guardian
+    if not args.command:
+        print("usage: verfy acs try COMMAND [--url URL]", file=sys.stderr)
+        return 2
+    mac_key = keys[label]
+    session = str(_uuid.uuid4())
+    try:
+        hello = acs.post(args.url, acs.request("handshake/hello", {"acs_versions_supported": [acs.ACS_VERSION], "methods_implemented": ["steps/toolCallRequest"],
+                                                                 "transports_supported": ["http"], "provenance_producer": "none"},
+                                               session_id=session, key_id=label, secret=mac_key))
+        answer = acs.post(args.url, acs.request("steps/toolCallRequest", {"tool": {"name": args.tool}, "arguments": {"command": {"value": args.command}}},
+                                                session_id=session, key_id=label, secret=mac_key))
+    except OSError as e:
+        print(f"verfy acs: no Guardian at {args.url} ({e}); start one with verfy acs serve.", file=sys.stderr)
+        return 1
+    key = acs.session_key(mac_key, session)
+    if "error" in hello or "error" in answer:
+        err = (hello.get("error") or answer.get("error"))
+        print(f"ERROR {err.get('code')}: {err.get('message')}")
+        return 1
+    signed = acs.verify(hello, key) and acs.verify(answer, key)
+    r = answer["result"]
+    print(f"{r['decision'].upper()}  {args.command}")
+    if r.get("reasoning"):
+        print(f"  {r['reasoning']}")
+    print(f"  answer signature: {'checked, it matches' if signed else 'DOES NOT check out'}")
+    return 0 if signed else 1
 
 
 def cmd_mandate(args) -> int:
@@ -564,7 +659,8 @@ def register(sub, pol) -> None:
     p = sub.add_parser("export", help="the ledger as OCSF events (SIEM) or as IETF-draft receipts (acta, aar)")
     p.add_argument("action", nargs="?", choices=["write", "verify"], default="write")
     p.add_argument("file", nargs="?")
-    p.add_argument("--format", choices=["ocsf", "acta", "aar"], required=True)
+    p.add_argument("--format", choices=["ocsf", "otel", "acta", "aar"], required=True)
+    p.add_argument("--to", help="otel: POST the logs to this OTLP/HTTP endpoint (for example http://localhost:4318/v1/logs)")
     p.add_argument("--pub")
     p.add_argument("--out")
     p.add_argument("--ledger")
@@ -596,7 +692,20 @@ def register(sub, pol) -> None:
     p.add_argument("--key", help="the signer's public JWK (JSON file): also check the merchant's or user's signature inside")
     p.set_defaults(fn=cmd_mandate)
 
-    p = sub.add_parser("claim", help="one signed file for an insurer or arbitrator: dispute, passkeys, responsibility rule, verdict")
+    p = sub.add_parser("acs", help="be a Guardian for the OWASP Agent Control Standard (ACS 0.1.0): frameworks with an ACS adapter ask Verfy before each tool call")
+    p.add_argument("action", choices=["init", "serve", "try"], help="init: make the HMAC secret; serve: answer ACS requests; try: send one command to a running Guardian")
+    p.add_argument("command", nargs="?", help="try: the shell command to ask about")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8787)
+    p.add_argument("--url", default="http://127.0.0.1:8787/acs", help="try: the Guardian's address")
+    p.add_argument("--tool", default="Bash", help="try: the tool name to send (default Bash)")
+    p.add_argument("--ask-as", choices=["ask", "deny"], default="ask", help="serve: answer ask, or deny for clients that cannot pause for a person")
+    p.add_argument("--file", dest="acs_file", help="the key store (default ~/.verfy/acs.json)")
+    p.add_argument("--key-id", help="init: the key_id label (default verfy-YYYY-MM)")
+    p.add_argument("--force", action="store_true", help="init: replace an existing secret")
+    p.set_defaults(fn=cmd_acs)
+
+    p = sub.add_parser("claim", help="one signed file for an insurer or arbitrator: dispute, passkeys, attribution rule, verdict")
     p.add_argument("action", choices=["build", "verify", "rules"])
     p.add_argument("file", nargs="?", help="build: the dispute record; verify: the claim")
     p.add_argument("--verdict", help="build: the arbitrator's verdict file (verfy.verdict/1)")
