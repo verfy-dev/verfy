@@ -2,7 +2,7 @@
 
 A claim (``verfy.claim/1``) carries the dispute record (``verfy dispute open``), the ledger's check at the time,
 the passkey approvals in the receipt checked offline, whether the tool matched the lock, the decision of Verfy's
-open responsibility rules (liability.py) and, when there is one, the arbitrator's verdict (``verfy.verdict/1``
+open attribution rules (attribution.py) and, when there is one, the arbitrator's verdict (``verfy.verdict/1``
 from Verfy Cloud). It is signed with this computer's key. ``verify`` checks all of it again, offline.
 
 Nothing is sent anywhere: Verfy has no insurance or arbitration partner yet.
@@ -14,7 +14,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any
 
-from . import dispute, ed25519, liability, passkeys
+from . import attribution, dispute, ed25519, passkeys
 from .canonical import canonical_bytes
 from .receipts import Key, b64u, key_id, receipt_hash, unb64u, verify_ledger
 
@@ -59,7 +59,7 @@ def build(doc: dict, receipts: list[dict], key: Key, *, verdict: dict | None = N
     in_ledger = any(isinstance(r, dict) and receipt_hash(r) == doc.get("receipt_sha256") for r in receipts)
     pk = passkeys.check_ledger([target])
     tool = _tool_check(target, lock)
-    decision = liability.decide(doc["finding"], passkey_ok=(pk["checked"] > 0 and not pk["errors"]), tool_changed=tool.get("changed"))
+    decision = attribution.decide(doc["finding"], passkey_ok=(pk["checked"] > 0 and not pk["errors"]), tool_changed=tool.get("changed"))
     body: dict[str, Any] = {
         "v": VERSION,
         "id": "clm_" + secrets.token_hex(8),
@@ -69,7 +69,7 @@ def build(doc: dict, receipts: list[dict], key: Key, *, verdict: dict | None = N
         "ledger": {"ok": ledger.get("ok"), "count": ledger.get("count"), "head": ledger.get("head"), "receipt_in_ledger": in_ledger},
         "passkeys": {"checked": pk["checked"], "problems": [e["error"] for e in pk["errors"]]},
         "tool": tool,
-        "liability": decision,
+        "attribution": decision,
         "verdict": verdict,
         "note": "Evidence for people who decide. Verfy did not judge, and nothing was sent to an insurer or arbitrator.",
         "kid": key.kid,
@@ -103,8 +103,8 @@ def verify(claim: Any) -> dict:
     pk = passkeys.check_ledger([doc.get("receipt") or {}])
     problems += [e["error"] for e in pk["errors"]]
     problems += _verdict_check(claim.get("verdict"), claim.get("dispute_sha256", ""))
-    want = liability.decide(doc.get("finding", ""), passkey_ok=(pk["checked"] > 0 and not pk["errors"]), tool_changed=(claim.get("tool") or {}).get("changed"))
-    got = claim.get("liability") or {}
+    want = attribution.decide(doc.get("finding", ""), passkey_ok=(pk["checked"] > 0 and not pk["errors"]), tool_changed=(claim.get("tool") or {}).get("changed"))
+    got = claim.get("attribution") or claim.get("liability") or {}  # "liability": a claim from 0.33.0
     if (got.get("rule"), got.get("party")) != (want["rule"], want["party"]):
-        problems.append(f"the responsibility rule is not what the evidence shows ({want['rule']}, {want['party']})")
+        problems.append(f"the attribution rule is not what the evidence shows ({want['rule']}, {want['party']})")
     return {"ok": not problems, "problems": problems, "party": want["party"], "rule": want["rule"]}

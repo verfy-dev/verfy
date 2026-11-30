@@ -2,6 +2,15 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.34.0 (2026-11-30)
+
+Verfy can be the Guardian for the OWASP Agent Control Standard, sends its ledger to OpenTelemetry, and calls its dispute rules what they are.
+
+- **Verfy as an OWASP ACS Guardian** ([docs/ACS.md](docs/ACS.md)). The Agent Control Standard (ACS 0.1.0, OWASP GenAI Security Project) lets an agent framework ask a separate Guardian before each step. `verfy acs serve` is one: it answers `handshake/hello`, `system/ping` and `steps/toolCallRequest`, judged by the same code as `verfy hook` (the rules, the policy in force, scripts read before they run), with a signed receipt for every call. Requests and answers are signed with HMAC-SHA256 as section 10 sets (HKDF per session, JCS, canonical base64), checked against the specification's key-derivation example and the reference adapters' known answers; old timestamps, repeated request ids and nonces are refused with ACS's error codes. `verfy acs init` makes the secret, which agents may not read (VFY-SELF-006); `verfy acs try "rm -rf ~"` sends one signed call. Not implemented: modify, defer, provenance, chain hashes, wrapped MCP and A2A methods; it has not been run against ACS's conformance suite, so it claims no profile. The same page maps the OWASP Top 10 for Agentic Applications (2026) to what Verfy does and does not do.
+- **OpenTelemetry export**: `verfy export --format otel` writes the ledger as one OTLP/JSON logs request, a record per receipt with OpenTelemetry's GenAI attributes (`gen_ai.tool.name`, `gen_ai.agent.name`, `session.id`) and `verfy.*` for the rest; `--to http://localhost:4318/v1/logs` sends it to a collector. Hashes, never arguments.
+- **Attribution rules**: the responsibility rules of 0.33.0 are now called attribution rules (`verfy.attribution/1`, [docs/ATTRIBUTION_RULES.md](docs/ATTRIBUTION_RULES.md)), because they say whose side an action came from, not who must pay. The rules did not change, a claim now carries `attribution`, and claims built with 0.33.0 still check out.
+- **Format pages** for passkey approval proofs ([docs/spec/approval.md](docs/spec/approval.md)) and claims ([docs/spec/claim.md](docs/spec/claim.md)); the format index lists all four implementations (Python, JavaScript, Go, Rust) and every shared test vector.
+
 ## 0.33.0 (2026-11-28)
 
 Who answers for an agent's action, as open rules, and one file for whoever settles a dispute.

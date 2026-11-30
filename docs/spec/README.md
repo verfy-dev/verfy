@@ -12,14 +12,23 @@ interoperates with this one. They are part of the MIT-licensed project: anyone m
 | `verfy.deal/1` | One action two agents both sign; payments tied to a mandate | [deal.md](deal.md) |
 | `verfy.incident/1` | The evidence for a stretch of an agent's work, in one file | [incident.md](incident.md) |
 | Rule feed | Rules Verfy publishes between releases, signed | [rule-feed.md](rule-feed.md) |
+| `verfy.approval-proof/1` | A person's passkey approval of one action, inside its receipt | [approval.md](approval.md) |
+| `verfy.claim/1`, `verfy.attribution/1` | One signed file about a disputed action, and the rules for whose side it came from | [claim.md](claim.md) |
 
-Two implementations exist today and are tested against each other on shared vectors:
+Four implementations check these formats, tested against each other on shared vectors:
 
 - Python: the `verfy` package (`verfy-cli/src/verfy`).
 - JavaScript: `verfy-cli/js/verfy-engine.mjs` (browsers and Node.js) and `verfy-cli/js/verfy-node.mjs` (a Node.js
   recorder). Verfy Cloud's server uses the same engine.
+- Go: `verifiers/go` (standard library only): receipts, ledgers and passkey approvals.
+- Rust: `verifiers/rust` (crate `verfy-verify`): receipts, ledgers and passkey approvals.
 
-The vectors are in `verfy-cli/tests/fixtures`: `canonical.json`, `receipts.json`, `witness.json` and `merkle.json`.
+The vectors are in `verfy-cli/tests/fixtures`: `canonical.json`, `receipts.json`, `witness.json`, `merkle.json`,
+`passkey_proofs.json` (made with node:crypto) and `ap2_jws.json` (AP2 mandate signatures). A new implementation that
+passes them interoperates with these four.
+
+Verfy also speaks two outside formats: the OWASP Agent Control Standard as a Guardian ([../ACS.md](../ACS.md)), and
+OCSF and OpenTelemetry logs for the ledger (`verfy export --format ocsf|otel`).
 
 ## Conventions
 

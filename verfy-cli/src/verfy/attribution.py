@@ -1,9 +1,11 @@
-"""Who answers for an agent's action: Verfy's open responsibility rules (``verfy.liability/1``).
+"""Whose side an agent's action came from: Verfy's open attribution rules (``verfy.attribution/1``).
 
 Fixed rules, read off the signed evidence, no model and no judgement of intent. They name the party whose
 side of the chain the action came from, so an insurer, an arbitrator or two companies can start from the same
-answer and argue only about what the rules leave open. The rules are public (docs/RESPONSIBILITY_RULES.md) and
-versioned; a decision always names the version it used.
+answer and argue only about what the rules leave open. Attribution is not legal liability: who must pay is for a
+contract, an insurer, an arbitrator or a court. The rules are public (docs/ATTRIBUTION_RULES.md) and versioned; a
+decision always names the version it used. 0.33.0 called them responsibility rules (``verfy.liability/1``); the
+rules themselves did not change, and claims built then still check out.
 
 Parties:
   nobody          the action did not run
@@ -16,7 +18,8 @@ This is a starting point for people, not a ruling: an arbitrator may decide othe
 
 from __future__ import annotations
 
-VERSION = "verfy.liability/1"
+VERSION = "verfy.attribution/1"
+OLD_VERSIONS = ("verfy.liability/1",)
 
 RULES = {
     "R1": ("nobody", "Verfy blocked the action, so it did not run and caused no loss through Verfy."),

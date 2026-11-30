@@ -109,3 +109,9 @@ Verfy reduces risk; it does not remove it. These are the limits we know about. N
 ## What we do not do
 
 No language model takes part in verdicts or verification. No "100% secure", "hacker-proof" or "guaranteed" claims. No certification, insurance or guarantee products exist in this release.
+
+## Added in 0.34.0
+
+- **The ACS Guardian** (`verfy acs serve`) judges `steps/toolCallRequest` only, and only what the client sends: a framework that does not send a step, or proceeds without waiting for the answer, is not governed. Every other step is allowed. It speaks plain HTTP (put TLS in front of it off the machine), signs with HMAC-SHA256, which proves an answer came from someone holding the secret but not which side, and keeps replay state in memory, so a restart forgets the `request_id`s it saw (the timestamp window still holds). Asking a person returns `ask` to the client; Verfy does not wait for the approval itself. It has not been run against ACS's conformance suite. See [ACS.md](ACS.md).
+- **The OpenTelemetry export** is not signed, like the OCSF export: check records against the ledger they came from.
+- **Attribution rules** say whose side of the chain an action came from, not who must pay.
