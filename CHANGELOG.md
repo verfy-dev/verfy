@@ -2,6 +2,17 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.35.0 (2026-11-30)
+
+The parts of the trust layer that 0.34.0 left out: whose agent it is, what each agent may do, whether anything got past Verfy, and evidence checked by someone other than Verfy.
+
+- **Limits per agent.** `"agents"` in the policy gives one agent, or a `*` pattern of them, its own tool and kind lists: `{"codex": {"kinds": {"ask": ["shell"]}}, "ci-*": {"kinds": {"deny": ["payment"]}}}`. They only add limits, also to a trusted tool, and a cloned policy may add them too. The JavaScript engine does the same, checked against shared cases. SDK rules take `"agent"` too, so one agent may pay up to 50 and another up to 500.
+- **Agent identities others can check.** `verfy agent did NAME` prints the agent's and the owner's W3C did:key; `verfy agent token NAME --ttl 15m --scope refund --aud URL` issues a JWT (EdDSA, RFC 8037) that the owner signs for the agent, at most a day and never past its certificate, with the agent's key in `cnf` (RFC 7800); `verfy agent token-verify` checks it, revocations included. A test checks one with node:crypto alone.
+- **`verfy coverage`**: the tool calls Claude Code made on this computer that never reached Verfy, from its own transcripts, per session since Verfy's first receipt: no receipt at all (the hook was off), fewer receipts than calls, or covered. It reads a 500 MB transcript in seconds and writes nothing.
+- **Independent witnesses.** `verfy log cosign` checks that Verfy's log only grew (as `verfy log watch` does), checks Verfy's signature on its C2SP checkpoint, and cosigns it with this computer's key in the format other transparency-log witnesses use (c2sp.org/tlog-cosignature): never a smaller tree than before, and a fork is refused. `verfy log cosigned FILE --witness KEY` checks a cosignature offline.
+- **Signed registry facts.** `/servers/<id>/facts.json` now carries Verfy's signed statement (`verfy.witness/1`, type `registry_facts`, with the hash of the facts); `verfy facts SERVER` fetches them and checks the signature with the key at /.well-known/verfy-witness.json.
+- **Compliance mappings**: `verfy evidence --framework nist-ai-rmf` (NIST AI RMF 1.0) and `owasp-asi` (OWASP Top 10 for Agentic Applications 2026), next to SOC 2, ISO/IEC 42001, AIUC-1 and the EU AI Act.
+
 ## 0.34.0 (2026-11-30)
 
 Verfy can be the Guardian for the OWASP Agent Control Standard, sends its ledger to OpenTelemetry, and calls its dispute rules what they are.

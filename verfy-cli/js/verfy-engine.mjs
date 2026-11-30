@@ -1232,6 +1232,24 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return out;
   }
 
+  // The stricter lists a policy sets for one agent (policy.agents), as agent_scope in precheck.py.
+  function agentScope(pol, agent, full, tool, kind) {
+    var out = [], scopes = isObj(pol.agents) ? pol.agents : {};
+    Object.keys(scopes).forEach(function (pat) {
+      var scope = scopes[pat];
+      if (!agent || !isObj(scope) || !nameMatch(pat, agent)) return;
+      var tools = isObj(scope.tools) ? scope.tools : {}, kinds = isObj(scope.kinds) ? scope.kinds : {};
+      [["deny", "VFY-TOOL-001", "does not allow"], ["ask", "VFY-TOOL-002", "asks a person before"]].forEach(function (v) {
+        var list = Array.isArray(tools[v[0]]) ? tools[v[0]] : [], hit = null;
+        for (var i = 0; i < list.length; i++) if (typeof list[i] === "string" && (nameMatch(list[i], full) || nameMatch(list[i], tool))) { hit = list[i]; break; }
+        if (hit !== null) out.push(F(v[1], v[0], "The policy for agent `" + agent + "` " + v[2] + " `" + full + "` (`" + hit + "`)."));
+        var kl = Array.isArray(kinds[v[0]]) ? kinds[v[0]] : [];
+        if (kl.indexOf(kind) >= 0) out.push(F(v[1], v[0], "The policy for agent `" + agent + "` " + v[2] + " " + kind.replace(/_/g, " ") + " calls (`" + full + "`)."));
+      });
+    });
+    return out;
+  }
+
   function check(action, policy, context) {
     var complete = policy && Object.keys(DEFAULT_POLICY).every(function (k) { return k in policy; }) && policy.home && policy.workspace;
     var pol = complete ? policy : loadPolicy(policy);
@@ -1261,7 +1279,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     if (meta.pin === "unverified") out.push(F("VFY-TOOL-007", "ask", "verfy.lock could not be read, so `" + tool + "` was not checked against it."));
 
-    var kind = classify(tool, args), trusted = listed("trust") !== null;
+    var kind = classify(tool, args);
+    // what the policy sets for this agent alone; it only adds limits, and trusting a tool does not lift them
+    out = out.concat(agentScope(pol, String(context.agent || pol.agent || ""), full, tool, kind));
+    var trusted = listed("trust") !== null;
     var network = kind === "network" || kind === "message";
     if (trusted) { // trust skips the rules, not what guards Verfy itself
       var plain = check(action, Object.assign({}, pol, { tools: Object.assign({}, pol.tools, { trust: [] }) }), context);

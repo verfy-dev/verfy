@@ -1503,6 +1503,144 @@
     ],
     "would": "deny"
    }
+  },
+  {
+   "name": "agent scope: a kind denied for one agent",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls -la"
+    }
+   },
+   "policy": {
+    "agents": {
+     "codex": {
+      "kinds": {
+       "deny": [
+        "shell"
+       ]
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "codex"
+   },
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-001",
+      "verdict": "deny",
+      "message": "The policy for agent `codex` does not allow shell calls (`Bash`)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "agent scope: another agent is not limited",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls -la"
+    }
+   },
+   "policy": {
+    "agents": {
+     "codex": {
+      "kinds": {
+       "deny": [
+        "shell"
+       ]
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "claude-code"
+   },
+   "expect": {
+    "verdict": "allow",
+    "kind": "shell",
+    "findings": []
+   }
+  },
+  {
+   "name": "agent scope: a tool pattern asks for agents by pattern",
+   "action": {
+    "server": "github",
+    "tool": "create_pull_request",
+    "arguments": {
+     "title": "x"
+    }
+   },
+   "policy": {
+    "agents": {
+     "ci-*": {
+      "tools": {
+       "ask": [
+        "github/*"
+       ]
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "ci-bot"
+   },
+   "expect": {
+    "verdict": "ask",
+    "kind": "other",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-002",
+      "verdict": "ask",
+      "message": "The policy for agent `ci-bot` asks a person before `github/create_pull_request` (`github/*`)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "agent scope: trusting a tool does not lift an agent's limit",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls"
+    }
+   },
+   "policy": {
+    "tools": {
+     "deny": [],
+     "ask": [],
+     "trust": [
+      "Bash"
+     ]
+    },
+    "agents": {
+     "*": {
+      "kinds": {
+       "ask": [
+        "shell"
+       ]
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "devin"
+   },
+   "expect": {
+    "verdict": "ask",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-002",
+      "verdict": "ask",
+      "message": "The policy for agent `devin` asks a person before shell calls (`Bash`)."
+     }
+    ]
+   }
   }
  ]
 }

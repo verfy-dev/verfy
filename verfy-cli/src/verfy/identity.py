@@ -197,3 +197,134 @@ def save_json(path: Path, data: dict) -> None:
     import json
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+
+
+# ---------------------------------------------------------------- identities others can check without Verfy (0.35.0)
+#
+# A W3C did:key names an Ed25519 key with no registry behind it: anyone can turn it back into the key. An agent token is
+# a JSON Web Token (RFC 7519) the owner signs with EdDSA (RFC 8037) for one of its agents, good for minutes or hours:
+# any JWT library checks it with the owner's key, and its `cnf` (RFC 7800) names the agent's own key, so a service can
+# also ask the agent to prove it holds that key.
+
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_ED25519_PUB = b"\xed\x01"  # the multicodec prefix of an Ed25519 public key
+TOKEN_MAX_TTL = 86400
+
+
+def _b58(data: bytes) -> str:
+    n = int.from_bytes(data, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = _B58[r] + out
+    return "1" * (len(data) - len(data.lstrip(b"\x00"))) + out
+
+
+def _unb58(text: str) -> bytes:
+    n = 0
+    for ch in text:
+        i = _B58.find(ch)
+        if i < 0:
+            raise ValueError("not base58")
+        n = n * 58 + i
+    raw = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    return b"\x00" * (len(text) - len(text.lstrip("1"))) + raw
+
+
+def did_key(public: bytes) -> str:
+    """The did:key of an Ed25519 public key: ``did:key:z`` and base58btc of 0xed 0x01 and the 32 bytes."""
+    if len(public) != 32:
+        raise ValueError("an Ed25519 public key is 32 bytes")
+    return "did:key:z" + _b58(_ED25519_PUB + public)
+
+
+def public_from_did(did: str) -> bytes:
+    if not isinstance(did, str) or not did.startswith("did:key:z"):
+        raise ValueError("not an Ed25519 did:key")
+    raw = _unb58(did[len("did:key:z"):].split("#")[0])
+    if len(raw) != 34 or raw[:2] != _ED25519_PUB:
+        raise ValueError("not an Ed25519 did:key")
+    return raw[2:]
+
+
+def jwk(public: bytes) -> dict:
+    """The key as a JWK (RFC 8037), with the did:key as its kid."""
+    return {"kty": "OKP", "crv": "Ed25519", "x": b64u(public), "kid": did_key(public), "alg": "EdDSA", "use": "sig"}
+
+
+def _jwt_part(obj: dict) -> str:
+    import json
+    return b64u(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+def agent_jwt(owner: Key, cert: dict, *, ttl: int = 3600, scope: list[str] | None = None, audience: str | None = None,
+                now: datetime | None = None) -> str:
+    """A short-lived JWT the owner signs for one of its agents. ``ttl`` seconds (60 to a day), never past the certificate."""
+    check = verify_cert(cert, owner.public)
+    if not check["ok"]:
+        raise ValueError("the agent certificate does not check out: " + "; ".join(check["problems"]))
+    if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= TOKEN_MAX_TTL:
+        raise ValueError(f"ttl must be from 60 to {TOKEN_MAX_TTL} seconds")
+    if scope is not None and not all(isinstance(s, str) and s and " " not in s for s in scope):
+        raise ValueError("each scope is one word")
+    start = now or _now()
+    end = min(start + timedelta(seconds=ttl), _time(cert["expires_at"]) or start)
+    agent_public = unb64u(cert["agent_public"])
+    claims: dict[str, Any] = {
+        "iss": did_key(owner.public), "sub": did_key(agent_public), "agent": cert["agent"],
+        "iat": int(start.timestamp()), "nbf": int(start.timestamp()), "exp": int(end.timestamp()),
+        "jti": secrets.token_hex(12), "cert_serial": cert.get("serial"), "cert_sha256": digest(cert),
+        "cnf": {"jwk": {"kty": "OKP", "crv": "Ed25519", "x": cert["agent_public"]}},
+    }
+    if scope:
+        claims["scope"] = " ".join(dict.fromkeys(scope))
+    if audience:
+        claims["aud"] = audience
+    signing = _jwt_part({"alg": "EdDSA", "typ": "JWT", "kid": did_key(owner.public)}) + "." + _jwt_part(claims)
+    return signing + "." + b64u(ed25519.sign(owner.secret, signing.encode("ascii")))
+
+
+def verify_agent_jwt(token: str, owner_public: bytes, *, audience: str | None = None, revocations: list[dict] | None = None,
+                       now: datetime | None = None, leeway: int = 60) -> dict:
+    """Check an agent token offline: the owner's EdDSA signature, the times, the audience and the owner's revocations."""
+    import json
+    problems: list[str] = []
+    parts = token.strip().split(".") if isinstance(token, str) else []
+    if len(parts) != 3:
+        return {"ok": False, "problems": ["not a JWT"], "claims": {}}
+    try:
+        header = json.loads(unb64u(parts[0]))
+        claims = json.loads(unb64u(parts[1]))
+        sig = unb64u(parts[2])
+    except ValueError:
+        return {"ok": False, "problems": ["the token cannot be read"], "claims": {}}
+    if not isinstance(header, dict) or not isinstance(claims, dict):
+        return {"ok": False, "problems": ["the token cannot be read"], "claims": {}}
+    if header.get("alg") != "EdDSA":
+        problems.append(f"the token is signed with {header.get('alg')!r}, not EdDSA")
+    elif not ed25519.verify(owner_public, f"{parts[0]}.{parts[1]}".encode("ascii"), sig):
+        problems.append("the owner's signature does not check out")
+    if claims.get("iss") != did_key(owner_public):
+        problems.append("the token names another owner")
+    t = int((now or _now()).timestamp())
+    for field in ("exp", "nbf"):
+        if isinstance(claims.get(field), bool) or not isinstance(claims.get(field), int):
+            problems.append(f"the token has no {field}")
+    if isinstance(claims.get("exp"), int) and t > claims["exp"] + leeway:
+        problems.append("the token has expired")
+    if isinstance(claims.get("nbf"), int) and t < claims["nbf"] - leeway:
+        problems.append("the token is not valid yet")
+    if isinstance(claims.get("exp"), int) and isinstance(claims.get("iat"), int) and claims["exp"] - claims["iat"] > TOKEN_MAX_TTL:
+        problems.append("the token lasts longer than a day")
+    if audience is not None and claims.get("aud") != audience:
+        problems.append(f"the token is for {claims.get('aud')!r}, not {audience!r}")
+    try:
+        cnf = unb64u(((claims.get("cnf") or {}).get("jwk") or {}).get("x", ""))
+        if did_key(cnf) != claims.get("sub"):
+            problems.append("the agent key in cnf is not the subject")
+    except ValueError:
+        problems.append("the token names no agent key")
+    for rv in revocations or []:
+        if isinstance(rv, dict) and rv.get("v") == REVOCATION and rv.get("serial") == claims.get("cert_serial") and _verify(rv, owner_public):
+            problems.append(f"the agent was revoked at {rv.get('revoked_at')}")
+    return {"ok": not problems, "problems": problems, "claims": claims}

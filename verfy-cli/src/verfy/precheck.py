@@ -1143,6 +1143,26 @@ def _shell_text(args: dict) -> str:
 
 # ---------------------------------------------------------------- main entry
 
+def agent_scope(pol: dict, agent: str, full: str, tool: str, kind: str) -> list[dict]:
+    """The stricter lists a policy sets for one agent: ``"agents": {"name or * pattern": {"tools": {"deny": [...],
+    "ask": [...]}, "kinds": {"deny": [...], "ask": [...]}}}``. Kinds are what Verfy reads a call as: shell, sql,
+    payment, file_read, file_write, file_delete, network, message, other. They only add limits to the rest."""
+    out: list[dict] = []
+    scopes = pol.get("agents") if isinstance(pol.get("agents"), dict) else {}
+    for pat, scope in scopes.items():
+        if not agent or not isinstance(pat, str) or not isinstance(scope, dict) or not name_match(pat, agent):
+            continue
+        tools = scope.get("tools") if isinstance(scope.get("tools"), dict) else {}
+        kinds = scope.get("kinds") if isinstance(scope.get("kinds"), dict) else {}
+        for verdict, rule, says in (("deny", "VFY-TOOL-001", "does not allow"), ("ask", "VFY-TOOL-002", "asks a person before")):
+            hit = next((p for p in tools.get(verdict) or [] if isinstance(p, str) and (name_match(p, full) or name_match(p, tool))), None)
+            if hit:
+                out.append(_f(rule, verdict, f"The policy for agent `{agent}` {says} `{full}` (`{hit}`)."))
+            if kind in [k for k in kinds.get(verdict) or [] if isinstance(k, str)]:
+                out.append(_f(rule, verdict, f"The policy for agent `{agent}` {says} {kind.replace('_', ' ')} calls (`{full}`)."))
+    return out
+
+
 def check(action: dict, policy: dict | None = None, context: dict | None = None) -> dict:
     """Judge one agent action.
 
@@ -1190,6 +1210,8 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
         out.append(_f("VFY-TOOL-007", "ask", f"verfy.lock could not be read, so `{tool}` was not checked against it."))
 
     kind = classify(tool, args)
+    # what the policy sets for this agent alone; it only adds limits, and trusting a tool does not lift them
+    out.extend(agent_scope(pol, str(context.get("agent") or pol.get("agent") or ""), full, tool, kind))
     trusted = listed("trust") is not None
     network = kind in ("network", "message")
 
