@@ -182,15 +182,17 @@ class GuardianTests(unittest.TestCase):
         bad = acs.request("system/ping", {}, session_id=SESSION, key_id="nobody", secret=b"x" * 32)
         self.assertEqual(self.call(raw=bad)["result"]["decision"], "allow")  # never an ACS error, whatever the signature
 
-    def test_secrets_file(self):
+    def test_key_store(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "acs.json"
-            p.write_text(json.dumps(acs.new_secrets("2026-11")), "utf-8")
-            keys, kid = acs.load_secrets(p)
-            self.assertEqual((kid, len(keys[kid])), ("2026-11", 32))
-            p.write_text(json.dumps({"keys": {"short": "c2hvcnQ="}}), "utf-8")
+            acs.write_store(p, acs.new_store("2026-11"))
+            keys, label = acs.load_store(p), acs.store_label(p)
+            self.assertEqual((label, len(keys[label])), ("2026-11", 32))
+            if os.name == "posix":
+                self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+            acs.write_store(p, {"keys": {"short": "c2hvcnQ="}})
             with self.assertRaises(ValueError):
-                acs.load_secrets(p)
+                acs.load_store(p)
 
 
 class VerfyJudgesAcsCalls(unittest.TestCase):
@@ -246,7 +248,7 @@ class OverHttp(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"VERFY_HOME": str(self.home)})
         self.env.start()
         Key.generate().save(self.home / "key.json")
-        (self.home / "acs.json").write_text(json.dumps({"keys": {"k": acs.base64.b64encode(SECRET).decode()}, "sign_with": "k"}), "utf-8")
+        acs.write_store(self.home / "acs.json", {"keys": {"k": acs.base64.b64encode(SECRET).decode()}, "sign_with": "k"})
         self.httpd = None
         started = threading.Event()
 
@@ -274,7 +276,7 @@ class OverHttp(unittest.TestCase):
         p = subprocess.run([sys.executable, "-m", "verfy", "acs", "try", "rm -rf /", "--url", self.url], capture_output=True, text=True, env=env(VERFY_HOME=str(self.home)))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("DENY", p.stdout)
-        self.assertIn("yes, checked", p.stdout)
+        self.assertIn("checked, it matches", p.stdout)
 
     def test_init_refuses_to_overwrite(self):
         p = subprocess.run([sys.executable, "-m", "verfy", "acs", "init"], capture_output=True, text=True, env=env(VERFY_HOME=str(self.home)))

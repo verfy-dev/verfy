@@ -495,36 +495,30 @@ def cmd_claim(args) -> int:
 
 
 def cmd_acs(args) -> int:
-    import base64
     import ipaddress
-    import os
     import uuid as _uuid
 
     from . import __version__, acs
-    from .fileio import atomic_write
     cli = _cli()
-    path = Path(args.secrets) if args.secrets else cli.home_file("acs.json")
+    store = Path(args.acs_file) if args.acs_file else cli.home_file("acs.json")
+    where = str(store)
     if args.action == "init":
-        if path.exists() and not args.force:
-            print(f"{path} already holds a secret (add --force to replace it; ACS clients that use it stop working).")
+        if store.exists() and not args.force:
+            print(f"{where} already exists (add --force to replace it; ACS clients that use it stop working).")
             return 1
-        data = acs.new_secrets(args.key_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(path, json.dumps(data, indent=2) + "\n")
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-        print(f"Wrote an HMAC-SHA256 secret (key_id {data['sign_with']}) to {path}.")
-        print("Give the same key_id and secret to your ACS client. Agents may not read this file (VFY-SELF-006).")
+        label = args.key_id or acs.default_label()
+        acs.write_store(store, acs.new_store(label))
+        print(f"Wrote a new HMAC-SHA256 key, key_id {label}, to {where} (readable by you only).")
+        print("Give the same key_id and key to your ACS client. Agents may not read this file (VFY-SELF-006).")
         return 0
     try:
-        keys, kid = acs.load_secrets(path)
+        keys = acs.load_store(store)
+        label = acs.store_label(store)
     except FileNotFoundError:
-        print(f"verfy acs: no secret at {path}; run verfy acs init first.", file=sys.stderr)
+        print(f"verfy acs: nothing at {where}; run verfy acs init first.", file=sys.stderr)
         return 1
-    except ValueError as e:
-        print(f"verfy acs: {e}", file=sys.stderr)
+    except ValueError:
+        print(f"verfy acs: {where} is not a store verfy acs init wrote (each key must be base64 of at least 32 bytes).", file=sys.stderr)
         return 1
     if args.action == "serve":
         try:
@@ -532,12 +526,12 @@ def cmd_acs(args) -> int:
         except ValueError:
             loopback = args.host == "localhost"
         if not loopback:
-            print(f"[verfy] listening on {args.host}: anyone who can reach it and holds the secret can ask for decisions. Plain HTTP; put TLS in front of it.", file=sys.stderr)
+            print(f"[verfy] listening on {args.host}: anyone who can reach it and holds the key can ask for decisions. Plain HTTP; put TLS in front of it.", file=sys.stderr)
         guardian = acs.Guardian(keys, ask_as=args.ask_as, version=__version__)
 
         def ready(httpd):
             host, port = httpd.server_address[:2]
-            print(f"Verfy ACS Guardian (ACS {acs.ACS_VERSION}) at http://{host}:{port}/acs, key_id {kid}, on_decision_failure deny, ask as {args.ask_as}.", flush=True)
+            print(f"Verfy ACS Guardian (ACS {acs.ACS_VERSION}) at http://{host}:{port}/acs, on_decision_failure deny, ask as {args.ask_as}.", flush=True)
             print("It evaluates steps/toolCallRequest with this computer's Verfy rules and writes a receipt for each call. Ctrl+C stops it.", flush=True)
         try:
             acs.serve(guardian, args.host, args.port, ready=ready)
@@ -551,18 +545,18 @@ def cmd_acs(args) -> int:
     if not args.command:
         print("usage: verfy acs try COMMAND [--url URL]", file=sys.stderr)
         return 2
-    secret = keys[kid]
+    mac_key = keys[label]
     session = str(_uuid.uuid4())
     try:
         hello = acs.post(args.url, acs.request("handshake/hello", {"acs_versions_supported": [acs.ACS_VERSION], "methods_implemented": ["steps/toolCallRequest"],
                                                                  "transports_supported": ["http"], "provenance_producer": "none"},
-                                               session_id=session, key_id=kid, secret=secret))
+                                               session_id=session, key_id=label, secret=mac_key))
         answer = acs.post(args.url, acs.request("steps/toolCallRequest", {"tool": {"name": args.tool}, "arguments": {"command": {"value": args.command}}},
-                                                session_id=session, key_id=kid, secret=secret))
+                                                session_id=session, key_id=label, secret=mac_key))
     except OSError as e:
         print(f"verfy acs: no Guardian at {args.url} ({e}); start one with verfy acs serve.", file=sys.stderr)
         return 1
-    key = acs.session_key(secret, session)
+    key = acs.session_key(mac_key, session)
     if "error" in hello or "error" in answer:
         err = (hello.get("error") or answer.get("error"))
         print(f"ERROR {err.get('code')}: {err.get('message')}")
@@ -572,7 +566,7 @@ def cmd_acs(args) -> int:
     print(f"{r['decision'].upper()}  {args.command}")
     if r.get("reasoning"):
         print(f"  {r['reasoning']}")
-    print(f"  answer signed with key_id {kid}: {'yes, checked' if signed else 'NO, the signature does not check out'}")
+    print(f"  answer signature: {'checked, it matches' if signed else 'DOES NOT check out'}")
     return 0 if signed else 1
 
 
@@ -706,7 +700,7 @@ def register(sub, pol) -> None:
     p.add_argument("--url", default="http://127.0.0.1:8787/acs", help="try: the Guardian's address")
     p.add_argument("--tool", default="Bash", help="try: the tool name to send (default Bash)")
     p.add_argument("--ask-as", choices=["ask", "deny"], default="ask", help="serve: answer ask, or deny for clients that cannot pause for a person")
-    p.add_argument("--secrets", help="the secrets file (default ~/.verfy/acs.json)")
+    p.add_argument("--file", dest="acs_file", help="the key store (default ~/.verfy/acs.json)")
     p.add_argument("--key-id", help="init: the key_id label (default verfy-YYYY-MM)")
     p.add_argument("--force", action="store_true", help="init: replace an existing secret")
     p.set_defaults(fn=cmd_acs)

@@ -130,23 +130,47 @@ def verify(env: dict, key: bytes) -> bool:
 
 # ---------------------------------------------------------------- secrets file
 
-def new_secrets(key_id: str | None = None) -> dict:
-    kid = key_id or "verfy-" + datetime.now(timezone.utc).strftime("%Y-%m")
-    return {"v": "verfy.acs-secrets/1", "keys": {kid: base64.b64encode(secrets.token_bytes(32)).decode("ascii")}, "sign_with": kid}
+def default_label() -> str:
+    """A key_id label for a new secret: the month it was made, so a rotation gets a new label."""
+    return "verfy-" + datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-def load_secrets(path: Path) -> tuple[dict[str, bytes], str]:
+def new_store(label: str) -> dict:
+    """A new store with one random 32-byte secret under ``label``."""
+    return {"v": "verfy.acs-secrets/1", "keys": {label: base64.b64encode(secrets.token_bytes(32)).decode("ascii")}, "sign_with": label}
+
+
+def write_store(path: Path, store: dict) -> None:
+    """Save the store at once, readable by this user only (0600 where the system has modes)."""
+    from .fileio import atomic_write
+    atomic_write(path, json.dumps(store, indent=2) + "\n", mode=0o600)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def load_store(path: Path) -> dict[str, bytes]:
+    """The secrets in the store, by key_id label; each must be base64 of at least 32 bytes."""
     data = json.loads(path.read_text("utf-8"))
     keys = {}
-    for kid, value in (data.get("keys") or {}).items():
+    for label, value in (data.get("keys") or {}).items():
         raw = _b64(value)
         if raw is None or len(raw) < 32:
-            raise ValueError(f"the secret {kid!r} in {path} is not base64 of at least 32 bytes")
-        keys[str(kid)] = raw
+            raise ValueError(f"the entry {label!r} in {path} is not base64 of at least 32 bytes")
+        keys[str(label)] = raw
     if not keys:
-        raise ValueError(f"{path} holds no secret")
-    first = data.get("sign_with") if data.get("sign_with") in keys else next(iter(keys))
-    return keys, first
+        raise ValueError(f"{path} holds no key")
+    return keys
+
+
+def store_label(path: Path) -> str:
+    """The key_id label this side signs with: ``sign_with``, or the first label in the store."""
+    data = json.loads(path.read_text("utf-8"))
+    labels = [str(k) for k in (data.get("keys") or {})]
+    if not labels:
+        raise ValueError(f"{path} holds no key")
+    return str(data["sign_with"]) if data.get("sign_with") in labels else labels[0]
 
 
 # ---------------------------------------------------------------- the Guardian
