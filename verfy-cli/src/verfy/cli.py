@@ -1741,6 +1741,20 @@ def _run_in_wsl(args) -> int:
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if args.landlock == args.sandbox:
+        raise SystemExit("verfy run: choose one: --sandbox (the sandbox runtime) or --landlock (Linux kernel write limits)")
+    if args.landlock:
+        from . import landlock
+        if args.agent:
+            raise SystemExit("verfy run: an agent with the Verfy hook writes its ledger in Verfy's folder; run it with --sandbox --agent")
+        if args.print:
+            print(json.dumps({"landlock_abi": landlock.abi(), "writable": [str(p) for p in landlock.writable_roots(Path.cwd(), args.allow_write)]}, indent=2))
+            return 0
+        try:
+            return landlock.run(args.cmd, Path.cwd(), args.allow_write)
+        except OSError as e:
+            print(f"verfy run: {e}", file=sys.stderr)
+            return 3
     settings = sandboxes.runtime_settings(get_policy(args), args.allow_host, args.allow_write, verfy_home(), sandboxes.agent_kind(args.cmd) if args.agent else False)
     text = json.dumps(settings, indent=2)
     if args.print:
@@ -2907,8 +2921,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--write", action="store_true", help="save the settings change (a backup is kept)")
     p.set_defaults(fn=cmd_hook)
 
-    p = sub.add_parser("run", help="run a command inside the sandbox runtime (`srt`), with settings from your policy (macOS, Linux, Windows through WSL2)")
-    p.add_argument("--sandbox", action="store_true", required=True, help="the only way to run: without it there is nothing to add to the command")
+    p = sub.add_parser("run", help="run a command inside the sandbox runtime (`srt`, macOS, Linux, Windows through WSL2) or under Linux Landlock write limits")
+    p.add_argument("--sandbox", action="store_true", help="run inside the sandbox runtime, with settings from your policy")
+    p.add_argument("--landlock", action="store_true", help="Linux: the kernel lets the command write only in this folder, the temporary folders and --allow-write paths")
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a host it may reach, on top of network.allow in your policy (repeat for more)")
     p.add_argument("--allow-env", action="append", default=[], metavar="NAME", help="an environment variable it may read, on top of PATH, HOME and the other basics (repeat for more)")

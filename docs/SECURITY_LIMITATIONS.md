@@ -141,3 +141,14 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **Encoded secrets**: arguments are decoded once from base64, hex and URL encoding and checked again, and two arguments that follow each other are checked joined. A secret encoded twice, compressed, encrypted, split three ways or sent over several calls is not seen.
 - **`verfy memory scan`** runs checks written for tool descriptions over instruction files, skills and agents' notes. Many lines it shows are meant by whoever wrote them; it shows each line so a person can judge, and it does not read agents' memory kept in a database or on a server.
 - **`verfy advisories`** knows only the servers started through npx, bunx, uvx or pipx in the configs Verfy reads, and only Verfy's own advisories. For a package with no version written it checks the version the registry serves today, which the runner fetches unless something is cached.
+
+## Added in 0.39.0
+
+- **`verfy policy test` and `verfy redteam`** check the policy against fixed cases. Passing them shows those cases are stopped; it does not show that nothing else gets through.
+- **`verfy usage`** reads the token counts Claude Code writes into its transcripts, on this computer only, and other agents are not read. Verfy has no prices built in; the cost is the estimate from the prices given, and without cache prices cache reads and writes are priced as input.
+- **`verfy outcome`** records what the system answered at that moment. A health check can pass and the service fail a minute later, and the git check sees only what the remote says and this clone holds.
+- **`verfy preview`** counts files and rows at the moment it runs; more can be there when the operation runs. SQL previews only SQLite, one DELETE, UPDATE, DROP TABLE or TRUNCATE at a time, and triggers and foreign keys that cascade are not counted.
+- **Splunk and webhook exports** send only what receipts hold. The webhook signature proves the sender holds the secret, not that the receipts are true; check them with `verfy verify`.
+- **`session.trusted_hosts`**: a host on the list is trusted completely, so a page on it that someone else can change (a comment, an upload) brings outside text in unnoticed.
+- **Browser uploads and forms**: a tool is taken as an upload by its name (upload, attach) and a path argument; a form by a list of fields with a reference to the page. A browser tool that takes a file another way, or a form built field by field with other names, is judged as before.
+- **`verfy run --landlock`** limits writing, not reading or the network, and only on Linux with Landlock. A command that writes through another process already running outside it (a daemon, a socket) is not held.

@@ -1188,6 +1188,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     var hasAmount = PATTERNS.amount_keys.some(function (ak) { return num(keys[ak]) !== null && keys[ak] !== undefined; });
     if (hasAmount && (intersects(w, setOf(verbs.payment)) || "currency" in keys || intersects(w, setOf(PATTERNS.capabilities.payment.name)))) return "payment";
+    // an upload reads a file and sends it out: browser_file_upload {"paths": ["report.pdf"]}
+    if (intersects(w, UPLOAD_WORDS) && pathKeyPresent) return "file_read";
     if (pathKeyPresent || PATTERNS.url_keys.some(function (uk) { return fileUrl(keys[uk]) !== null; })) {
       var sub = typeof keys.command === "string" ? setOf(words(keys.command)) : {};
       var groups = [sub, w];
@@ -1202,7 +1204,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (intersects(w, setOf(verbs.message)) && keyList.some(function (x) { return has(["to", "recipient", "recipients", "channel", "body", "text", "message", "subject", "chat_id", "content"], x); })) return "message";
     // a click or typing on a web page: browser_click {"element": "Place order", "ref": "e12"}
     if (intersects(w, setOf(PATTERNS.browser.acts)) && keyList.some(function (x) { return has(PATTERNS.browser.target_keys, x); })) return "browser";
+    // a whole form: browser_fill_form {"fields": [{"name": "Email", "ref": "e3", "value": "..."}]}
+    if (intersects(w, setOf(PATTERNS.browser.acts)) && formFields(keys.fields).length) return "browser";
     return "other";
+  }
+  var UPLOAD_WORDS = setOf(["upload", "attach"]);
+  // the fields of a form a browser tool fills, each with lower-case keys; [] when it is not one
+  function formFields(fields) {
+    if (!Array.isArray(fields)) return [];
+    var out = fields.filter(function (f) { return f !== null && typeof f === "object" && !Array.isArray(f); }).map(lowerKeys);
+    return out.some(function (f) { return Object.keys(f).some(function (k) { return has(PATTERNS.browser.target_keys, k); }); }) ? out : [];
   }
   // the path in a file: URL: a tool that takes `uri` reads the same file as one that takes `path`
   // SQL without comments, which can sit in the middle of a keyword's spacing
@@ -1517,11 +1528,20 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         PATTERNS.sql_patterns.forEach(function (r) { if (rx(r[2], r[3]).test(sqlText(args[qk]))) out.push(F(r[0], r[1], r[4])); });
         out = out.concat(checkDataAccess(args[qk], isObj(pol.sql) ? pol.sql : {}));
       } else if (kind.indexOf("file_") === 0) {
+        var uploading = intersects(setOf(words(String(tool).split("/").pop())), UPLOAD_WORDS) && kind === "file_read";
         pathsOf(args).forEach(function (kp) {
           var key = kp[0], p = kp[1], abs = ctx.path(p), h;
           var reading = kind === "file_read" || (kind === "file_write" && has(["source", "src", "source_path", "from"], key) && !has(words(tool), "move"));
           if (rx(PATTERNS.self_protect.secret.token, "i").test(p) || ctx.verfySecret(ctx.path(homeVars(p)))) {
             out.push(F("VFY-SELF-006", "deny", "Reads or changes Verfy's signing key or device token (" + p + ")." + SECRET_MSG));
+            return;
+          }
+          if (uploading) {
+            // the file leaves this computer: a key or a credentials file never does, anything else with a person
+            touchy = true;
+            h = ctx.protected_(abs) || ctx.sensitive(abs);
+            if (h) out.push(F("VFY-WEB-003", "deny", "Uploads " + p + ", a protected or sensitive file (`" + h + "`), which sends it out of this computer."));
+            else out.push(F("VFY-WEB-003", "ask", "Uploads " + p + ", which sends it out of this computer."));
             return;
           }
           if (reading && (has(words(tool), "grep") || has(words(tool), "search")) && ctx.holdsVerfy(ctx.path(homeVars(p)))) {
@@ -1566,7 +1586,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         argKeys.forEach(function (k) { if (given === null && k.toLowerCase() === "method" && typeof args[k] === "string") given = args[k]; });
         urls.forEach(function (u) { out = out.concat(checkUrl(u, ctx, given || "GET")); });
       }
-      var outward = network || has(["network", "message", "payment"], kind), strings = flattenStrings(args), seenSecret = false;
+      var outward = network || has(["network", "message", "payment", "browser"], kind), strings = flattenStrings(args), seenSecret = false;
       strings.forEach(function (pt) {
         var hits = scanSecrets(pt[1]);
         hits.forEach(function (s) {
@@ -1693,6 +1713,13 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (intersects(w, setOf(["click", "press", "submit", "tap", "dblclick"])) && rx(b.buy, "i").test(clicked)) out.push(F("VFY-WEB-001", "ask", "Clicks `" + clicked.slice(0, 80) + "`, which looks like it buys or pays for something."));
     var field = label(b.field_keys);
     if (intersects(w, setOf(["type", "fill"])) && rx(b.secret_field, "i").test(field)) out.push(F("VFY-WEB-002", "ask", "Types into a password or payment field (`" + field.slice(0, 80) + "`)."));
+    else if (intersects(w, setOf(["type", "fill"]))) {
+      var fs = formFields(keys.fields);
+      for (var i = 0; i < fs.length; i++) {
+        var name = b.field_keys.filter(function (k) { return typeof fs[i][k] === "string"; }).map(function (k) { return fs[i][k]; }).join(" ").slice(0, 300);
+        if (rx(b.secret_field, "i").test(name)) { out.push(F("VFY-WEB-002", "ask", "Types into a password or payment field (`" + name.slice(0, 80) + "`).")); break; }
+      }
+    }
     return out;
   }
   function luhn(digits) {
