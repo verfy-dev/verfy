@@ -152,4 +152,3 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **`session.trusted_hosts`**: a host on the list is trusted completely, so a page on it that someone else can change (a comment, an upload) brings outside text in unnoticed.
 - **Browser uploads and forms**: a tool is taken as an upload by its name (upload, attach) and a path argument; a form by a list of fields with a reference to the page. A browser tool that takes a file another way, or a form built field by field with other names, is judged as before.
 - **`verfy run --landlock`** limits writing, not reading or the network, and only on Linux with Landlock. A command that writes through another process already running outside it (a daemon, a socket) is not held.
-
