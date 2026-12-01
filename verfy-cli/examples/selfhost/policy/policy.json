@@ -1,0 +1,5 @@
+{
+  "network": { "unknown": "ask" },
+  "sql": { "tables": { "deny": ["payroll"] }, "max_rows": 1000 },
+  "messages": { "send": "ask" }
+}

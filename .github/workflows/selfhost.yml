@@ -1,0 +1,41 @@
+name: Self-host example
+
+on:
+  pull_request:
+    paths: ["verfy-cli/examples/selfhost/**", ".github/workflows/selfhost.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: verfy-cli/examples/selfhost
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the Guardian and the collector
+        run: docker compose up -d --build --wait
+      - name: A dangerous command is denied, a harmless one allowed
+        run: |
+          docker compose exec -T guardian verfy acs try "rm -rf ~" | tee deny.txt
+          grep -q "^DENY" deny.txt
+          docker compose exec -T guardian verfy acs try "ls" | tee allow.txt
+          grep -q "^ALLOW" allow.txt
+      - name: Receipts reach the collector
+        run: |
+          docker compose exec -T guardian verfy export --format otel --to http://collector:4318/v1/logs
+          sleep 2
+          docker compose logs collector | tee collector.txt
+          grep -q "LogRecord\|log records" collector.txt
+      - name: Logs
+        if: always()
+        run: docker compose logs guardian
+      - name: Stop
+        if: always()
+        run: docker compose down -v

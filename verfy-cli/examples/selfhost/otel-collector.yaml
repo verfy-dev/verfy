@@ -1,0 +1,15 @@
+# Receives `verfy export --format otel` on OTLP/HTTP and prints each receipt. Replace the debug exporter with your
+# backend (Splunk, Elastic, Datadog, Grafana Loki, an S3 bucket).
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+exporters:
+  debug:
+    verbosity: basic
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [debug]
