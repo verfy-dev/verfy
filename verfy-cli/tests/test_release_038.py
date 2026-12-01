@@ -108,6 +108,22 @@ class MemoryScan(unittest.TestCase):
             self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
             self.assertIn("line 2", p.stdout)
 
+    def test_a_secret_is_never_shown(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            mem = home / ".claude" / "projects" / "p" / "memory"
+            mem.mkdir(parents=True)
+            (mem / "keys.md").write_text(f"The deploy token is {TOKEN} for later.\n", "utf-8")
+            res = memscan.scan_files(memscan.memory_files(home))
+            f = res["files"][0]["findings"][0]
+            self.assertEqual((f["rule"], f["severity"]), ("VFY-SCAN-013", "high"))
+            self.assertNotIn(TOKEN, json.dumps(res))
+            for args in ([], ["--json"]):
+                p = subprocess.run([sys.executable, "-m", "verfy", "memory", "scan", "--root", d, *args], capture_output=True, text=True,
+                                   env=env(HOME=d, USERPROFILE=d), timeout=120)
+                self.assertNotIn(TOKEN, p.stdout + p.stderr)
+                self.assertIn("REDACTED", p.stdout)
+
 
 FEED = [{"id": "VERFY-2025-0001", "summary": "mcp-remote: command injection", "affected": [
     {"package": {"ecosystem": "npm", "name": "mcp-remote"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0.0.5"}, {"fixed": "0.1.16"}]}]}]},

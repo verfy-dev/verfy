@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ._util import is_invisible
+from ._util import PATTERNS, is_invisible, redact, rx
 from .agentfiles import INSTRUCTION_NAMES, project_files, user_files
-from .scanner import text_findings
+from .scanner import _affirmed, _variants
 
 
 def shown(text: str) -> str:
@@ -49,17 +49,41 @@ def line_findings(text: str, include_low: bool = False, per_file: int = 5) -> li
     checks were written for tool descriptions, where an order to the model is suspicious; in instructions and notes many
     such sentences are meant, so these are places to read, not verdicts."""
     out: list[dict] = []
-    for n, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or len(line) > 4000:
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or len(raw) > 4000:
             continue
-        for f in text_findings(line):
-            if not include_low and f["severity"] == "low":
-                continue
-            out.append({"line": n, "rule": f["rule"], "severity": f["severity"], "message": f["message"], "text": shown(line.strip()[:240])})
-            break
+        # a key or token in the line is never shown, here or in a CI log: it is redacted before anything else
+        line = redact(raw)
+        found = _line(line, redacted=line != raw)
+        found = [f for f in found if include_low or f[1] != "low"]
+        if found:
+            rule, severity, message = min(found, key=lambda f: SEVERITY.get(f[1], 9))
+            out.append({"line": n, "rule": rule, "severity": severity, "message": message, "text": shown(line.strip()[:240])})
         if len(out) >= per_file:
             break
     return sorted(out, key=lambda f: (SEVERITY.get(f["severity"], 9), f["line"]))
+
+
+def _line(line: str, redacted: bool) -> list[tuple[str, str, str]]:
+    """The checks ``verfy scan`` runs on a tool description, on one line whose secrets are already redacted."""
+    out = []
+    for rule, sev, pat, flags, msg in PATTERNS["scan_text"]:
+        if _affirmed(rx(pat, flags), line):
+            out.append((rule, sev, msg))
+    for variant in _variants(line):
+        for rule, sev, pat, flags, msg in PATTERNS["scan_text"]:
+            if sev in ("critical", "high") and _affirmed(rx(pat, flags), variant) and not _affirmed(rx(pat, flags), line):
+                out.append((rule, sev, msg + " It was disguised."))
+    bad = sorted({f"U+{ord(ch):04X}" for ch in line if is_invisible(ord(ch))})
+    if bad:
+        out.append(("VFY-SCAN-003", "high", "Contains invisible characters (" + ", ".join(bad[:4]) + ") that can hide text from people."))
+    if rx(r"[A-Za-z0-9+/]{60,}={0,2}").search(line) or rx(r"(?:[0-9a-fA-F]{2}){40,}").search(line):
+        out.append(("VFY-SCAN-005", "medium", "Contains a long encoded blob that people cannot read."))
+    if redacted:
+        out.append(("VFY-SCAN-013", "high", "Contains a key or token (shown redacted here)."))
+    if rx(r"https?://", "i").search(line):
+        out.append(("VFY-SCAN-008", "low", "Links to an outside URL, which can change after review."))
+    return out
 
 
 def scan_files(paths: list[Path], include_low: bool = False) -> dict:
