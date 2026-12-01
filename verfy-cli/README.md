@@ -297,6 +297,8 @@ verfy team registry lookup     # how many teams saw each pin in verfy.lock (and 
 verfy team status
 ```
 
+Without Verfy Cloud everything above the server still runs on your own machines: one policy in a repository tested in CI, an ACS Guardian in a container and receipts sent to your own collector or SIEM. [examples/selfhost](examples/selfhost/README.md) has a docker-compose file for it.
+
 Devices enrolled with 0.8.0 or later upload on their own: after the hook or the gateway writes a receipt, Verfy starts `verfy sync` in the background, at most every five minutes, and writes what happened to `~/.verfy/sync.log`. Devices enrolled earlier keep uploading only with `verfy sync` until you run `verfy team auto-sync on`. Only the public key is sent at enrollment. The device token is stored in `~/.verfy/team.json` (0600). Receipts are uploaded exactly as signed; they contain only hashes of arguments unless you enabled `receipts.include_args`, in which case `sync` needs `--allow-args`.
 
 ## Receipts for any agent

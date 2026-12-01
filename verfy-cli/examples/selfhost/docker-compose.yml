@@ -1,0 +1,21 @@
+# Verfy without Verfy Cloud: an ACS Guardian with your policy, and an OpenTelemetry collector for the receipts.
+#   docker compose up -d --build --wait
+#   docker compose exec guardian verfy acs try "rm -rf ~"     # DENY
+#   docker compose exec guardian verfy export --format otel --to http://collector:4318/v1/logs
+services:
+  guardian:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787" # only this machine; put TLS in front of it before others reach it
+    volumes:
+      - verfy-home:/data
+      - ./policy:/policy:ro
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+volumes:
+  verfy-home:
