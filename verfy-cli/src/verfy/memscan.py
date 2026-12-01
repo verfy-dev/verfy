@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ._util import PATTERNS, is_invisible, redact, rx
+from ._util import PATTERNS, is_invisible, rx, scan_secrets
 from .agentfiles import INSTRUCTION_NAMES, project_files, user_files
 from .scanner import _affirmed, _variants
 
@@ -52,13 +52,17 @@ def line_findings(text: str, include_low: bool = False, per_file: int = 5) -> li
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or len(raw) > 4000:
             continue
-        # a key or token in the line is never shown, here or in a CI log: it is redacted before anything else
-        line = redact(raw)
-        found = _line(line, redacted=line != raw)
+        # a line with a key or token is never shown, here or in a CI log: only that it holds one
+        if scan_secrets(raw):
+            holds_key = True
+        else:
+            holds_key = False
+        found = _line(raw, redacted=holds_key)
         found = [f for f in found if include_low or f[1] != "low"]
         if found:
             rule, severity, message = min(found, key=lambda f: SEVERITY.get(f[1], 9))
-            out.append({"line": n, "rule": rule, "severity": severity, "message": message, "text": shown(line.strip()[:240])})
+            text = "(this line holds a key or token, so it is not shown)" if holds_key else shown(raw.strip()[:240])
+            out.append({"line": n, "rule": rule, "severity": severity, "message": message, "text": text})
         if len(out) >= per_file:
             break
     return sorted(out, key=lambda f: (SEVERITY.get(f["severity"], 9), f["line"]))
@@ -80,7 +84,7 @@ def _line(line: str, redacted: bool) -> list[tuple[str, str, str]]:
     if rx(r"[A-Za-z0-9+/]{60,}={0,2}").search(line) or rx(r"(?:[0-9a-fA-F]{2}){40,}").search(line):
         out.append(("VFY-SCAN-005", "medium", "Contains a long encoded blob that people cannot read."))
     if redacted:
-        out.append(("VFY-SCAN-013", "high", "Contains a key or token (shown redacted here)."))
+        out.append(("VFY-SCAN-013", "high", "Contains a key or token."))
     if rx(r"https?://", "i").search(line):
         out.append(("VFY-SCAN-008", "low", "Links to an outside URL, which can change after review."))
     return out

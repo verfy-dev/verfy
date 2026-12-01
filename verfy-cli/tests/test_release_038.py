@@ -122,7 +122,7 @@ class MemoryScan(unittest.TestCase):
                 p = subprocess.run([sys.executable, "-m", "verfy", "memory", "scan", "--root", d, *args], capture_output=True, text=True,
                                    env=env(HOME=d, USERPROFILE=d), timeout=120)
                 self.assertNotIn(TOKEN, p.stdout + p.stderr)
-                self.assertIn("REDACTED", p.stdout)
+                self.assertIn("holds a key or token", p.stdout)
 
 
 FEED = [{"id": "VERFY-2025-0001", "summary": "mcp-remote: command injection", "affected": [
