@@ -59,6 +59,9 @@ def load_policy(source: str | os.PathLike | dict | None = None, *, workspace: st
         raise ValueError("packages.allow must be a list of package names")
     if (pol.get("session") or {}).get("include_network", False) not in (True, False):
         raise ValueError("session.include_network must be true or false")
+    trusted_hosts = (pol.get("session") or {}).get("trusted_hosts", [])
+    if not isinstance(trusted_hosts, list) or not all(isinstance(h, str) and re.fullmatch(r"(\*\.)?[A-Za-z0-9.-]+", h) for h in trusted_hosts):
+        raise ValueError("session.trusted_hosts must be a list of host names (example.com or *.example.com)")
     # read with the default "ask" where it is used, and left out of the default policy (see prompt_secrets below)
     if not isinstance(pol.get("messages", {}), dict) or (pol.get("messages") or {}).get("send", "ask") not in ("ask", "deny", "allow"):
         raise ValueError("messages.send must be ask, deny or allow")

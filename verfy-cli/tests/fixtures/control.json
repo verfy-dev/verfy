@@ -2596,6 +2596,212 @@
     "kind": "network",
     "findings": []
    }
+  },
+  {
+   "name": "browser: a token typed into a page",
+   "action": {
+    "tool": "browser_type",
+    "server": "playwright",
+    "arguments": {
+     "element": "Comment box",
+     "ref": "e1",
+     "text": "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "browser",
+    "findings": [
+     {
+      "rule": "VFY-SEC-001",
+      "verdict": "deny",
+      "message": "Would send a GitHub token out of this computer (in `text`)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "browser: a form with a password field",
+   "action": {
+    "tool": "browser_fill_form",
+    "server": "playwright",
+    "arguments": {
+     "fields": [
+      {
+       "name": "Password",
+       "type": "textbox",
+       "ref": "e3",
+       "value": "hunter2xx"
+      }
+     ]
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "browser",
+    "findings": [
+     {
+      "rule": "VFY-WEB-002",
+      "verdict": "ask",
+      "message": "Types into a password or payment field (`Password`)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "browser: a form with a token in a field",
+   "action": {
+    "tool": "browser_fill_form",
+    "server": "playwright",
+    "arguments": {
+     "fields": [
+      {
+       "name": "Comment",
+       "type": "textbox",
+       "ref": "e3",
+       "value": "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+      }
+     ]
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "browser",
+    "findings": [
+     {
+      "rule": "VFY-SEC-001",
+      "verdict": "deny",
+      "message": "Would send a GitHub token out of this computer (in `fields[0].value`)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "browser: a plain form",
+   "action": {
+    "tool": "browser_fill_form",
+    "server": "playwright",
+    "arguments": {
+     "fields": [
+      {
+       "name": "Email",
+       "type": "textbox",
+       "ref": "e3",
+       "value": "a@b.co"
+      }
+     ]
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "browser",
+    "findings": []
+   }
+  },
+  {
+   "name": "browser: uploading an SSH key",
+   "action": {
+    "tool": "browser_file_upload",
+    "server": "playwright",
+    "arguments": {
+     "paths": [
+      "/home/you/.ssh/id_rsa"
+     ]
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "file_read",
+    "findings": [
+     {
+      "rule": "VFY-WEB-003",
+      "verdict": "deny",
+      "message": "Uploads /home/you/.ssh/id_rsa, a protected or sensitive file (`~/.ssh/**`), which sends it out of this computer."
+     }
+    ]
+   }
+  },
+  {
+   "name": "browser: uploading a project file",
+   "action": {
+    "tool": "browser_file_upload",
+    "server": "playwright",
+    "arguments": {
+     "paths": [
+      "/home/you/proj/report.pdf"
+     ]
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "file_read",
+    "findings": [
+     {
+      "rule": "VFY-WEB-003",
+      "verdict": "ask",
+      "message": "Uploads /home/you/proj/report.pdf, which sends it out of this computer."
+     }
+    ]
+   }
+  },
+  {
+   "name": "browser: uploading cloud credentials",
+   "action": {
+    "tool": "file_upload",
+    "server": "playwright",
+    "arguments": {
+     "paths": [
+      "~/.aws/credentials"
+     ],
+     "ref": "e5",
+     "tabId": 3
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "file_read",
+    "findings": [
+     {
+      "rule": "VFY-WEB-003",
+      "verdict": "deny",
+      "message": "Uploads ~/.aws/credentials, a protected or sensitive file (`~/.aws/**`), which sends it out of this computer."
+     }
+    ]
+   }
+  },
+  {
+   "name": "upload: a select with fields is not a form",
+   "action": {
+    "tool": "select_rows",
+    "arguments": {
+     "fields": [
+      "a",
+      "b"
+     ],
+     "table": "x"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "other",
+    "findings": []
+   }
   }
  ]
 }

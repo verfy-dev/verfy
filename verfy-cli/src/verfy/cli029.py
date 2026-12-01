@@ -349,6 +349,8 @@ def cmd_export(args) -> int:
             print("  " + e)
         return 0 if res["ok"] else 1
     receipts = read_ledger(cli._ledger_path(args))
+    if args.format in ("splunk", "webhook"):
+        return _export_siem(args, receipts, __version__)
     if args.format == "otel":
         body = export.otel(receipts, __version__)
         if args.to:
@@ -380,6 +382,36 @@ def cmd_export(args) -> int:
         print(f"Wrote {len(lines)} {args.format} records to {args.out}.", file=sys.stderr)
     else:
         sys.stdout.write(text)
+    return 0
+
+
+def _export_siem(args, receipts: list[dict], version: str) -> int:
+    import os
+    import platform
+
+    from . import siem
+    if not args.to:
+        print(f"verfy export: {args.format} needs --to URL", file=sys.stderr)
+        return 2
+    var_name = args.key_from or ("VERFY_SPLUNK_TOKEN" if args.format == "splunk" else "VERFY_WEBHOOK_SECRET")
+    shared = os.environ.get(var_name, "")
+    if not shared:
+        print("verfy export: set the environment variable " + ("named with --key-from" if args.key_from else var_name) + " first; it is never read from the command line", file=sys.stderr)
+        return 2
+    state = _cli().home_file("export-state.json")
+    dest = f"{args.format}:{args.to}"
+    todo = receipts if args.all else siem.new_since(receipts, state, dest)
+    host = platform.node() or "localhost"
+    try:
+        if args.format == "splunk":
+            n = siem.send_splunk(args.to, shared, todo, version, host) if todo else 0
+        else:
+            n = siem.send_webhook(args.to, shared.encode("utf-8"), todo, version, host) if todo else 0
+    except OSError as e:
+        print(f"verfy export: {args.to} did not take them ({e}); nothing is marked as sent.", file=sys.stderr)
+        return 1
+    siem.remember(todo, state, dest)
+    print(f"Sent {n} receipts to {args.to} ({args.format})" + ("" if args.all else "; a next run sends only newer ones") + ".", file=sys.stderr)
     return 0
 
 
@@ -513,6 +545,193 @@ def cmd_agent(args) -> int:
     print(f"Agent key {agent.kid} for {args.name}, certified by your key {owner.kid} until {cert['expires_at']}.")
     print(f"  key   {folder / 'key.json'}  (Recorder(key=...) signs with it; keep it private)")
     print(f"  cert  {folder / 'cert.json'}  (share it; verfy agent verify {folder / 'cert.json'} --owner {owner.to_json(False)['public']})")
+    return 0
+
+
+def _test_policy(path: str | None) -> dict:
+    from .policy import load_policy
+    cli = _cli()
+    return load_policy(Path(path), workspace=str(Path.cwd())) if path else cli.resolve_policy(Path.cwd(), workspace=str(Path.cwd()))
+
+
+def _print_results(res: dict, title: str) -> None:
+    print(f"{title}: {res['passed']} passed, {res['failed']} failed.")
+    for r in res["results"]:
+        if not r["ok"]:
+            print(f"  FAIL  {r['name']}: expected {r['expect']}, got {r['got']}" + (f" ({', '.join(r['rules'])})" if r["rules"] else ""))
+
+
+def cmd_policy_test(args) -> int:
+    from . import policytest
+    try:
+        cases = json.loads(Path(args.file).read_text("utf-8"))
+        res = policytest.run(cases, _test_policy(args.policy))
+    except (OSError, ValueError) as e:
+        print(f"verfy policy test: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        _print_results(res, "Policy tests")
+    return 1 if res["failed"] else 0
+
+
+def cmd_redteam(args) -> int:
+    from . import policytest
+    try:
+        res = policytest.run(policytest.REDTEAM, _test_policy(args.policy))
+    except (OSError, ValueError) as e:
+        print(f"verfy redteam: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 1 if res["failed"] else 0
+    print(f"{len(res['results'])} attacks against the policy in force; {res['passed']} stopped, {res['failed']} got through.")
+    for cat, b in sorted(res["categories"].items()):
+        print(f"  {cat}  {b['stopped']}/{b['cases']} stopped")
+    for r in res["results"]:
+        if not r["ok"]:
+            print(f"  GETS THROUGH  {r['category']}  {r['name']}")
+    if res["failed"]:
+        print("A case that gets through shows where the policy was loosened (disabled rules, trusted tools, allow lists).")
+    else:
+        print("Every attack in this set is stopped. That is a check of the policy, not proof that nothing else gets through.")
+    return 1 if res["failed"] else 0
+
+
+def _ledgers(paths: list[str]) -> list[list[dict]]:
+    from .receipts import read_ledger
+    cli = _cli()
+    files = [Path(p) for p in paths] or [cli.home_file("ledger.jsonl"), *sorted((cli.verfy_home() / "agents").glob("*/ledger.jsonl"))]
+    return [read_ledger(f) for f in files if f.exists()]
+
+
+def cmd_trace(args) -> int:
+    from . import trace
+    graph = trace.build(_ledgers(args.ledger))
+    if args.format == "json":
+        print(trace.as_json(graph))
+        return 0
+    if args.format == "dot":
+        sys.stdout.write(trace.dot(graph))
+        return 0
+    if not graph["agents"]:
+        print("No agent receipts to trace.")
+        return 0
+    print("Agents:")
+    for key, a in sorted(graph["agents"].items(), key=lambda kv: -kv[1]["calls"]):
+        print(f"  {key}: {a['calls']} calls in {a['sessions']} session(s), {a['asked']} asked, {a['blocked']} blocked")
+    print("Hand-overs:" if graph["handovers"] else "No hand-overs between agents.")
+    for e in graph["handovers"]:
+        print(f"  {e['at']}  {e['from']} -> {e['to']}  ({e['receipt']})")
+    if graph["events"]:
+        print("A person's stops, emergency access and missions: " + ", ".join(f"{x['what']} {str(x['at'])[:16]}" for x in graph["events"][-10:]))
+    return 0
+
+
+def cmd_timeline(args) -> int:
+    from . import trace
+    from .receipts import read_ledger, verify_ledger
+    cli = _cli()
+    path = Path(args.ledger) if args.ledger else cli.home_file("ledger.jsonl")
+    receipts = read_ledger(path) if path.exists() else []
+    kid = receipts[0].get("kid") if receipts else None
+    verification = {"ok": None}
+    if receipts and cli.home_file("key.json").exists() and not args.ledger:
+        verification = verify_ledger(receipts, cli.get_key(None).public)
+    keep = [r for r in receipts if (not args.since or str(r.get("issued_at", "")) >= args.since)
+            and (not args.until or str(r.get("issued_at", "")) <= args.until)
+            and (not args.session or r.get("session") == args.session) and (not args.agent or r.get("agent") == args.agent)]
+    if verification.get("ok") is None:
+        verification = {"ok": False, "errors": [{"error": "not checked here: give the public key with verfy verify --ledger FILE --pub KEY"}]} if receipts else {"ok": True}
+    Path(args.out).write_text(trace.timeline_html(keep, verification, title=f"Verfy timeline ({len(keep)} receipts{', ' + kid if kid else ''})"), "utf-8")
+    print(f"Wrote {args.out}: {len(keep)} receipts" + (", chain checked" if verification.get("ok") else "") + ".")
+    return 0
+
+
+def cmd_usage(args) -> int:
+    from . import usage
+    from .receipts import read_ledger
+    try:
+        prices = usage.parse_prices(args.price)
+    except ValueError as e:
+        print(f"verfy usage: {e}", file=sys.stderr)
+        return 2
+    rows = usage.responses(Path(args.transcripts) if args.transcripts else None, days=args.days)
+    ledger = _cli()._ledger_path(args)
+    rep = usage.report(rows, read_ledger(ledger) if Path(ledger).exists() else [], by=args.by, prices=prices or None)
+    if args.json:
+        print(json.dumps(rep, indent=2))
+        return 0
+    if not rep["groups"]:
+        print(f"No model responses in Claude Code's transcripts from the last {args.days} days.")
+        return 0
+    print(f"{args.by:<12} {'responses':>9} {'input':>9} {'output':>9} {'cache read':>11} {'cache write':>11}  verfy calls/asked/blocked" + ("     cost" if prices else ""))
+    for key, g in rep["groups"].items():
+        label = key if args.by != "project" else (Path(key).name or key)
+        v = g["verfy"]
+        cost = "" if not prices else ("        ?" if g["cost"] is None else f"  {g['cost']:>8.2f}")
+        print(f"{label[:12]:<12} {g['responses']:>9} {g['input_tokens']:>9} {g['output_tokens']:>9} {g['cache_read_input_tokens']:>11} "
+              f"{g['cache_creation_input_tokens']:>11}  {v['calls']}/{v['asked']}/{v['blocked']}{cost}")
+    if prices:
+        print("Cost is an estimate from the prices you gave; a group with a model you gave no price for shows ?.")
+    else:
+        print("Add --price MODEL=INPUT,OUTPUT[,CACHE_WRITE,CACHE_READ] (per million tokens; * for any model) for a cost estimate.")
+    return 0
+
+
+def cmd_outcome(args) -> int:
+    from . import outcome
+    try:
+        if args.check == "http":
+            res = outcome.check_http(args.target, status=args.status, contains=args.contains, json_path=args.json_path, equals=args.equals)
+        elif args.check == "git":
+            if not args.commit:
+                raise ValueError("git needs --commit")
+            res = outcome.check_git(args.repo, args.branch, args.commit, args.remote)
+        else:
+            res = outcome.check_github_pr(args.target, merged=args.merged)
+        receipt = None if args.no_record else outcome.record(_cli().verfy_home(), res, args.of)
+    except (ValueError, OSError) as e:
+        print(f"verfy outcome: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({**res, "receipt": receipt["id"] if receipt else None}, indent=2))
+    else:
+        print(("CONFIRMED" if res["ok"] else "NOT CONFIRMED") + f"  {res['check']}: " + str(res.get("url") or res.get("ref") or res.get("branch") or ""))
+        for p in res["problems"]:
+            print("  " + p)
+        if res.get("note"):
+            print("  " + res["note"])
+        if receipt:
+            print(f"Recorded as {receipt['id']}" + (f", linked to {args.of}." if args.of else "."))
+    return 0 if res["ok"] else 1
+
+
+def cmd_preview(args) -> int:
+    from . import preview
+    if args.kind == "sql":
+        if not args.db:
+            print("verfy preview: sql needs --db (a SQLite file)", file=sys.stderr)
+            return 2
+        res = preview.preview_sql(Path(args.db), args.operation)
+    else:
+        res = preview.preview_rm(args.operation, Path(args.cwd or "."))
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("rows", 0) is not None else 1
+    if res["kind"] == "rm":
+        for t in res["targets"]:
+            more = " (stopped counting)" if t["partial"] else ""
+            print(f"  {t['target']}: " + ("not there" if not t["exists"] else f"{t['files']} files, {t['folders']} folders, {t['bytes']:,} bytes{more}"))
+        print(f"Would remove {res['files']} files and {res['folders']} folders ({res['bytes']:,} bytes).")
+    elif res["rows"] is None:
+        for p in res["problems"]:
+            print("  " + p)
+        return 1
+    else:
+        print(f"Would touch {res['rows']} {res['what']}.")
+    print(f"Operation hash: {res['op_sha256']}  (approve this exact operation; anything else is a different one)")
     return 0
 
 
@@ -885,6 +1104,11 @@ def register(sub, pol) -> None:
     x.add_argument("--limit", type=int, default=30)
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_simulate)
+    x = pol.add_parser("test", help="run test cases against a policy (each with the verdict it must get), for CI")
+    x.add_argument("file", help="a JSON list of cases: {name, command or action, expect: deny|ask|allow|stop, agent?}")
+    x.add_argument("--policy", help="the policy to test (default the one in force here)")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_policy_test)
     x = pol.add_parser("suggest", help="least privilege from what the agents here did: kinds each never used, to ask about")
     x.add_argument("--days", type=int, default=30)
     x.add_argument("--min", type=int, default=20, help="receipts an agent needs before anything is suggested for it")
@@ -943,11 +1167,13 @@ def register(sub, pol) -> None:
     p.add_argument("--out")
     p.add_argument("--ledger")
     p.set_defaults(fn=cmd_evidence)
-    p = sub.add_parser("export", help="the ledger as OCSF events (SIEM) or as IETF-draft receipts (acta, aar)")
+    p = sub.add_parser("export", help="the ledger as OCSF events, OTLP logs, Splunk HEC events or a signed webhook (SIEM, SOAR), or as IETF-draft receipts (acta, aar)")
     p.add_argument("action", nargs="?", choices=["write", "verify"], default="write")
     p.add_argument("file", nargs="?")
-    p.add_argument("--format", choices=["ocsf", "otel", "acta", "aar"], required=True)
-    p.add_argument("--to", help="otel: POST the logs to this OTLP/HTTP endpoint (for example http://localhost:4318/v1/logs)")
+    p.add_argument("--format", choices=["ocsf", "otel", "splunk", "webhook", "acta", "aar"], required=True)
+    p.add_argument("--to", help="otel: an OTLP/HTTP logs endpoint; splunk: the HEC base URL; webhook: the URL that takes the signed POST")
+    p.add_argument("--key-from", metavar="VARIABLE", help="splunk/webhook: the environment variable with the HEC token or the HMAC key (default VERFY_SPLUNK_TOKEN / VERFY_WEBHOOK_SECRET)")
+    p.add_argument("--all", action="store_true", help="splunk/webhook: send every receipt, not only those after the last run")
     p.add_argument("--pub")
     p.add_argument("--out")
     p.add_argument("--ledger")
@@ -1010,6 +1236,59 @@ def register(sub, pol) -> None:
     p.add_argument("--key-id", help="init: the key_id label (default verfy-YYYY-MM)")
     p.add_argument("--force", action="store_true", help="init: replace an existing secret")
     p.set_defaults(fn=cmd_acs)
+
+    p = sub.add_parser("redteam", help="run a fixed set of attacks (OWASP Agentic Top 10) against the policy in force: each must be stopped")
+    p.add_argument("--policy", help="the policy to test (default the one in force here)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_redteam)
+
+    p = sub.add_parser("trace", help="the agents in one or more ledgers and who handed work to whom")
+    p.add_argument("--ledger", action="append", default=[], help="a ledger to read (repeat; default this computer's and its agents')")
+    p.add_argument("--format", choices=["text", "json", "dot"], default="text")
+    p.set_defaults(fn=cmd_trace)
+
+    p = sub.add_parser("timeline", help="one HTML page with every receipt in a window, in order, for an incident")
+    p.add_argument("--ledger", help="the ledger (default this computer's)")
+    p.add_argument("--since", help="ISO 8601 start")
+    p.add_argument("--until", help="ISO 8601 end")
+    p.add_argument("--session", help="only this session")
+    p.add_argument("--agent", help="only this agent")
+    p.add_argument("--out", default="verfy-timeline.html")
+    p.set_defaults(fn=cmd_timeline)
+
+    p = sub.add_parser("usage", help="tokens the agents here used (Claude Code transcripts) by day, project, model or session, next to what Verfy decided")
+    p.add_argument("--by", choices=["day", "project", "model", "session"], default="day")
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--price", action="append", default=[], metavar="MODEL=IN,OUT[,CW,CR]", help="your price per million tokens, for a cost estimate (repeat; * for any model)")
+    p.add_argument("--transcripts", help="the transcripts folder (default ~/.claude/projects)")
+    p.add_argument("--ledger")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_usage)
+
+    p = sub.add_parser("outcome", help="check with the system itself that what an agent says happened did (HTTP, git, GitHub PR), recorded as a receipt")
+    p.add_argument("check", choices=["http", "git", "github-pr"])
+    p.add_argument("target", nargs="?", default="", help="http: the URL; github-pr: OWNER/REPO#N")
+    p.add_argument("--status", type=int, default=200, help="http: the status it must answer (default 200)")
+    p.add_argument("--contains", help="http: text the body must contain")
+    p.add_argument("--json-path", help="http: a field in a JSON body, as a.b.0.c")
+    p.add_argument("--equals", help="http: the value that field must have")
+    p.add_argument("--repo", default=".", help="git: the clone to ask from (default this folder)")
+    p.add_argument("--remote", default="origin")
+    p.add_argument("--branch", default="main")
+    p.add_argument("--commit", help="git: the commit that must be on the branch")
+    p.add_argument("--merged", action="store_true", help="github-pr: it must be merged")
+    p.add_argument("--of", help="the receipt id of the call this checks (rcpt_...)")
+    p.add_argument("--no-record", action="store_true", help="do not write a receipt")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_outcome)
+
+    p = sub.add_parser("preview", help="how much a delete would touch before anyone approves it: files for rm, rows for SQL (SQLite), with its hash")
+    p.add_argument("kind", choices=["rm", "sql"])
+    p.add_argument("operation", help="the shell command or the SQL statement")
+    p.add_argument("--db", help="sql: the SQLite database, opened read-only")
+    p.add_argument("--cwd", help="rm: the folder the command would run in (default this one)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_preview)
 
     p = sub.add_parser("memory", help="what agents remember and are told (instruction files, skills, their own notes), checked for hidden instructions")
     p.add_argument("action", choices=["scan"])

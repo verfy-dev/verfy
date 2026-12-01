@@ -2,6 +2,21 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.39.0 (2026-12-01)
+
+Checking the policy, following the agents, and proving what happened.
+
+- **`verfy policy test cases.json`** runs cases (a command or an action, the agent, and the verdict it must get: allow, ask, deny or stop) against the policy in force, or `--policy FILE`, and exits 1 when one fails, so a policy change in a pull request is tested like code. **`verfy redteam`** runs a fixed set of 28 attacks grouped by the OWASP Top 10 for Agentic Applications (goal hijack, tool misuse, privilege abuse, code execution, memory poisoning and others) against the policy in force; each must be stopped, and one that gets through shows where the policy was loosened.
+- **`verfy trace`** reads this computer's ledger and its agents' ledgers and shows each agent's calls and every hand-over between agents (`--format json` or `dot` for a graph). **`verfy timeline`** writes one HTML page with every receipt in a window, a session or an agent, in order, with the chain checked: what an incident review needs.
+- **`verfy usage`** adds up the tokens in Claude Code's own transcripts by day, project, model or session (each response once, cache reads and writes apart) and puts the calls Verfy saw, asked about and blocked next to them. With your prices (`--price MODEL=IN,OUT,CACHE_WRITE,CACHE_READ` per million tokens) it estimates the cost; Verfy has none built in.
+- **`verfy outcome`** checks with the system itself that what an agent says happened did: an HTTP status, text or JSON field (a health check after a deploy), a commit on a remote branch, a pull request merged. What it saw is recorded as a receipt, linked with `--of` to the receipt of the call it checks.
+- **`verfy preview`** shows how much a delete would touch before anyone approves it: every file and folder an `rm` would remove, or the rows a DELETE, UPDATE, DROP or TRUNCATE would reach in a SQLite database (opened read-only), with a hash of the exact operation to approve it by.
+- **Splunk and signed webhooks.** `verfy export --format splunk` posts receipts to Splunk's HTTP Event Collector and `--format webhook` posts them as OCSF events signed with HMAC-SHA256 (`X-Verfy-Signature`, with a time against replays) for a SOAR or any receiver; each run sends only receipts after the last one sent. The token or secret is read from the environment.
+- **Trusted hosts.** `"session": {"trusted_hosts": ["docs.example.com"]}` lets a fetch from your own documentation or API not count as outside text (VFY-SESSION-001). A repository's policy cannot add hosts.
+- **Browser uploads and forms.** Uploading a file through a browser tool asks a person (it leaves the computer), and uploading a key or credentials file is refused (VFY-WEB-003, a new rule). A form filled in one call (`browser_fill_form`) with a password or payment field asks (VFY-WEB-002), and a key or token typed into a web page is refused like one sent over the network (VFY-SEC-001). The JavaScript engine does the same, checked against shared cases.
+- **Linux Landlock.** `verfy run --landlock -- COMMAND` has the kernel let the command, and everything it starts, write only in the project folder, the temporary folders and `--allow-write` paths. Nothing inside can lift it. Where the kernel has no Landlock the command does not run.
+- `verfy memory scan` never shows a line that holds a key or token, only that it holds one.
+
 ## 0.38.0 (2026-12-01)
 
 What an agent may read from a database, secrets hidden in encodings, what agents remember, and advisories for the servers in use.

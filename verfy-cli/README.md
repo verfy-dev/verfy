@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.38.0
+    rev: cli-v0.39.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.38.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.39.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -467,6 +467,8 @@ verfy proxy --name memory -- verfy run --sandbox --allow-write ~/.npm --allow-ho
 | Paths it cannot read | credential paths, `~/.verfy` (unless `--agent`) and `files.sensitive` |
 | Environment it gets | `PATH`, `HOME` and other basics, and what you name with `--allow-env NAME`; with `--agent` also `ANTHROPIC_*` and `CLAUDE_*` |
 
+On Linux, `verfy run --landlock -- COMMAND` (0.39.0) needs no other program: the kernel's Landlock (5.13 and later) lets the command and everything it starts write only in this folder, the temporary folders and `--allow-write` paths, and nothing inside can lift it. Reading and the network are not limited, so it is the smaller of the two; run it from the project folder, not the home folder. Where the kernel has no Landlock the command does not run (exit 3).
+
 If `srt` is missing, or sits in a folder the command could write to, the command does not run (exit 3). It works on macOS and Linux. Native Windows has no sandbox runtime, so there `verfy run --sandbox` goes to `verfy run` inside WSL2, which needs verfy and `srt` installed inside it; without them the command does not run. The policy and the environment are then the ones inside WSL2, and the Windows user's credential folders under `/mnt` are closed too. Otherwise the exit code is the command's own. With `--agent` the hook needs Verfy's folder, so the guard, not the sandbox, keeps the agent out of the signing key.
 
 Receipts then carry `"sandbox": "srt"` (or `"claude-code"` when Claude Code's sandbox is on). That is what this machine states, not a proof. `srt` is a research preview. API keys in your environment stay outside the sandbox unless you pass them, and a key you do pass can leave through any host you allow.
@@ -533,6 +535,7 @@ A web page or a tool's answer can carry instructions for the agent. Once a sessi
 - `"hooks"` (the default since 0.28.1): on in agents with hooks, where the agent puts the question to you. The MCP gateway leaves it alone, because nobody may be there to answer (`on_ask` is `deny` by default).
 - `"ask"`: also in the MCP gateway, where a server's answer counts as outside text. `"deny"` refuses instead of asking; the `strict` template sets it. `"off"` turns it off.
 - `"include_network": true` makes every request to a site not on `network.allow` wait too, not only uploads and pushes.
+- `"trusted_hosts": ["docs.example.com", "*.internal.example"]` (0.39.0): a fetch whose every address is on the list does not count as outside text, for your own documentation or API. A host where other people can write (a code host, a wiki, an issue tracker) does not belong on it. A repository's policy cannot add hosts, and an MCP server's answer still counts whatever it names.
 
 ## Messages wait for a person
 
@@ -674,6 +677,16 @@ verfy mission status              # the task in hand; verfy mission end stops it
 verfy policy suggest              # least privilege from the ledger: risky kinds each agent never used, to ask about
 verfy memory scan                 # instruction files, skills and agents' own notes, checked for hidden instructions
 verfy advisories                  # the MCP servers configured here that a Verfy Advisory covers, by the version they run
+verfy policy test cases.json      # cases with the verdict each must get, against the policy in force (exit 1 in CI)
+verfy redteam                     # a fixed set of attacks (OWASP Agentic Top 10) against the policy in force
+verfy trace                       # the agents in the ledgers here and who handed work to whom (--format dot)
+verfy timeline --since 2026-12-01T09:00 --out incident.html   # one page with every receipt in a window, chain checked
+verfy usage --by project --price '*=3,15,3.75,0.3'            # tokens from Claude Code's transcripts, next to what Verfy decided
+verfy outcome http https://app.example/health --json-path version --equals 1.4.0 --of rcpt_...   # did the deploy happen?
+verfy outcome git --branch main --commit 1ca59bc   # is the commit on the remote branch
+verfy outcome github-pr owner/repo#12 --merged     # was the pull request merged
+verfy preview rm "rm -rf build dist"               # what a delete would remove, with the hash to approve it by
+verfy preview sql "DELETE FROM orders WHERE status = 'old'" --db app.db   # how many rows (SQLite, read-only)
 verfy facts airtable              # the trust registry's facts about a server, checked with Verfy's published key
 verfy mandate check cart.json --amount 42.50 --currency USD --payee shop   # AP2 mandates, x402 payment requirements
 verfy mandate check cart.json --amount 42.50 --key merchant.jwk               # also the merchant's or user's signature inside
@@ -682,6 +695,8 @@ verfy claim verify clm_....json                 # anyone checks it again, offlin
 verfy acs init && verfy acs serve               # a Guardian for the OWASP Agent Control Standard (ACS 0.1.0) at http://127.0.0.1:8787/acs
 verfy acs try "rm -rf ~"                        # one signed tool call against the running Guardian
 verfy export --format otel --to http://localhost:4318/v1/logs   # the ledger as OpenTelemetry logs
+VERFY_SPLUNK_TOKEN=... verfy export --format splunk --to https://splunk.example:8088   # HEC events, only new ones each run
+VERFY_WEBHOOK_SECRET=... verfy export --format webhook --to https://soar.example/hook  # OCSF events, signed with HMAC-SHA256
 ```
 
 ```python

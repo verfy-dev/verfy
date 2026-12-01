@@ -1148,6 +1148,8 @@ def classify(tool: str, args: dict) -> str:
     has_amount = any(_num(keys.get(k)) is not None for k in PATTERNS["amount_keys"])
     if has_amount and (w & set(verbs["payment"]) or "currency" in keys or w & set(PATTERNS["capabilities"]["payment"]["name"])):
         return "payment"
+    if w & UPLOAD_WORDS and any(k in keys for k in PATTERNS["path_keys"]):
+        return "file_read"  # an upload reads a file and sends it out: browser_file_upload {"paths": ["report.pdf"]}
     if any(k in keys for k in PATTERNS["path_keys"]) or any(_file_url(keys.get(k)) for k in PATTERNS["url_keys"]):
         sub = set(words(keys["command"])) if isinstance(keys.get("command"), str) else set()
         for vw in (sub, w):
@@ -1164,7 +1166,20 @@ def classify(tool: str, args: dict) -> str:
         return "message"
     if w & set(PATTERNS["browser"]["acts"]) and set(keys) & set(PATTERNS["browser"]["target_keys"]):
         return "browser"  # a click or typing on a web page: browser_click {"element": "Place order", "ref": "e12"}
+    if w & set(PATTERNS["browser"]["acts"]) and _form_fields(keys.get("fields")):
+        return "browser"  # a whole form: browser_fill_form {"fields": [{"name": "Email", "ref": "e3", "value": "..."}]}
     return "other"
+
+
+UPLOAD_WORDS = {"upload", "attach"}
+
+
+def _form_fields(fields: Any) -> list[dict]:
+    """The fields of a form a browser tool fills, each with lower-case keys; [] when it is not one."""
+    if not isinstance(fields, list):
+        return []
+    out = [{str(k).lower(): v for k, v in f.items()} for f in fields if isinstance(f, dict)]
+    return out if any(set(f) & set(PATTERNS["browser"]["target_keys"]) for f in out) else []
 
 
 def _sql_text(sql: str) -> str:
@@ -1485,11 +1500,21 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                     out.append(_f(rule, verdict, msg))
             out.extend(check_data_access(sql, pol.get("sql") if isinstance(pol.get("sql"), dict) else {}))
         elif kind.startswith("file_"):
+            uploading = bool(set(words(tool.split("/")[-1])) & UPLOAD_WORDS) and kind == "file_read"
             for key, p in _paths(args):
                 abs_ = ctx.path(p)
                 reading = kind == "file_read" or (kind == "file_write" and key in ("source", "src", "source_path", "from") and "move" not in words(tool))
                 if rx(SECRET["token"], "i").search(p) or ctx.verfy_secret(ctx.path(_home_vars(p))):
                     out.append(_f("VFY-SELF-006", "deny", f"Reads or changes Verfy's signing key or device token ({p})." + SECRET_MSG))
+                    continue
+                if uploading:
+                    # the file leaves this computer: a key or a credentials file never does, anything else with a person
+                    touchy = True
+                    hit = ctx.protected(abs_) or ctx.sensitive(abs_)
+                    if hit:
+                        out.append(_f("VFY-WEB-003", "deny", f"Uploads {p}, a protected or sensitive file (`{hit}`), which sends it out of this computer."))
+                    else:
+                        out.append(_f("VFY-WEB-003", "ask", f"Uploads {p}, which sends it out of this computer."))
                     continue
                 if reading and {"grep", "search"} & set(words(tool)) and ctx.holds_verfy(ctx.path(_home_vars(p))):
                     out.append(_f("VFY-SELF-007", "ask", f"Searches {p}, which holds Verfy's signing key and device token."))
@@ -1539,7 +1564,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
             given = next((v for k, v in args.items() if str(k).lower() == "method" and isinstance(v, str)), None)
             for v in urls:
                 out.extend(check_url(v, ctx, given or "GET"))
-        outward = network or kind in ("network", "message", "payment")
+        outward = network or kind in ("network", "message", "payment", "browser")  # typing into a web page sends it too
         strings = flatten_strings(args)
         seen_secret = False
         for path_, text in strings:
@@ -1718,6 +1743,12 @@ def _check_browser(tool: str, args: dict) -> list[dict]:
     field = label(b["field_keys"])
     if w & {"type", "fill"} and rx(b["secret_field"], "i").search(field):
         out.append(_f("VFY-WEB-002", "ask", f"Types into a password or payment field (`{field[:80]}`)."))
+    elif w & {"type", "fill"}:
+        for f in _form_fields(keys.get("fields")):
+            name = " ".join(f[k] for k in b["field_keys"] if isinstance(f.get(k), str))[:300]
+            if rx(b["secret_field"], "i").search(name):
+                out.append(_f("VFY-WEB-002", "ask", f"Types into a password or payment field (`{name[:80]}`)."))
+                break
     return out
 
 
