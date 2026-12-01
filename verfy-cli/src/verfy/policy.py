@@ -119,6 +119,23 @@ def _check_extras(pol: dict) -> None:
             raise ValueError(f"{key} must be an object")
     check_agents(pol.get("agents", {}))
     check_endpoints((pol.get("network") or {}).get("endpoints", []))
+    check_sql(pol.get("sql", {}))
+
+
+def check_sql(sql: Any) -> None:
+    """``"sql": {"tables": {"deny": [...], "ask": [...]}, "columns": {"deny": [...], "ask": [...]}, "max_rows": 1000}`` (0.38.0)."""
+    if not isinstance(sql, dict) or set(sql) - {"tables", "columns", "max_rows"}:
+        raise ValueError('sql takes "tables", "columns" and "max_rows"')
+    for part in ("tables", "columns"):
+        lists = sql.get(part, {})
+        if not isinstance(lists, dict) or set(lists) - {"deny", "ask"}:
+            raise ValueError(f'sql.{part} must be {{"deny": [...], "ask": [...]}}')
+        for verdict, vals in lists.items():
+            if not isinstance(vals, list) or not all(isinstance(x, str) and x for x in vals):
+                raise ValueError(f"sql.{part}.{verdict} must be a list of names or * patterns")
+    cap = sql.get("max_rows")
+    if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 1):
+        raise ValueError("sql.max_rows must be a whole number of at least 1")
 
 
 _ENDPOINT = re.compile(r"^(?:\*|[A-Za-z]{1,16}) /\S*$")
@@ -247,6 +264,20 @@ def tighten(base: dict, project: Any) -> dict:
         v = pay.get(key)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and (out["payments"].get(key) is None or v < out["payments"][key]):
             out["payments"][key] = v
+    sql = part("sql")
+    if sql:  # more protected tables and columns, and a lower row cap, are always stricter
+        mine = copy.deepcopy(out.get("sql") or {})
+        for p in ("tables", "columns"):
+            src = sql.get(p) if isinstance(sql.get(p), dict) else {}
+            for verdict in ("deny", "ask"):
+                add = _strings(src.get(verdict))
+                if add:
+                    lists = mine.setdefault(p, {})
+                    lists[verdict] = list(dict.fromkeys([*lists.get(verdict, []), *add]))
+        cap = sql.get("max_rows")
+        if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1 and (mine.get("max_rows") is None or cap < mine["max_rows"]):
+            mine["max_rows"] = cap
+        out["sql"] = mine
     agents = part("agents")
     if agents:  # more limits for an agent: always stricter, so a cloned policy may add them
         mine = copy.deepcopy(out.get("agents") or {})

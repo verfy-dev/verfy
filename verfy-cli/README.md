@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.37.0
+    rev: cli-v0.38.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.37.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.38.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -672,6 +672,8 @@ verfy coverage                    # Claude Code tool calls on this computer that
 verfy mission start --purpose "fix the tests, open a PR" --allow-kind file_read --allow-kind file_write --allow-kind shell --host github.com --hours 2
 verfy mission status              # the task in hand; verfy mission end stops it sooner
 verfy policy suggest              # least privilege from the ledger: risky kinds each agent never used, to ask about
+verfy memory scan                 # instruction files, skills and agents' own notes, checked for hidden instructions
+verfy advisories                  # the MCP servers configured here that a Verfy Advisory covers, by the version they run
 verfy facts airtable              # the trust registry's facts about a server, checked with Verfy's published key
 verfy mandate check cart.json --amount 42.50 --currency USD --payee shop   # AP2 mandates, x402 payment requirements
 verfy mandate check cart.json --amount 42.50 --key merchant.jwk               # also the merchant's or user's signature inside
@@ -721,6 +723,7 @@ JSON merged over `src/verfy/data/default_policy.json`. Precedence: `--policy FIL
   "fail_mode": "ask",
   "tools": {"deny": ["github/delete_*"], "ask": ["merge_pull_request"]},
   "agents": {"codex": {"kinds": {"ask": ["shell"]}}, "ci-*": {"tools": {"deny": ["github/*"]}, "kinds": {"deny": ["payment"]}}},
+  "sql": {"tables": {"deny": ["payroll", "hr.*"], "ask": ["users"]}, "columns": {"deny": ["ssn", "*password*"]}, "max_rows": 1000},
   "network": {"allow": ["github.com", "*.python.org"], "unknown": "ask",
               "endpoints": [{"host": "api.github.com", "allow": ["GET /repos/*", "POST /repos/*/issues"], "then": "ask"}]},
   "rules": [{"id": "no-prod-db", "pattern": "prod-db", "verdict": "deny", "message": "Production is off-limits."}],
@@ -728,6 +731,8 @@ JSON merged over `src/verfy/data/default_policy.json`. Precedence: `--policy FIL
   "receipts": {"include_args": false}
 }
 ```
+
+`sql` (0.38.0) limits what a query a database tool runs may name: tables (the names after FROM, JOIN, UPDATE, INTO and TABLE), columns (any name in the statement outside string literals) and, with `max_rows`, a SELECT without a LIMIT of at most that many rows (an aggregate such as `count(*)` needs none). A query that names a column on a list with `SELECT *` is asked about. It reads the statement as text: a view or a function that reaches a table is not seen (VFY-SQL-004).
 
 `network.endpoints` (0.36.0) narrows a host to the methods and paths it lists: `"METHOD /path"`, `*` for any method, `*` in a path for anything. Every entry whose host matches must allow the request; otherwise its `then` applies (VFY-NET-002). The method comes from a fetch tool's `method` argument (GET when there is none) and from curl and wget flags (`-X`, `--request`, `-d`, `--json`, `-T`, `-I`, `--method`, `--post-data`); a command whose method Verfy cannot tell matches only `*`.
 

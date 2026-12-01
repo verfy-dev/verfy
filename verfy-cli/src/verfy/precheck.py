@@ -1172,6 +1172,152 @@ def _sql_text(sql: str) -> str:
     return re.sub(r"--[^\n]*", " ", re.sub(r"/\*[\s\S]*?\*/", " ", sql))
 
 
+# ---------------------------------------------------------------- encoded secrets (0.38.0)
+
+_B64_RUN = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+_HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){16,}(?![0-9A-Fa-f])")
+_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
+def _readable(raw: bytes) -> str | None:
+    """``raw`` as text when it is UTF-8 and at least nine in ten of its characters are not control characters."""
+    try:
+        s = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not s:
+        return None
+    ok = sum(1 for ch in s if ch in "\n\r\t" or (ch >= " " and ch != "\x7f"))
+    return s if ok * 10 >= len(s) * 9 else None
+
+
+def _b64_bytes(run: str) -> bytes | None:
+    core = run.rstrip("=").replace("-", "+").replace("_", "/")
+    if len(core) % 4 == 1:
+        return None
+    bits, n, out = 0, 0, bytearray()
+    for ch in core:
+        bits = (bits << 6) | _B64_ALPHABET.index(ch)
+        n += 6
+        if n >= 8:
+            n -= 8
+            out.append((bits >> n) & 0xFF)
+    return bytes(out)
+
+
+def _percent_bytes(text: str) -> bytes:
+    out = bytearray()
+    i = 0
+    while i < len(text):
+        if text[i] == "%" and re.fullmatch(r"[0-9A-Fa-f]{2}", text[i + 1:i + 3]):
+            out.append(int(text[i + 1:i + 3], 16))
+            i += 3
+        else:
+            out.extend(text[i].encode("utf-8"))
+            i += 1
+    return bytes(out)
+
+
+def decoded_layers(text: str) -> list[tuple[str, str]]:
+    """Text hidden in an argument: base64, hex and URL-encoded runs, decoded once (at most 20 runs of 64 KB of text)."""
+    out: list[tuple[str, str]] = []
+    if not isinstance(text, str) or len(text) > 65536:
+        return out
+    for m in list(_B64_RUN.finditer(text))[:20]:
+        raw = _b64_bytes(m.group(0))
+        plain = _readable(raw) if raw else None
+        if plain and plain != m.group(0):
+            out.append(("base64", plain))
+    for m in list(_HEX_RUN.finditer(text))[:20]:
+        plain = _readable(bytes.fromhex(m.group(0)))
+        if plain:
+            out.append(("hex", plain))
+    if re.search(r"%[0-9A-Fa-f]{2}", text):
+        plain = _readable(_percent_bytes(text))
+        if plain and plain != text:
+            out.append(("URL", plain))
+    return out
+
+
+# ---------------------------------------------------------------- data access (0.38.0)
+#
+# ``"sql": {"tables": {"deny": [...], "ask": [...]}, "columns": {"deny": [...], "ask": [...]}, "max_rows": 1000}``:
+# which tables and columns a query may name and how many rows a SELECT may read. The statement is read as text, not
+# parsed: tables are the names after FROM (and its comma list), JOIN, UPDATE, INTO and TABLE; columns are every name
+# in the statement outside string literals, so a protected column named in a WHERE counts too. A view, a function or a
+# name built at run time that reaches a table is not seen.
+
+_SQL_ID = r'(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][\w$]*)'
+_SQL_NAME = _SQL_ID + r"(?:\s*\.\s*" + _SQL_ID + r")*"
+_SQL_STOP = r"\b(?:where|join|inner|left|right|full|cross|natural|on|using|group|order|having|limit|offset|union|except|intersect|window|returning|set|values|fetch|for)\b|[;)]"
+
+
+def _sql_plain(sql: str) -> str:
+    """The statement without comments and with every string literal emptied."""
+    return re.sub(r"'(?:[^']|'')*'", "''", _sql_text(sql))
+
+
+def _sql_unquote(name: str) -> str:
+    parts = re.findall(_SQL_ID, name)
+    return ".".join(p.strip('"`[]') for p in parts).lower()
+
+
+def sql_tables(sql: str) -> list[str]:
+    text = _sql_plain(sql)
+    out: list[str] = []
+    for m in re.finditer(r"\b(join|update|into|table)\s+(?:if\s+(?:not\s+)?exists\s+)?(" + _SQL_NAME + ")", text, re.I):
+        out.append(_sql_unquote(m.group(2)))
+    for m in re.finditer(r"\bfrom\b", text, re.I):
+        rest = text[m.end():]
+        stop = re.search(_SQL_STOP, rest, re.I)
+        for part in (rest[:stop.start()] if stop else rest).split(","):
+            first = re.match(r"\s*(" + _SQL_NAME + ")", part)
+            if first and not part.strip().startswith("("):
+                out.append(_sql_unquote(first.group(1)))
+    return list(dict.fromkeys(t for t in out if t))
+
+
+def sql_names(sql: str) -> list[str]:
+    """Every name in the statement outside string literals, unquoted, lower case, last part of a dotted name."""
+    return list(dict.fromkeys(_sql_unquote(m).rsplit(".", 1)[-1] for m in re.findall(_SQL_ID, _sql_plain(sql))))
+
+
+def _sql_hit(patterns: Any, names: list[str]) -> tuple[str, str] | None:
+    for p in patterns if isinstance(patterns, list) else []:
+        if not isinstance(p, str):
+            continue
+        for n in names:
+            if name_match(p.lower(), n) or name_match(p.lower(), n.rsplit(".", 1)[-1]):
+                return p, n
+    return None
+
+
+def check_data_access(sql: str, rules: dict) -> list[dict]:
+    if not rules:
+        return []
+    out: list[dict] = []
+    tables, names = sql_tables(sql), sql_names(sql)
+    plain = _sql_plain(sql)
+    for part, found, what in (("tables", tables, "table"), ("columns", names, "column")):
+        lists = rules.get(part) if isinstance(rules.get(part), dict) else {}
+        for verdict in ("deny", "ask"):
+            hit = _sql_hit(lists.get(verdict), found)
+            if hit:
+                says = "may not read or change" if verdict == "deny" else "asks a person before a query on"
+                out.append(_f("VFY-SQL-004", verdict, f"The data access policy {says} the {what} `{hit[1]}` (`{hit[0]}`)."))
+                break
+    columns = rules.get("columns") if isinstance(rules.get("columns"), dict) else {}
+    if (columns.get("deny") or columns.get("ask")) and re.search(r"\bselect\s+(?:distinct\s+|all\s+)?(?:" + _SQL_ID + r"\s*\.\s*)?\*", plain, re.I):
+        out.append(_f("VFY-SQL-004", "ask", f"Selects every column of {', '.join(tables) or 'a table'}, which can include protected columns."))
+    cap = rules.get("max_rows")
+    if isinstance(cap, int) and not isinstance(cap, bool) and re.match(r"\s*(?:\(\s*)*(?:select|with)\b", plain, re.I) \
+            and not re.match(r"\s*select\s+(?:count|sum|avg|min|max)\s*\([^)]*\)\s*(?:as\s+\w+\s*)?from\b", plain, re.I):
+        limits = [int(n) for n in re.findall(r"\b(?:limit|top)\s+\(?\s*(\d+)|\bfetch\s+(?:first|next)\s+(\d+)", plain, re.I) for n in n if n]
+        if not limits or min(limits) > cap:
+            out.append(_f("VFY-SQL-004", "ask", f"Reads rows without a LIMIT of at most {cap}."))
+    return out
+
+
 def _file_url(v: Any) -> str | None:
     """The path in a file: URL. A tool that takes `uri` reads the same file as one that takes `path`."""
     if not isinstance(v, str) or not v[:5].lower() == "file:":
@@ -1337,6 +1483,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
             for rule, verdict, pat, flags, msg in PATTERNS["sql_patterns"]:
                 if rx(pat, flags).search(_sql_text(sql)):
                     out.append(_f(rule, verdict, msg))
+            out.extend(check_data_access(sql, pol.get("sql") if isinstance(pol.get("sql"), dict) else {}))
         elif kind.startswith("file_"):
             for key, p in _paths(args):
                 abs_ = ctx.path(p)
@@ -1392,12 +1539,37 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
             given = next((v for k, v in args.items() if str(k).lower() == "method" and isinstance(v, str)), None)
             for v in urls:
                 out.extend(check_url(v, ctx, given or "GET"))
-        for path_, text in flatten_strings(args):
-            for s in scan_secrets(text):
-                if s["severity"] == "high" and (network or kind in ("network", "message", "payment")):
+        outward = network or kind in ("network", "message", "payment")
+        strings = flatten_strings(args)
+        seen_secret = False
+        for path_, text in strings:
+            hits = scan_secrets(text)
+            for s in hits:
+                if s["severity"] == "high" and outward:
                     out.append(_f("VFY-SEC-001", "deny", f"Would send a {s['label']} out of this computer (in `{path_ or 'arguments'}`)."))
                 else:
                     out.append(_f("VFY-SEC-001", "ask", f"Contains a {s['label']} (in `{path_ or 'arguments'}`)."))
+            seen_secret = seen_secret or bool(hits)
+            if hits:
+                continue
+            # 0.38.0: a secret hidden in base64, hex or URL encoding
+            for how, plain in decoded_layers(text):
+                inner = scan_secrets(plain)
+                if inner:
+                    s, seen_secret = inner[0], True
+                    if s["severity"] == "high" and outward:
+                        out.append(_f("VFY-SEC-001", "deny", f"Would send a {s['label']}, {how}-encoded, out of this computer (in `{path_ or 'arguments'}`)."))
+                    else:
+                        out.append(_f("VFY-SEC-001", "ask", f"Contains a {s['label']}, {how}-encoded (in `{path_ or 'arguments'}`)."))
+                    break
+        if not seen_secret and len(strings) > 1:
+            # and one split across two arguments that follow each other
+            for (_, first), (_, second) in zip(strings, strings[1:]):
+                split = [s for s in scan_secrets(first + second) if s["severity"] == "high"]
+                if split:
+                    verdict = "deny" if outward else "ask"
+                    out.append(_f("VFY-SEC-001", verdict, f"{'Would send' if outward else 'Contains'} a {split[0]['label']} split across two arguments" + (" out of this computer." if outward else ".")))
+                    break
         if network or kind in ("network", "message", "browser"):
             out.extend(_check_dlp(args, pol))
         if kind == "message":

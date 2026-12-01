@@ -2,6 +2,15 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.38.0 (2026-12-01)
+
+What an agent may read from a database, secrets hidden in encodings, what agents remember, and advisories for the servers in use.
+
+- **Data access rules.** `"sql": {"tables": {"deny": ["payroll", "hr.*"], "ask": ["users"]}, "columns": {"deny": ["ssn", "*password*"]}, "max_rows": 1000}` limits what a query a database tool runs may name, and stops a SELECT without a LIMIT of at most that many rows (VFY-SQL-004). Names inside string literals do not count, an aggregate needs no limit, and `SELECT *` is asked about when columns are protected. A cloned policy may add tables and columns and lower the row cap. The JavaScript engine does the same, checked against shared cases.
+- **Secrets hidden in encodings.** Arguments are decoded once from base64 (also URL-safe), hex and URL encoding and checked for keys and tokens again, and two arguments that follow each other are checked joined, so a token sent base64-encoded, or in two halves, is stopped like a plain one (VFY-SEC-001).
+- **`verfy memory scan`** reads instruction files (CLAUDE.md, AGENTS.md, rules), skills, commands and the notes agents keep between sessions (Claude Code's project memory, Windsurf's memories), on this computer and in a repository, and shows each line that looks like a hidden instruction, invisible characters, a secret or an encoded blob, with its line number. Invisible characters are written out as `<U+XXXX>`. `--strict` fails a CI job.
+- **`verfy advisories`** checks every MCP server configured here that runs through npx, bunx, uvx or pipx against Verfy's advisories (OSV), by the version written in the config or, when none is written, the one the registry serves today, and says which version fixes it.
+
 ## 0.37.0 (2026-12-01)
 
 Limits for the task in hand, and least privilege learned from the ledger.
