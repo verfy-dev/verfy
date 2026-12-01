@@ -186,8 +186,8 @@ def cosign_log(*, home: Path, key: Key, log_vkey: str, checkpoint_note: str, hea
     return {"origin": origin, "tree_size": size, "witness": who, "vkey": vkey(who, key.public), "note": note, "file": str(out)}
 
 
-def fetch_text(url: str, timeout: float = 20.0, opener: Callable[..., Any] | None = None) -> str:
+def fetch_text(url: str, timeout: float = 20.0, opener: Callable[..., Any] | None = None, limit: int = 64 * 1024) -> str:
     import urllib.request
     req = urllib.request.Request(url, headers={"Accept": "text/plain", "User-Agent": "verfy-cli"})
     with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:  # noqa: S310 - the log's https URL
-        return resp.read(64 * 1024).decode("utf-8")
+        return resp.read(limit).decode("utf-8")

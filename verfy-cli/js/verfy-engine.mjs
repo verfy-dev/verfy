@@ -1208,6 +1208,136 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   // SQL without comments, which can sit in the middle of a keyword's spacing
   function sqlText(sql) { return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " "); }
 
+  // encoded secrets (0.38.0), as decoded_layers and its helpers in precheck.py
+  var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function readable(bytes) {
+    var s;
+    try { s = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes)); } catch (e) { return null; }
+    if (!s) return null;
+    var ok = 0;
+    for (var i = 0; i < s.length; i++) { var ch = s.charAt(i); if (ch === "\n" || ch === "\r" || ch === "\t" || (ch >= " " && ch !== "\x7f")) ok++; }
+    return ok * 10 >= s.length * 9 ? s : null;
+  }
+  function b64Bytes(run) {
+    var core = run.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+    if (core.length % 4 === 1) return null;
+    var bits = 0, n = 0, out = [];
+    for (var i = 0; i < core.length; i++) {
+      bits = ((bits << 6) | B64_ALPHABET.indexOf(core.charAt(i))) & 0xffffff;
+      n += 6;
+      if (n >= 8) { n -= 8; out.push((bits >> n) & 0xff); }
+    }
+    return out;
+  }
+  function percentBytes(text) {
+    var out = [], enc = new TextEncoder(), i = 0;
+    while (i < text.length) {
+      if (text.charAt(i) === "%" && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) { out.push(parseInt(text.slice(i + 1, i + 3), 16)); i += 3; }
+      else {
+        var cp = text.codePointAt(i), ch = String.fromCodePoint(cp);
+        Array.prototype.push.apply(out, Array.from(enc.encode(ch)));
+        i += ch.length;
+      }
+    }
+    return out;
+  }
+  function decodedLayers(text) {
+    var out = [];
+    if (typeof text !== "string" || text.length > 65536) return out;
+    var m, count = 0, re = /[A-Za-z0-9+\/_-]{24,}={0,2}/g;
+    while ((m = re.exec(text)) !== null && count < 20) {
+      count++;
+      var raw = b64Bytes(m[0]), plain = raw ? readable(raw) : null;
+      if (plain && plain !== m[0]) out.push(["base64", plain]);
+    }
+    count = 0;
+    var hre = /(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){16,}(?![0-9A-Fa-f])/g;
+    while ((m = hre.exec(text)) !== null && count < 20) {
+      count++;
+      var bytes = [];
+      for (var i = 0; i < m[0].length; i += 2) bytes.push(parseInt(m[0].slice(i, i + 2), 16));
+      var hp = readable(bytes);
+      if (hp) out.push(["hex", hp]);
+    }
+    if (/%[0-9A-Fa-f]{2}/.test(text)) {
+      var up = readable(percentBytes(text));
+      if (up && up !== text) out.push(["URL", up]);
+    }
+    return out;
+  }
+
+  // data access (0.38.0), as check_data_access, sql_tables and sql_names in precheck.py
+  var SQL_ID = '(?:"[^"]+"|`[^`]+`|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
+  var SQL_NAME = SQL_ID + "(?:\\s*\\.\\s*" + SQL_ID + ")*";
+  var SQL_STOP = "\\b(?:where|join|inner|left|right|full|cross|natural|on|using|group|order|having|limit|offset|union|except|intersect|window|returning|set|values|fetch|for)\\b|[;)]";
+  function sqlPlain(sql) { return sqlText(sql).replace(/'(?:[^']|'')*'/g, "''"); }
+  function sqlUnquote(name) {
+    var parts = name.match(new RegExp(SQL_ID, "g")) || [];
+    return parts.map(function (p) { return p.replace(/^["`[]+|["`\]]+$/g, ""); }).join(".").toLowerCase();
+  }
+  function sqlTables(sql) {
+    var text = sqlPlain(sql), out = [], m;
+    var re1 = new RegExp("\\b(join|update|into|table)\\s+(?:if\\s+(?:not\\s+)?exists\\s+)?(" + SQL_NAME + ")", "gi");
+    while ((m = re1.exec(text)) !== null) out.push(sqlUnquote(m[2]));
+    var re2 = /\bfrom\b/gi;
+    while ((m = re2.exec(text)) !== null) {
+      var rest = text.slice(m.index + m[0].length), stop = new RegExp(SQL_STOP, "i").exec(rest);
+      (stop ? rest.slice(0, stop.index) : rest).split(",").forEach(function (part) {
+        var first = new RegExp("^\\s*(" + SQL_NAME + ")").exec(part);
+        if (first && part.trim().charAt(0) !== "(") out.push(sqlUnquote(first[1]));
+      });
+    }
+    return out.filter(function (t, i) { return t && out.indexOf(t) === i; });
+  }
+  function sqlNames(sql) {
+    var out = [];
+    (sqlPlain(sql).match(new RegExp(SQL_ID, "g")) || []).forEach(function (n) {
+      var u = sqlUnquote(n).split(".").pop();
+      if (out.indexOf(u) < 0) out.push(u);
+    });
+    return out;
+  }
+  function sqlHit(patterns, names) {
+    var list = Array.isArray(patterns) ? patterns : [];
+    for (var i = 0; i < list.length; i++) {
+      if (typeof list[i] !== "string") continue;
+      for (var j = 0; j < names.length; j++) {
+        var p = list[i].toLowerCase(), n = names[j];
+        if (nameMatch(p, n) || nameMatch(p, n.split(".").pop())) return [list[i], n];
+      }
+    }
+    return null;
+  }
+  function checkDataAccess(sql, rules) {
+    if (!isObj(rules) || !Object.keys(rules).length) return [];
+    var out = [], tables = sqlTables(sql), names = sqlNames(sql), plain = sqlPlain(sql);
+    [["tables", tables, "table"], ["columns", names, "column"]].forEach(function (t) {
+      var lists = isObj(rules[t[0]]) ? rules[t[0]] : {};
+      var verdicts = ["deny", "ask"];
+      for (var i = 0; i < verdicts.length; i++) {
+        var hit = sqlHit(lists[verdicts[i]], t[1]);
+        if (hit) {
+          var says = verdicts[i] === "deny" ? "may not read or change" : "asks a person before a query on";
+          out.push(F("VFY-SQL-004", verdicts[i], "The data access policy " + says + " the " + t[2] + " `" + hit[1] + "` (`" + hit[0] + "`)."));
+          break;
+        }
+      }
+    });
+    var columns = isObj(rules.columns) ? rules.columns : {};
+    var hasCols = (Array.isArray(columns.deny) && columns.deny.length) || (Array.isArray(columns.ask) && columns.ask.length);
+    if (hasCols && new RegExp("\\bselect\\s+(?:distinct\\s+|all\\s+)?(?:" + SQL_ID + "\\s*\\.\\s*)?\\*", "i").test(plain)) {
+      out.push(F("VFY-SQL-004", "ask", "Selects every column of " + (tables.join(", ") || "a table") + ", which can include protected columns."));
+    }
+    var cap = rules.max_rows;
+    if (typeof cap === "number" && Number.isInteger(cap) && /^\s*(?:\(\s*)*(?:select|with)\b/i.test(plain) &&
+        !/^\s*select\s+(?:count|sum|avg|min|max)\s*\([^)]*\)\s*(?:as\s+\w+\s*)?from\b/i.test(plain)) {
+      var limits = [], lm, lre = /\b(?:limit|top)\s+\(?\s*(\d+)|\bfetch\s+(?:first|next)\s+(\d+)/gi;
+      while ((lm = lre.exec(plain)) !== null) limits.push(parseInt(lm[1] || lm[2], 10));
+      if (!limits.length || Math.min.apply(null, limits) > cap) out.push(F("VFY-SQL-004", "ask", "Reads rows without a LIMIT of at most " + cap + "."));
+    }
+    return out;
+  }
+
   function fileUrl(v) {
     if (typeof v !== "string" || v.slice(0, 5).toLowerCase() !== "file:") return null;
     var p = v.replace(/^file:(?:\/\/[^\/]*)?/i, "");
@@ -1385,6 +1515,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       } else if (kind === "sql") {
         var qk = argKeys.filter(function (k) { return has(PATTERNS.sql_keys, k.toLowerCase()) && typeof args[k] === "string"; })[0];
         PATTERNS.sql_patterns.forEach(function (r) { if (rx(r[2], r[3]).test(sqlText(args[qk]))) out.push(F(r[0], r[1], r[4])); });
+        out = out.concat(checkDataAccess(args[qk], isObj(pol.sql) ? pol.sql : {}));
       } else if (kind.indexOf("file_") === 0) {
         pathsOf(args).forEach(function (kp) {
           var key = kp[0], p = kp[1], abs = ctx.path(p), h;
@@ -1435,12 +1566,37 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         argKeys.forEach(function (k) { if (given === null && k.toLowerCase() === "method" && typeof args[k] === "string") given = args[k]; });
         urls.forEach(function (u) { out = out.concat(checkUrl(u, ctx, given || "GET")); });
       }
-      flattenStrings(args).forEach(function (pt) {
-        scanSecrets(pt[1]).forEach(function (s) {
-          if (s.severity === "high" && (network || has(["network", "message", "payment"], kind))) out.push(F("VFY-SEC-001", "deny", "Would send a " + s.label + " out of this computer (in `" + (pt[0] || "arguments") + "`)."));
+      var outward = network || has(["network", "message", "payment"], kind), strings = flattenStrings(args), seenSecret = false;
+      strings.forEach(function (pt) {
+        var hits = scanSecrets(pt[1]);
+        hits.forEach(function (s) {
+          if (s.severity === "high" && outward) out.push(F("VFY-SEC-001", "deny", "Would send a " + s.label + " out of this computer (in `" + (pt[0] || "arguments") + "`)."));
           else out.push(F("VFY-SEC-001", "ask", "Contains a " + s.label + " (in `" + (pt[0] || "arguments") + "`)."));
         });
+        if (hits.length) { seenSecret = true; return; }
+        // 0.38.0: a secret hidden in base64, hex or URL encoding
+        var layers = decodedLayers(pt[1]);
+        for (var i = 0; i < layers.length; i++) {
+          var inner = scanSecrets(layers[i][1]);
+          if (inner.length) {
+            var s = inner[0], how = layers[i][0];
+            seenSecret = true;
+            if (s.severity === "high" && outward) out.push(F("VFY-SEC-001", "deny", "Would send a " + s.label + ", " + how + "-encoded, out of this computer (in `" + (pt[0] || "arguments") + "`)."));
+            else out.push(F("VFY-SEC-001", "ask", "Contains a " + s.label + ", " + how + "-encoded (in `" + (pt[0] || "arguments") + "`)."));
+            break;
+          }
+        }
       });
+      if (!seenSecret && strings.length > 1) {
+        // and one split across two arguments that follow each other
+        for (var si = 0; si + 1 < strings.length; si++) {
+          var split = scanSecrets(strings[si][1] + strings[si + 1][1]).filter(function (s) { return s.severity === "high"; });
+          if (split.length) {
+            out.push(F("VFY-SEC-001", outward ? "deny" : "ask", (outward ? "Would send" : "Contains") + " a " + split[0].label + " split across two arguments" + (outward ? " out of this computer." : ".")));
+            break;
+          }
+        }
+      }
       if (network || has(["network", "message", "browser"], kind)) out = out.concat(checkDlp(args, pol));
       if (kind === "message") {
         // a message goes out under the user's name and cannot be taken back; read with its default where used

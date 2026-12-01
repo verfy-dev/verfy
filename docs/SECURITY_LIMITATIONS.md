@@ -134,3 +134,10 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 
 - **A mission** limits what the hook, the gateway and the ACS Guardian let through while it runs; the SDK's `Recorder` does not read it. It goes by tool names, by the kind Verfy reads a call as and by the hosts in URLs it can see, so it shares the limits of those checks above. It does not understand the task: a call that fits the lists but not the purpose goes through. It is a file in `~/.verfy`, which agents may not change, signed with this computer's key; someone who controls the computer can still remove it, and its start and end are receipts.
 - **`verfy policy suggest`** learns only from the receipts on this computer. A kind an agent did not use in the period is suggested as "ask first", which can be wrong for a task that comes up rarely; nothing is applied until a person adds it to the policy.
+
+## Added in 0.38.0
+
+- **Data access rules** (`sql` in the policy) read the statement as text for tools that take SQL. A view, a stored procedure, a synonym or dynamic SQL that reaches a protected table is not seen, and SQL run through a shell command (`psql -c`) is not read for them. Columns are matched by name anywhere in the statement, so a column of the same name in another table counts too.
+- **Encoded secrets**: arguments are decoded once from base64, hex and URL encoding and checked again, and two arguments that follow each other are checked joined. A secret encoded twice, compressed, encrypted, split three ways or sent over several calls is not seen.
+- **`verfy memory scan`** runs checks written for tool descriptions over instruction files, skills and agents' notes. Many lines it shows are meant by whoever wrote them; it shows each line so a person can judge, and it does not read agents' memory kept in a database or on a server.
+- **`verfy advisories`** knows only the servers started through npx, bunx, uvx or pipx in the configs Verfy reads, and only Verfy's own advisories. For a package with no version written it checks the version the registry serves today, which the runner fetches unless something is cached.

@@ -516,6 +516,53 @@ def cmd_agent(args) -> int:
     return 0
 
 
+def cmd_memory(args) -> int:
+    from . import memscan
+    res = memscan.scan_files(memscan.memory_files(Path.home(), Path(args.root)), include_low=args.all)
+    bad = any(f["findings"][0]["severity"] in ("critical", "high") for f in res["files"])
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 1 if (args.strict and bad) else 0
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    safe = lambda s: s.encode(enc, "backslashreplace").decode(enc, "replace")  # noqa: E731 - a console that cannot show a character
+    print(f"Read {res['scanned']} instruction, skill and memory files; {len(res['files'])} have lines to read.")
+    for f in res["files"]:
+        print(safe(f"  {f['path']}"))
+        for x in f["findings"]:
+            print(f"    line {x['line']}  {x['severity']:8} {x['message']}")
+            print(safe(f"      {x['text']}"))
+    if res["files"]:
+        print("These checks were written for tool descriptions. In instructions and notes many such lines are meant: read each and "
+              "remove what you did not write. `verfy lock files` then pins the files so a later change is shown.")
+    if res["skipped"]:
+        print(f"Skipped {len(res['skipped'])} file(s) larger than 1 MB or unreadable.")
+    return 1 if (args.strict and bad) else 0
+
+
+def cmd_advisories(args) -> int:
+    from . import advisories, discover, packages
+    try:
+        feed = advisories.load_feed(args.feed)
+    except (OSError, ValueError) as e:
+        print(f"verfy advisories: could not read {args.feed} ({e})", file=sys.stderr)
+        return 1
+    found = discover.discover(extra=[Path(c) for c in args.config])
+    res = advisories.check(found, feed, latest=None if args.offline else packages.latest)
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 1 if res["hits"] else 0
+    print(f"{len(res['servers'])} MCP server(s) started through a package runner; {res['advisories']} Verfy Advisories checked.")
+    for s in res["servers"]:
+        v = s["version"] or "unknown (not pinned" + (", --offline" if args.offline else "; the registry did not answer") + ")"
+        print(f"  {s['server']:24} {s['ecosystem']} {s['package']} {v}" + ("  (latest today, not pinned)" if s["how"] == "latest" and s["version"] else ""))
+    for h in res["hits"]:
+        fix = f"; fixed in {', '.join(h['fixed'])}" if h["fixed"] else ""
+        print(f"AFFECTED  {h['server']}: {h['package']} {h['version']} - {h['id']} {h['summary']}{fix}")
+    if not res["hits"]:
+        print("None of them is covered by a Verfy Advisory.")
+    return 1 if res["hits"] else 0
+
+
 def cmd_suggest(args) -> int:
     from . import suggest
     from .receipts import read_ledger
@@ -963,6 +1010,21 @@ def register(sub, pol) -> None:
     p.add_argument("--key-id", help="init: the key_id label (default verfy-YYYY-MM)")
     p.add_argument("--force", action="store_true", help="init: replace an existing secret")
     p.set_defaults(fn=cmd_acs)
+
+    p = sub.add_parser("memory", help="what agents remember and are told (instruction files, skills, their own notes), checked for hidden instructions")
+    p.add_argument("action", choices=["scan"])
+    p.add_argument("--root", default=".", help="the repository to include (default this folder)")
+    p.add_argument("--all", action="store_true", help="also list low findings, such as links")
+    p.add_argument("--strict", action="store_true", help="exit 1 when anything critical or high is found (for CI)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_memory)
+
+    p = sub.add_parser("advisories", help="which MCP servers configured here a Verfy Advisory covers (OSV), by the version they run")
+    p.add_argument("--config", action="append", default=[], help="an MCP config to read as well (repeat)")
+    p.add_argument("--feed", default="https://verfy.dev/advisories/all.json")
+    p.add_argument("--offline", action="store_true", help="do not ask the registries which version an unpinned package runs")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_advisories)
 
     p = sub.add_parser("mission", help="what one task may do, for a set time, on top of the policy (start, status, end, verify)")
     p.add_argument("action", choices=["start", "status", "end", "verify"])
