@@ -59,6 +59,9 @@ def _guard_home(pol: dict) -> dict:
     # this computer's stop and emergency access (control.py)
     from . import control
     control.inject(pol, home)
+    # and the task in hand, while it runs (verfy mission); a mission that ran out may stop the agents
+    from . import mission
+    mission.inject(pol, home)
     # and the rules Verfy published since this release (`verfy rules update`), which only make it stricter
     from . import rulefeed
     return rulefeed.merge(pol, home)

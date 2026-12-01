@@ -577,6 +577,7 @@ def _urls(text: str) -> list[str]:
 class _Ctx:
     def __init__(self, policy: dict):
         self.p = policy
+        self.mission: dict | None = None  # the running mission, when it covers the agent (check sets it)
         self.home = normpath(to_posix(policy["home"]))
         # a home folder on a drive letter means Windows, where file names ignore case
         self.win = bool(re.match(r"^/[a-z](?:/|$)", self.home))
@@ -758,6 +759,9 @@ PERSON_ONLY = {
     "policy pack": "`verfy policy pack` changes the rules Verfy enforces. A person has to run it.",
     "agent create": "`verfy agent create` makes a signing key that speaks for you. A person has to run it.",
     "agent revoke": "`verfy agent revoke` changes which agent keys you stand behind. A person has to run it.",
+    "agent token": "`verfy agent token` issues a credential that speaks for you. A person has to run it.",
+    "mission start": "`verfy mission start` sets what a task may do. A person has to run it.",
+    "mission end": "`verfy mission end` lifts a task's limits. A person has to run it.",
 }
 
 
@@ -872,6 +876,10 @@ def check_url(url: str, ctx: _Ctx, method: str | None = None) -> list[dict]:
             if v in ("ask", "deny"):
                 out.append(_f("VFY-NET-002", v, f"`{host}` is not on the network allow list."))
     out.extend(check_endpoints(host, rest, method, net))
+    m = getattr(ctx, "mission", None)
+    hosts = (m.get("scope") or {}).get("hosts") if isinstance(m, dict) else None
+    if hosts and not any(host_match(p, host) for p in hosts if isinstance(p, str)):
+        out.append(_f("VFY-NET-002", _mission_outside(m), f"`{host}` is outside {_mission_label(m)}, which allows only {', '.join(hosts)[:200]}."))
     if ":" in userinfo:
         out.append(_f("VFY-NET-003", "deny", "The URL carries a username and password."))
     for k, v in re.findall(r"[?&]([^=&#]+)=([^&#]*)", rest):
@@ -1192,6 +1200,50 @@ def _shell_text(args: dict) -> str:
 
 # ---------------------------------------------------------------- main entry
 
+def mission_for(pol: dict, agent: str) -> dict | None:
+    """The mission in force for this agent (mission.inject puts the running one in the policy), or None."""
+    m = pol.get("mission")
+    if not isinstance(m, dict) or not isinstance(m.get("scope"), dict):
+        return None
+    pat = m.get("agent") if isinstance(m.get("agent"), str) else "*"
+    return m if pat == "*" or (agent and name_match(pat, agent)) else None
+
+
+def _mission_label(m: dict) -> str:
+    return f"the mission `{str(m.get('purpose', ''))[:80]}` ({m.get('id')})"
+
+
+def _mission_outside(m: dict) -> str:
+    return m.get("outside") if m.get("outside") in ("ask", "deny") else "ask"
+
+
+def mission_scope(m: dict | None, full: str, tool: str, kind: str) -> list[dict]:
+    """What a mission's tool and kind lists say about one call: ``allow`` (only these; anything else gets the
+    mission's ``outside``), ``deny`` and ``ask``."""
+    if not m:
+        return []
+    scope = m["scope"]
+    tools = scope.get("tools") if isinstance(scope.get("tools"), dict) else {}
+    kinds = scope.get("kinds") if isinstance(scope.get("kinds"), dict) else {}
+    label, outside = _mission_label(m), _mission_outside(m)
+    rule_out = "VFY-TOOL-001" if outside == "deny" else "VFY-TOOL-002"
+    words = kind.replace("_", " ")
+    out: list[dict] = []
+    allowed = [p for p in tools.get("allow") or [] if isinstance(p, str)]
+    if allowed and not any(name_match(p, full) or name_match(p, tool) for p in allowed):
+        out.append(_f(rule_out, outside, f"`{full}` is outside {label}, which allows only {', '.join(allowed)[:200]}."))
+    allowed = [k for k in kinds.get("allow") or [] if isinstance(k, str)]
+    if allowed and kind not in allowed:
+        out.append(_f(rule_out, outside, f"A {words} call is outside {label}, which allows only {', '.join(allowed)}."))
+    for verdict, rule, says in (("deny", "VFY-TOOL-001", "does not allow"), ("ask", "VFY-TOOL-002", "asks a person before")):
+        hit = next((p for p in tools.get(verdict) or [] if isinstance(p, str) and (name_match(p, full) or name_match(p, tool))), None)
+        if hit:
+            out.append(_f(rule, verdict, f"The {label[4:]} {says} `{full}` (`{hit}`)."))
+        if kind in [k for k in kinds.get(verdict) or [] if isinstance(k, str)]:
+            out.append(_f(rule, verdict, f"The {label[4:]} {says} {words} calls (`{full}`)."))
+    return out
+
+
 def agent_scope(pol: dict, agent: str, full: str, tool: str, kind: str) -> list[dict]:
     """The stricter lists a policy sets for one agent: ``"agents": {"name or * pattern": {"tools": {"deny": [...],
     "ask": [...]}, "kinds": {"deny": [...], "ask": [...]}}}``. Kinds are what Verfy reads a call as: shell, sql,
@@ -1223,6 +1275,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
     pol = policy if complete else load_policy(policy)
     ctx = _Ctx(pol)
     context = context or {}
+    ctx.mission = mission_for(pol, str(context.get("agent") or pol.get("agent") or ""))
     tool = str(action.get("tool") or action.get("name") or "")
     server = str(action.get("server") or "")
     args = action.get("arguments", action.get("args", {}))
@@ -1261,6 +1314,8 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
     kind = classify(tool, args)
     # what the policy sets for this agent alone; it only adds limits, and trusting a tool does not lift them
     out.extend(agent_scope(pol, str(context.get("agent") or pol.get("agent") or ""), full, tool, kind))
+    # and what the task in hand may do (verfy mission), on top of the policy, while it runs
+    out.extend(mission_scope(ctx.mission, full, tool, kind))
     trusted = listed("trust") is not None
     network = kind in ("network", "message")
 
