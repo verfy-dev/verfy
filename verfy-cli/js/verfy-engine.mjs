@@ -845,7 +845,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "rule remove": "`verfy rule remove` removes a rule Verfy enforces. A person has to run it.",
     "policy pack": "`verfy policy pack` changes the rules Verfy enforces. A person has to run it.",
     "agent create": "`verfy agent create` makes a signing key that speaks for you. A person has to run it.",
-    "agent revoke": "`verfy agent revoke` changes which agent keys you stand behind. A person has to run it."
+    "agent revoke": "`verfy agent revoke` changes which agent keys you stand behind. A person has to run it.",
+    "agent token": "`verfy agent token` issues a credential that speaks for you. A person has to run it.",
+    "mission start": "`verfy mission start` sets what a task may do. A person has to run it.",
+    "mission end": "`verfy mission end` lifts a task's limits. A person has to run it."
   };
   function verfyCommand(s) {
     var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, py = /^python[0-9.]*$|^py$/.test(n);
@@ -965,6 +968,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (v === "ask" || v === "deny") out.push(F("VFY-NET-002", v, "`" + host + "` is not on the network allow list."));
     }
     out = out.concat(checkEndpoints(host, rest, method, net));
+    var mm = ctx.mission, mhosts = isObj(mm) && isObj(mm.scope) && Array.isArray(mm.scope.hosts) ? mm.scope.hosts : null;
+    if (mhosts && mhosts.length && !mhosts.some(function (p) { return typeof p === "string" && hostMatch(p, host); })) {
+      out.push(F("VFY-NET-002", missionOutside(mm), "`" + host + "` is outside " + missionLabel(mm) + ", which allows only " + mhosts.join(", ").slice(0, 200) + "."));
+    }
     if (userinfo.indexOf(":") >= 0) out.push(F("VFY-NET-003", "deny", "The URL carries a username and password."));
     var qr = /[?&]([^=&#]+)=([^&#]*)/g, qm;
     while ((qm = qr.exec(rest)) !== null) {
@@ -1274,6 +1281,36 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return out;
   }
 
+  // A running mission (verfy mission), as mission_for, mission_scope and their helpers in precheck.py.
+  function missionFor(pol, agent) {
+    var m = pol.mission;
+    if (!isObj(m) || !isObj(m.scope)) return null;
+    var pat = typeof m.agent === "string" ? m.agent : "*";
+    return pat === "*" || (agent && nameMatch(pat, agent)) ? m : null;
+  }
+  function missionLabel(m) { return "the mission `" + String(m.purpose === undefined ? "" : m.purpose).slice(0, 80) + "` (" + m.id + ")"; }
+  function missionOutside(m) { return m.outside === "ask" || m.outside === "deny" ? m.outside : "ask"; }
+  function missionScope(m, full, tool, kind) {
+    if (!m) return [];
+    var scope = m.scope, tools = isObj(scope.tools) ? scope.tools : {}, kinds = isObj(scope.kinds) ? scope.kinds : {};
+    var label = missionLabel(m), outside = missionOutside(m), ruleOut = outside === "deny" ? "VFY-TOOL-001" : "VFY-TOOL-002";
+    var words = kind.replace(/_/g, " "), out = [];
+    var strs = function (v) { return (Array.isArray(v) ? v : []).filter(function (x) { return typeof x === "string"; }); };
+    var allowed = strs(tools.allow);
+    if (allowed.length && !allowed.some(function (p) { return nameMatch(p, full) || nameMatch(p, tool); })) {
+      out.push(F(ruleOut, outside, "`" + full + "` is outside " + label + ", which allows only " + allowed.join(", ").slice(0, 200) + "."));
+    }
+    allowed = strs(kinds.allow);
+    if (allowed.length && allowed.indexOf(kind) < 0) out.push(F(ruleOut, outside, "A " + words + " call is outside " + label + ", which allows only " + allowed.join(", ") + "."));
+    [["deny", "VFY-TOOL-001", "does not allow"], ["ask", "VFY-TOOL-002", "asks a person before"]].forEach(function (v) {
+      var list = strs(tools[v[0]]), hit = null;
+      for (var i = 0; i < list.length; i++) if (nameMatch(list[i], full) || nameMatch(list[i], tool)) { hit = list[i]; break; }
+      if (hit !== null) out.push(F(v[1], v[0], "The " + label.slice(4) + " " + v[2] + " `" + full + "` (`" + hit + "`)."));
+      if (strs(kinds[v[0]]).indexOf(kind) >= 0) out.push(F(v[1], v[0], "The " + label.slice(4) + " " + v[2] + " " + words + " calls (`" + full + "`)."));
+    });
+    return out;
+  }
+
   // The stricter lists a policy sets for one agent (policy.agents), as agent_scope in precheck.py.
   function agentScope(pol, agent, full, tool, kind) {
     var out = [], scopes = isObj(pol.agents) ? pol.agents : {};
@@ -1297,6 +1334,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var pol = complete ? policy : loadPolicy(policy);
     var ctx = new Ctx(pol);
     context = context || {};
+    ctx.mission = missionFor(pol, String(context.agent || pol.agent || ""));
     var tool = String(action.tool || action.name || ""), server = String(action.server || "");
     var args = action.arguments !== undefined ? action.arguments : (action.args !== undefined ? action.args : {});
     if (!isObj(args)) args = { input: args };
@@ -1324,6 +1362,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var kind = classify(tool, args);
     // what the policy sets for this agent alone; it only adds limits, and trusting a tool does not lift them
     out = out.concat(agentScope(pol, String(context.agent || pol.agent || ""), full, tool, kind));
+    // and what the task in hand may do (verfy mission), on top of the policy, while it runs
+    out = out.concat(missionScope(ctx.mission, full, tool, kind));
     var trusted = listed("trust") !== null;
     var network = kind === "network" || kind === "message";
     if (trusted) { // trust skips the rules, not what guards Verfy itself

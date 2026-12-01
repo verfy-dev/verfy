@@ -516,6 +516,100 @@ def cmd_agent(args) -> int:
     return 0
 
 
+def cmd_suggest(args) -> int:
+    from . import suggest
+    from .receipts import read_ledger
+    led = _cli().home_file("ledger.jsonl")
+    res = suggest.suggest(read_ledger(led) if led.exists() else [], days=args.days, min_receipts=args.min)
+    if args.out and res["policy"]:
+        Path(args.out).write_text(json.dumps(res["policy"], indent=2) + "\n", "utf-8")
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    if not res["agents"]:
+        print(f"No agent receipts in the last {args.days} days, so there is nothing to learn from yet.")
+        return 0
+    print(f"What the agents here did in the last {args.days} days:")
+    for name, a in res["agents"].items():
+        used = ", ".join(f"{k} {n}" for k, n in a["kinds"].items())
+        print(f"  {name}: {a['receipts']} calls ({used}); {a['asked']} asked, {a['denied']} blocked")
+        if a["never"] and a["enough_data"]:
+            print(f"    never: {', '.join(a['never'])}  -> suggest asking a person before those")
+        elif not a["enough_data"]:
+            print(f"    fewer than {args.min} calls: nothing suggested yet")
+    if res["asked_most"]:
+        print("Rules that asked most: " + ", ".join(f"{r} ({n})" for r, n in res["asked_most"]))
+    if res["blocked_most"]:
+        print("Rules that blocked most: " + ", ".join(f"{r} ({n})" for r, n in res["blocked_most"]))
+    if res["policy"]:
+        print("Suggested policy part:")
+        print(json.dumps(res["policy"], indent=2))
+        print(("Saved to " + args.out + ". " if args.out else "") + "Nothing was changed. Try it first: verfy policy simulate FILE, then add it to your policy if it fits.")
+    else:
+        print("Nothing to suggest: every agent with enough calls already uses each risky kind.")
+    return 0
+
+
+def cmd_mission(args) -> int:
+    from . import mission
+    from .receipts import public_from
+    cli = _cli()
+    home = cli.verfy_home()
+    if args.action == "verify":
+        if not args.file:
+            print("usage: verfy mission verify FILE [--pub KEY]", file=sys.stderr)
+            return 2
+        doc = json.loads(Path(args.file).read_text("utf-8"))
+        res = mission.verify(doc, public_from(args.pub) if args.pub else None)
+        print(("VERIFIED" if res["ok"] else "FAILED") + f"  {doc.get('id')}: {doc.get('purpose')} (until {doc.get('until')})")
+        for p in res["problems"]:
+            print("  " + p)
+        return 0 if res["ok"] else 1
+    if args.action == "status":
+        doc = mission.read(home)
+        if args.json:
+            print(json.dumps({"mission": doc, "active": bool(doc and mission.active(doc))}, indent=2))
+            return 0
+        if not doc:
+            print("No mission. The policy alone applies.")
+        elif mission.active(doc):
+            print(f"Mission {doc['id']} until {doc['until']}: {doc['purpose']}")
+            print(f"  covers {doc['agent']}, outside its lists: {doc['outside']}, when it runs out: {doc['on_expiry']}")
+            print("  scope " + json.dumps(doc["scope"]))
+        else:
+            print(f"Mission {doc['id']} ran out at {doc['until']}" + (" and stopped the agents it covered (verfy resume)." if doc.get("on_expiry") == "stop" else "; the policy alone applies."))
+        return 0
+    if args.action == "end":
+        if not _person("verfy mission end"):
+            return 1
+        doc = mission.end(home)
+        print(f"Ended mission {doc['id']}." if doc else "No mission was running.")
+        return 0
+    if not _person("verfy mission start"):
+        return 1
+    if not cli.home_file("key.json").exists():
+        print("verfy mission: this computer has no key yet; run verfy init first.", file=sys.stderr)
+        return 1
+    scope: dict = json.loads(Path(args.file).read_text("utf-8")) if args.file else {}
+    for part in ("kinds", "tools"):
+        for verdict in ("allow", "deny", "ask"):
+            vals = getattr(args, f"{verdict}_{part[:-1]}")
+            if vals:
+                scope.setdefault(part, {}).setdefault(verdict, []).extend(vals)
+    if args.host:
+        scope.setdefault("hosts", []).extend(args.host)
+    try:
+        doc = mission.start(home, cli.get_key(None), purpose=args.purpose or "", scope=scope, hours=args.hours,
+                            agent=args.agent, outside=args.outside, on_expiry=args.on_expiry)
+    except ValueError as e:
+        print(f"verfy mission: {e}", file=sys.stderr)
+        return 2
+    print(f"Mission {doc['id']} until {doc['until']}: {doc['purpose']}")
+    print("  scope " + json.dumps(doc["scope"]))
+    print("  It adds to the policy, never loosens it. Its start is a receipt; verfy mission end stops it sooner.")
+    return 0
+
+
 def cmd_coverage(args) -> int:
     from . import coverage
     from .receipts import read_ledger
@@ -744,6 +838,12 @@ def register(sub, pol) -> None:
     x.add_argument("--limit", type=int, default=30)
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_simulate)
+    x = pol.add_parser("suggest", help="least privilege from what the agents here did: kinds each never used, to ask about")
+    x.add_argument("--days", type=int, default=30)
+    x.add_argument("--min", type=int, default=20, help="receipts an agent needs before anything is suggested for it")
+    x.add_argument("--out", help="write the suggested policy part to this file, to try with verfy policy simulate")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_suggest)
     x = pol.add_parser("pack", help="ready rule packs: github, databases, slack, payments, email, cloud")
     x.add_argument("action", choices=["list", "show", "add", "remove"])
     x.add_argument("name", nargs="?")
@@ -863,6 +963,22 @@ def register(sub, pol) -> None:
     p.add_argument("--key-id", help="init: the key_id label (default verfy-YYYY-MM)")
     p.add_argument("--force", action="store_true", help="init: replace an existing secret")
     p.set_defaults(fn=cmd_acs)
+
+    p = sub.add_parser("mission", help="what one task may do, for a set time, on top of the policy (start, status, end, verify)")
+    p.add_argument("action", choices=["start", "status", "end", "verify"])
+    p.add_argument("file", nargs="?", help="start: a JSON file with the scope (tools, kinds, hosts); verify: a mission file")
+    p.add_argument("--purpose", help="start: the task, in a few words (recorded)")
+    p.add_argument("--hours", type=float, default=2.0, help="start: how long it lasts (at most 24; default 2)")
+    p.add_argument("--agent", default="*", help="start: the agent it covers, by name or * pattern (default every agent)")
+    for verdict in ("allow", "deny", "ask"):
+        p.add_argument(f"--{verdict}-kind", action="append", default=[], metavar="KIND", help=f"start: kinds to {verdict} (shell, sql, payment, file_read, file_write, file_delete, network, message, other)")
+        p.add_argument(f"--{verdict}-tool", action="append", default=[], metavar="TOOL", help=f"start: tool names or * patterns to {verdict}")
+    p.add_argument("--host", action="append", default=[], help="start: the only hosts network calls may reach (repeat)")
+    p.add_argument("--outside", choices=["ask", "deny"], default="ask", help="start: what happens to a call outside the allow lists (default ask)")
+    p.add_argument("--on-expiry", choices=["normal", "stop"], default="normal", help="start: when it runs out, the policy alone again, or stop the agents")
+    p.add_argument("--pub", help="verify: the public key it must be signed with")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_mission)
 
     p = sub.add_parser("claim", help="one signed file for an insurer or arbitrator: dispute, passkeys, attribution rule, verdict")
     p.add_argument("action", choices=["build", "verify", "rules"])

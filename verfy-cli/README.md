@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.36.0
+    rev: cli-v0.37.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.36.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.37.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -669,6 +669,9 @@ verfy agent did buyer-bot         # its did:key and yours, and your key as a JWK
 verfy agent token buyer-bot --ttl 15m --scope refund --aud https://shop.example   # a JWT (EdDSA) any JWT library checks
 verfy agent token-verify TOKEN --owner did:key:z6Mk...
 verfy coverage                    # Claude Code tool calls on this computer that never reached Verfy
+verfy mission start --purpose "fix the tests, open a PR" --allow-kind file_read --allow-kind file_write --allow-kind shell --host github.com --hours 2
+verfy mission status              # the task in hand; verfy mission end stops it sooner
+verfy policy suggest              # least privilege from the ledger: risky kinds each agent never used, to ask about
 verfy facts airtable              # the trust registry's facts about a server, checked with Verfy's published key
 verfy mandate check cart.json --amount 42.50 --currency USD --payee shop   # AP2 mandates, x402 payment requirements
 verfy mandate check cart.json --amount 42.50 --key merchant.jwk               # also the merchant's or user's signature inside

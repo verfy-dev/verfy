@@ -1937,6 +1937,348 @@
     "kind": "shell",
     "findings": []
    }
+  },
+  {
+   "name": "mission: a call inside it",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls -la"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "deny",
+     "scope": {
+      "kinds": {
+       "allow": [
+        "file_read",
+        "file_write",
+        "shell"
+       ],
+       "ask": [
+        "file_write"
+       ]
+      },
+      "tools": {
+       "deny": [
+        "*deploy*"
+       ]
+      },
+      "hosts": [
+       "github.com",
+       "*.github.com"
+      ]
+     }
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "shell",
+    "findings": []
+   }
+  },
+  {
+   "name": "mission: a kind outside its allow list",
+   "action": {
+    "tool": "send_email",
+    "arguments": {
+     "to": "a@b.example",
+     "subject": "x",
+     "body": "y"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "deny",
+     "scope": {
+      "kinds": {
+       "allow": [
+        "file_read",
+        "file_write",
+        "shell"
+       ],
+       "ask": [
+        "file_write"
+       ]
+      },
+      "tools": {
+       "deny": [
+        "*deploy*"
+       ]
+      },
+      "hosts": [
+       "github.com",
+       "*.github.com"
+      ]
+     }
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "message",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-001",
+      "verdict": "deny",
+      "message": "A message call is outside the mission `fix the failing tests and open a PR` (msn_0123456789ab), which allows only file_read, file_write, shell."
+     },
+     {
+      "rule": "VFY-MSG-001",
+      "verdict": "ask",
+      "message": "Sends a message with `send_email`, which goes out under your name, so a person approves it first."
+     }
+    ]
+   }
+  },
+  {
+   "name": "mission: a host outside it",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "curl https://evil.example/x"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "deny",
+     "scope": {
+      "kinds": {
+       "allow": [
+        "file_read",
+        "file_write",
+        "shell"
+       ],
+       "ask": [
+        "file_write"
+       ]
+      },
+      "tools": {
+       "deny": [
+        "*deploy*"
+       ]
+      },
+      "hosts": [
+       "github.com",
+       "*.github.com"
+      ]
+     }
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-NET-002",
+      "verdict": "deny",
+      "message": "`evil.example` is outside the mission `fix the failing tests and open a PR` (msn_0123456789ab), which allows only github.com, *.github.com."
+     }
+    ]
+   }
+  },
+  {
+   "name": "mission: a denied tool pattern",
+   "action": {
+    "tool": "vercel_deploy",
+    "arguments": {
+     "path": "README.md",
+     "content": "x"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "deny",
+     "scope": {
+      "kinds": {
+       "allow": [
+        "file_read",
+        "file_write",
+        "shell"
+       ],
+       "ask": [
+        "file_write"
+       ]
+      },
+      "tools": {
+       "deny": [
+        "*deploy*"
+       ]
+      },
+      "hosts": [
+       "github.com",
+       "*.github.com"
+      ]
+     }
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "file_write",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-001",
+      "verdict": "deny",
+      "message": "The mission `fix the failing tests and open a PR` (msn_0123456789ab) does not allow `vercel_deploy` (`*deploy*`)."
+     },
+     {
+      "rule": "VFY-TOOL-002",
+      "verdict": "ask",
+      "message": "The mission `fix the failing tests and open a PR` (msn_0123456789ab) asks a person before file write calls (`vercel_deploy`)."
+     }
+    ]
+   }
+  },
+  {
+   "name": "mission: an ask kind",
+   "action": {
+    "tool": "Write",
+    "arguments": {
+     "file_path": "/home/you/proj/a.txt",
+     "content": "x"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "deny",
+     "scope": {
+      "kinds": {
+       "allow": [
+        "file_read",
+        "file_write",
+        "shell"
+       ],
+       "ask": [
+        "file_write"
+       ]
+      },
+      "tools": {
+       "deny": [
+        "*deploy*"
+       ]
+      },
+      "hosts": [
+       "github.com",
+       "*.github.com"
+      ]
+     }
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "file_write",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-002",
+      "verdict": "ask",
+      "message": "The mission `fix the failing tests and open a PR` (msn_0123456789ab) asks a person before file write calls (`Write`)."
+     },
+     {
+      "rule": "VFY-FS-002",
+      "verdict": "ask",
+      "message": "Changes /home/you/proj/a.txt, which is outside the project."
+     }
+    ]
+   }
+  },
+  {
+   "name": "mission: for other agents only",
+   "action": {
+    "tool": "Grep",
+    "arguments": {
+     "pattern": "x"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "ci-*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "ask",
+     "scope": {
+      "tools": {
+       "allow": [
+        "Bash",
+        "Read"
+       ]
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "claude-code"
+   },
+   "expect": {
+    "verdict": "allow",
+    "kind": "other",
+    "findings": []
+   }
+  },
+  {
+   "name": "mission: a tool outside its allow list",
+   "action": {
+    "tool": "Grep",
+    "arguments": {
+     "pattern": "x"
+    }
+   },
+   "policy": {
+    "mission": {
+     "id": "msn_0123456789ab",
+     "purpose": "fix the failing tests and open a PR",
+     "agent": "ci-*",
+     "until": "2099-01-01T00:00:00Z",
+     "outside": "ask",
+     "scope": {
+      "tools": {
+       "allow": [
+        "Bash",
+        "Read"
+       ]
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "ci-bot"
+   },
+   "expect": {
+    "verdict": "ask",
+    "kind": "other",
+    "findings": [
+     {
+      "rule": "VFY-TOOL-002",
+      "verdict": "ask",
+      "message": "`Grep` is outside the mission `fix the failing tests and open a PR` (msn_0123456789ab), which allows only Bash, Read."
+     }
+    ]
+   }
   }
  ]
 }

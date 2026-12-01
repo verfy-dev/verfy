@@ -2,6 +2,14 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.37.0 (2026-12-01)
+
+Limits for the task in hand, and least privilege learned from the ledger.
+
+- **Missions.** `verfy mission start --purpose "fix the tests, open a PR" --allow-kind file_read --allow-kind file_write --allow-kind shell --deny-tool '*deploy*' --host github.com --hours 2` sets what one task may do, on top of the policy: tools and kinds to allow (only these), deny or ask about, the only hosts network calls may reach, which agents it covers, and for how long (at most a day). When it runs out, the policy alone applies again, or with `--on-expiry stop` the agents stop until a person resumes them. It is signed with this computer's key, its start and end are receipts, and only a person at a terminal starts or ends one (VFY-SELF-003). The hook, the gateway and the ACS Guardian enforce it; the JavaScript engine does the same, checked against shared cases.
+- **`verfy policy suggest`** reads the ledger and, for each agent with enough calls, suggests asking a person before the risky kinds it never used (payment, message, network, file_delete, sql, shell), plus the rules that asked and blocked most. It changes nothing; try the suggestion with `verfy policy simulate` first.
+- `verfy agent token` is now on the list of commands only a person may run, like `mission start` and `mission end`.
+
 ## 0.36.0 (2026-11-30)
 
 A receipt for what came of each call, not only for the decision, and network limits down to the method and path.
