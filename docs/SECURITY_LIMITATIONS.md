@@ -134,4 +134,3 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 
 - **A mission** limits what the hook, the gateway and the ACS Guardian let through while it runs; the SDK's `Recorder` does not read it. It goes by tool names, by the kind Verfy reads a call as and by the hosts in URLs it can see, so it shares the limits of those checks above. It does not understand the task: a call that fits the lists but not the purpose goes through. It is a file in `~/.verfy`, which agents may not change, signed with this computer's key; someone who controls the computer can still remove it, and its start and end are receipts.
 - **`verfy policy suggest`** learns only from the receipts on this computer. A kind an agent did not use in the period is suggested as "ask first", which can be wrong for a task that comes up rarely; nothing is applied until a person adds it to the policy.
-
