@@ -633,24 +633,39 @@ def cmd_ledger_verify(args) -> int:
     start_seq = receipts[0].get("seq", 0) if start_prev and receipts and isinstance(receipts[0].get("seq"), int) else 0
     res = verify_ledger(receipts, pub, start_prev=start_prev, start_seq=start_seq)
     from .passkeys import check_ledger
-    approvals = check_ledger(receipts)
+    # the chain and the approvals in it are two claims, scored apart (AER-1's five outcomes for the approvals)
+    require = bool(getattr(args, "require_passkey", False) is True)
+    approvals = check_ledger(receipts, require=require)
+    chain_ok = res["ok"]
+    form_only = bool(res["errors"]) and all(str(e.get("error", "")).startswith("unresolvable record") for e in res["errors"])
+    res["chain"] = {"ok": chain_ok, "outcome": "verified" if chain_ok else ("rejected: unresolvable record" if form_only else "verification failed")}
+    res["approvals"] = {"outcomes": approvals["outcomes"], "errors": approvals["errors"], "items": approvals["items"]}
     if approvals["checked"]:
         res["passkey_approvals"] = approvals["checked"]
     if approvals["errors"]:
         res["ok"] = False
-        res["errors"] = list(res.get("errors") or []) + approvals["errors"]
     if not res["count"]:
+        res["chain"]["outcome"] = "absent"
         print(json.dumps(res, indent=2) if args.json else f"{c('NOTHING TO VERIFY', '33;1')}  {path} holds no receipts.")
         return 1 if args.ledger else 0  # a file someone handed over, or a machine that has done nothing yet
     if args.json:
         print(json.dumps(res, indent=2))
-    elif res["ok"]:
+        return 0 if res["ok"] else 1
+    if chain_ok:
         print(f"{c('VERIFIED', '32;1')}  {res['count']} receipts, signed by {key_id(pub)}, chain intact.  head {res['head']}")
-        if res.get("passkey_approvals"):
-            print(f"          {res['passkey_approvals']} team approval(s) signed with a passkey: each signature covers that call's arguments hash.")
     else:
         print(f"{c('FAILED', '31;1')}  {len(res['errors'])} problem(s) in {res['count']} receipts:")
         for e in res["errors"]:
+            print(f"  #{e['index']}  {e['error']}")
+    counts = {k: v for k, v in approvals["outcomes"].items() if v}
+    if counts:
+        tag = c("FAILED", "31;1") if approvals["errors"] else c("CHECKED", "32;1")
+        print(f"{tag}  approvals, scored apart from the chain: " + ", ".join(f"{v} {k}" for k, v in counts.items()) + ".")
+        if approvals["outcomes"]["verified"]:
+            print(f"          {approvals['outcomes']['verified']} team approval(s) signed with a passkey: each signature covers that call's arguments hash.")
+        if approvals["outcomes"]["absent"] and not require:
+            print("          absent: approved without a passkey (Slack, Telegram or the dashboard); --require-passkey fails on that.")
+        for e in approvals["errors"]:
             print(f"  #{e['index']}  {e['error']}")
     return 0 if res["ok"] else 1
 
@@ -2659,6 +2674,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--pub", help="public key (base64url or key file) of the signer")
     v.add_argument("--kid", help="only verify receipts signed by this key id (files with several devices)")
     v.add_argument("--start-after", metavar="HASH", help="the chain starts mid-way: the first receipt's prev must equal HASH")
+    v.add_argument("--require-passkey", action="store_true", help="fail when a person approved a call without a passkey")
     v.add_argument("--json", action="store_true")
     v.set_defaults(fn=cmd_ledger_verify)
     s = lsub.add_parser("show", help="list recent receipts")
@@ -2676,6 +2692,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pub", help="public key (base64url or key file) of the signer")
     p.add_argument("--kid", help="only verify receipts signed by this key id (files with several devices)")
     p.add_argument("--start-after", metavar="HASH", help="the chain starts mid-way: the first receipt's prev must equal HASH")
+    p.add_argument("--require-passkey", action="store_true", help="fail when a person approved a call without a passkey")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_verify)
 

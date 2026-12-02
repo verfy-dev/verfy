@@ -149,7 +149,8 @@ class ReceiptCarriesTheProof(unittest.TestCase):
         appr = receipt["decision"]["approval"]
         self.assertEqual((appr["id"], appr["origin"], len(appr["proofs"])), ("apr_1", ORIGIN, 1))
         self.assertEqual(receipt["decision"]["approved_by"], "team:Alice")
-        self.assertEqual(passkeys.check_ledger(read_ledger(self.home / "ledger.jsonl")), {"checked": 1, "errors": []})
+        got = passkeys.check_ledger(read_ledger(self.home / "ledger.jsonl"))
+        self.assertEqual((got["checked"], got["errors"], got["outcomes"]["verified"]), (1, [], 1))
         code, text = self.verify()
         self.assertEqual(code, 0, text)
         self.assertIn("1 team approval(s) signed with a passkey", text)

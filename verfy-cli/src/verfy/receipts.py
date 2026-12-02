@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
@@ -255,6 +256,38 @@ def last_receipt(path: str | os.PathLike) -> dict | None:
     return None
 
 
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict:
+    seen: dict = {}
+    for k, v in pairs:
+        if k in seen:
+            raise ValueError(f"the member name {k!r} appears twice, which JSON readers resolve differently")
+        seen[k] = v
+    return seen
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _lone_surrogate(v: Any) -> bool:
+    if isinstance(v, str):
+        return any("\ud800" <= ch <= "\udfff" for ch in v)
+    if isinstance(v, dict):
+        return any(_lone_surrogate(k) or _lone_surrogate(x) for k, x in v.items())
+    if isinstance(v, list):
+        return any(_lone_surrogate(x) for x in v)
+    return False
+
+
+def strict_loads(text: str) -> Any:
+    """JSON that every reader reads the same way (0.40.0): no member name twice, no NaN or Infinity, and no lone
+    surrogate (a string that is not text). Python's json takes all three; another checker can read them differently."""
+    value = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+    if _lone_surrogate(value):
+        raise ValueError("a string holds a lone surrogate, which is not text")
+    return value
+
+
 def read_ledger(path: str | os.PathLike) -> list[dict]:
     p = Path(path)
     if not p.exists():
@@ -263,14 +296,93 @@ def read_ledger(path: str | os.PathLike) -> list[dict]:
     for i, line in enumerate(p.read_text("utf-8").splitlines(), 1):
         if line.strip():
             try:
-                out.append(json.loads(line))
+                out.append(strict_loads(line))
             except json.JSONDecodeError as e:
                 raise ValueError(f"line {i} is not valid JSON: {e}") from None
+            except ValueError as e:
+                raise ValueError(f"line {i}: {e}") from None
+    return out
+
+
+_HASH = re.compile(r"sha256:[0-9a-f]{64}")
+_RID = re.compile(r"rcpt_[A-Za-z0-9]{1,64}")
+_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))")
+STATUSES = ("ok", "error", "blocked", "declined", "pending", "asked")
+
+
+def _short(v: Any, limit: int = 200) -> bool:
+    return isinstance(v, str) and len(v.encode("utf-16-le")) // 2 <= limit
+
+
+def _time_ok(v: Any) -> bool:
+    m = _TIME.fullmatch(v) if isinstance(v, str) else None
+    if not m:
+        return False
+    try:
+        datetime(*(int(m.group(n)) for n in range(1, 7)))  # Feb 30, Feb 29 of 2026 and 23:59:60 do not exist
+    except ValueError:
+        return False
+    return m.group(7) == "Z" or (int(m.group(8)) <= 23 and int(m.group(9)) <= 59)
+
+
+def record_problems(r: Any) -> list[str]:
+    """What makes a receipt unreadable as ``verfy.receipt/1`` (docs/spec/receipt.md), signature or not. A signer
+    holding the key can sign anything; these are records a checker must not read as a valid receipt (0.40.0)."""
+    if not isinstance(r, dict):
+        return ["not a JSON object"]
+    out = []
+    if r.get("v") != VERSION:
+        out.append(f"v is not {VERSION}")
+    if not (isinstance(r.get("id"), str) and _RID.fullmatch(r["id"])):
+        out.append("id is not rcpt_ and 1 to 64 letters or digits")
+    if not isinstance(r.get("seq"), int) or isinstance(r.get("seq"), bool) or r["seq"] < 0:
+        out.append("seq is not a whole number")
+    if not (r.get("prev") is None or (isinstance(r.get("prev"), str) and _HASH.fullmatch(r["prev"]))):
+        out.append("prev is neither null nor a sha256: hash")
+    if not _time_ok(r.get("issued_at")):
+        out.append("issued_at is not a real RFC 3339 time with a time zone")
+    for name in ("agent", "session"):
+        if not _short(r.get(name)):
+            out.append(f"{name} is not text of at most 200 characters")
+    act, dec, res = r.get("action"), r.get("decision"), r.get("outcome")
+    if not isinstance(act, dict):
+        out.append("action is not an object")
+    else:
+        if not (_short(act.get("server")) and _short(act.get("tool"))):
+            out.append("action.server or action.tool is not text of at most 200 characters")
+        if not (isinstance(act.get("kind"), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", act["kind"])):
+            out.append("action.kind is not one lowercase word")
+        if not (isinstance(act.get("args_sha256"), str) and _HASH.fullmatch(act["args_sha256"])):
+            out.append("action.args_sha256 is not a sha256: hash")
+    if not isinstance(dec, dict):
+        out.append("decision is not an object")
+    else:
+        if dec.get("verdict") not in ("allow", "ask", "deny"):
+            out.append("decision.verdict is not allow, ask or deny")
+        if not (isinstance(dec.get("rules"), list) and all(isinstance(x, str) for x in dec["rules"])):
+            out.append("decision.rules is not a list of rule ids")
+        if not _short(dec.get("policy_sha256")):  # what the writer passed; Verfy's own writers put a sha256: hash or none
+            out.append("decision.policy_sha256 is not text")
+    if not isinstance(res, dict):
+        out.append("outcome is not an object")
+    else:
+        if res.get("status") not in STATUSES:
+            out.append("outcome.status is not one of " + ", ".join(STATUSES))
+        if not (res.get("result_sha256") is None or _short(res.get("result_sha256"))):
+            out.append("outcome.result_sha256 is neither null nor text")
+        if "of" in res and not (isinstance(res["of"], str) and _RID.fullmatch(res["of"])):
+            out.append("outcome.of is not a receipt id")
+        dm = res.get("duration_ms")
+        if "duration_ms" in res and not (isinstance(dm, int) and not isinstance(dm, bool) and 0 <= dm <= 86_400_000):
+            out.append("outcome.duration_ms is not a whole number of milliseconds up to a day")
+    if not (r.get("tool_sha256") is None or _short(r.get("tool_sha256"))):
+        out.append("tool_sha256 is neither null nor text")
     return out
 
 
 def verify_ledger(receipts: Iterable[dict], public: bytes, start_prev: str | None = None, start_seq: int = 0) -> dict:
-    """Check every signature and every link. Returns ``{"ok", "count", "errors"}``.
+    """Check every signature, every link and the form of every record. Returns ``{"ok", "count", "errors"}``; an
+    error about a record's form starts with "unresolvable record" (AER-1's "rejected: unresolvable record").
 
     ``start_prev``/``start_seq`` verify a slice that begins mid-chain (for
     example an evidence export for a date range): the first receipt must have
@@ -282,8 +394,10 @@ def verify_ledger(receipts: Iterable[dict], public: bytes, start_prev: str | Non
         count += 1
         if not verify_receipt(r, public):
             errors.append({"index": i, "seq": r.get("seq") if isinstance(r, dict) else None, "error": "bad signature"})
+        for why in record_problems(r):
+            errors.append({"index": i, "seq": r.get("seq") if isinstance(r, dict) else None, "error": "unresolvable record: " + why})
         if isinstance(r, dict):
-            if r.get("seq") != start_seq + i:
+            if r.get("seq") != start_seq + i or isinstance(r.get("seq"), bool):
                 errors.append({"index": i, "seq": r.get("seq"), "error": f"expected seq {start_seq + i}"})
             if r.get("prev") != prev:
                 errors.append({"index": i, "seq": r.get("seq"), "error": "broken chain: prev does not match the receipt before it"})

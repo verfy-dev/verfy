@@ -3144,11 +3144,9 @@
    "policy": {},
    "context": {},
    "expect": {
-    "verdict": "deny",
+    "verdict": "allow",
     "kind": "shell",
-    "rules": [
-     "VFY-SH-030"
-    ]
+    "rules": []
    }
   },
   {

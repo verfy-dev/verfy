@@ -559,8 +559,140 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   }
 
   var SSH_OPTS = ["-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-W", "-b", "-c", "-E", "-e", "-m", "-O", "-Q", "-S", "-w"];
-  function parseShell(cmd, depth) {
+  // here-documents that are only data, and quoted text given to commands that never run it (0.40.0), as
+  // _heredocs, strip_data_heredocs, _heredoc_sink, _quotes_are_text and mask_quoted in precheck.py
+  var DATA_SUFFIXES = [".md", ".markdown", ".txt", ".rst", ".adoc", ".log", ".csv"];
+  var DATA_AROUND = ["", "cat", "tee", "echo", "printf", "mkdir", "ls", "wc", "head", "tail", "grep", "cd", "true", "touch", "sort", "uniq", "diff"];
+  function heredocs(cmd) {
+    var out = [], pending = [], i = 0, n = cmd.length, q = null, depth = 0;
+    while (i < n) {
+      var c = cmd[i];
+      if (q) {
+        if (c === "\\" && q === '"') { i += 2; continue; }
+        if (c === q) q = null;
+        i += 1;
+        continue;
+      }
+      if (depth) { depth += (c === "(" ? 1 : 0) - (c === ")" ? 1 : 0); i += 1; continue; }
+      if (c === "'" || c === '"') q = c;
+      else if (c === "\\") i += 1;
+      else if (c === "`") { var bj = cmd.indexOf("`", i + 1); i = bj < 0 ? n : bj; }
+      else if (c === "$" && cmd.slice(i + 1, i + 2) === "(") { depth = 1; i += 1; }
+      else if (c === "<" && cmd.slice(i, i + 2) === "<<" && cmd.slice(i + 2, i + 3) !== "<") {
+        var j = i + 2, tabs = cmd.slice(j, j + 1) === "-";
+        if (tabs) j += 1;
+        while (j < n && (cmd[j] === " " || cmd[j] === "\t")) j += 1;
+        var k = j;
+        while (k < n && " \t\r\n;&|<>()".indexOf(cmd[k]) < 0) k += 1;
+        var word = cmd.slice(j, k);
+        if (!word) return null;
+        pending.push([word.replace(/['"\\]/g, ""), tabs, !/['"\\]/.test(word)]);
+        i = k;
+        continue;
+      } else if (c === "\n" && pending.length) {
+        var pos = i + 1;
+        for (var pi = 0; pi < pending.length; pi++) {
+          var delim = pending[pi][0], ptabs = pending[pi][1], expands = pending[pi][2], start = pos;
+          while (true) {
+            var nl = cmd.indexOf("\n", pos);
+            var line = cmd.slice(pos, nl >= 0 ? nl : n).replace(/\r+$/, "");
+            if ((ptabs ? line.replace(/^\t+/, "") : line) === delim) {
+              var end = nl >= 0 ? nl + 1 : n;
+              out.push([start, end, expands]);
+              pos = end;
+              break;
+            }
+            if (nl < 0) return null;
+            pos = nl + 1;
+          }
+        }
+        pending = [];
+        i = pos;
+        continue;
+      }
+      i += 1;
+    }
+    return pending.length ? null : out;
+  }
+  function dataFile(p) {
+    var name = String(p).split(/[\\/]/).pop().toLowerCase();
+    return DATA_SUFFIXES.some(function (x) { return name.slice(-x.length) === x; }) && name.indexOf("cmakelists") !== 0 && String(p).indexOf("$") < 0 && String(p).indexOf("`") < 0;
+  }
+  function adjacent(a, test) { for (var i = 0; i + 1 < a.length; i++) if (test(a[i], a[i + 1])) return true; return false; }
+  function heredocSink(s) {
+    var n = s.name, a = s.args;
+    if (n === "curl") {
+      var stdin = a.some(function (x) { return x === "@-" || x.slice(-3) === "=@-" || (x[0] === "-" && x.slice(0, 2) !== "--" && x.slice(-2) === "@-"); });
+      return stdin || adjacent(a, function (x, y) { return (x === "-T" || x === "--upload-file") && y === "-"; });
+    }
+    if (n === "gh") return a.length > 0 && has(["pr", "issue", "release", "api"], a[0]) && adjacent(a, function (x, y) { return has(["--body-file", "--notes-file", "--input", "-F"], x) && y === "-"; });
+    if (n === "git") return a.length > 0 && has(["commit", "tag", "notes"], a[0]) && adjacent(a, function (x, y) { return (x === "-F" || x === "--file") && y === "-"; });
+    return false;
+  }
+  function stripDataHeredocs(cmd) {
+    if (cmd.indexOf("<<") < 0) return cmd;
+    var docs = heredocs(cmd);
+    if (!docs || !docs.length) return cmd;
+    var parts = [], last = 0;
+    for (var d = 0; d < docs.length; d++) {
+      var body = cmd.slice(docs[d][0], docs[d][1]);
+      if (docs[d][2] && (body.indexOf("$(") >= 0 || body.indexOf("`") >= 0)) return cmd;
+      parts.push(cmd.slice(last, docs[d][0]));
+      last = docs[d][1];
+    }
+    var outer = parts.join("") + cmd.slice(last);
+    if (outer.indexOf("$(") >= 0 || outer.indexOf("`") >= 0) return cmd;
+    var segs = parseShell(outer, 0, false);
+    if (segs.some(function (s) { return s.depth || s.sudo || s.xargs || (!has(DATA_AROUND, s.name) && !heredocSink(s)); })) return cmd;
+    if (new Set(segs.map(function (s) { return s.pipe; })).size !== segs.length) return cmd;
+    var sinks = segs.some(heredocSink);
+    if (sinks && docs.some(function (x) { return x[2] && cmd.slice(x[0], x[1]).indexOf("$") >= 0; })) return cmd;
+    var wr = [];
+    segs.forEach(function (s) { written(s).forEach(function (p) { if (p !== "/dev/null") wr.push(p); }); });
+    if ((!wr.length && !sinks) || !wr.every(dataFile)) return cmd;
+    return outer;
+  }
+  var QUOTE_PLAIN = ["echo", "printf", "grep", "egrep", "fgrep", "true", "cd"];
+  var QUOTE_GIT = ["add", "commit", "tag", "log", "show", "grep", "notes", "status", "diff", "push"];
+  var QUOTE_GH = [["pr", "issue", "release"], ["create", "edit", "comment", "review", "close", "reopen", "view", "list", "merge"]];
+  function quotesAreText(cmd, segs) {
+    if (!segs.length || cmd.indexOf("$(") >= 0 || cmd.indexOf("`") >= 0) return false;
+    if (new Set(segs.map(function (s) { return s.pipe; })).size !== segs.length) return false;
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i], n = s.name, a = s.args;
+      if (s.depth || s.sudo || s.xargs) return false;
+      if (has(QUOTE_PLAIN, n)) continue;
+      if (n === "rg" && !a.some(function (x) { return x === "--pre" || x.indexOf("--pre=") === 0; })) continue;
+      if (n === "git" && a.length && has(QUOTE_GIT, a[0]) && !a.some(function (x) { return /^--(?:receive-pack|exec|upload-pack)/.test(x); })) continue;
+      if (n === "gh" && a.length >= 2 && has(QUOTE_GH[0], a[0]) && has(QUOTE_GH[1], a[1])) continue;
+      return false;
+    }
+    return segs.every(function (s) { return written(s).every(function (p) { return p === "/dev/null" || dataFile(p); }); });
+  }
+  function maskQuoted(cmd) {
+    var out = [], i = 0, n = cmd.length;
+    while (i < n) {
+      var c = cmd[i];
+      if (c === "\\") { out.push(cmd.slice(i, i + 2)); i += 2; }
+      else if (c === "'") {
+        var j = cmd.indexOf("'", i + 1);
+        if (j < 0) return cmd;
+        out.push("''");
+        i = j + 1;
+      } else if (c === '"') {
+        var k = i + 1;
+        while (k < n && cmd[k] !== '"') k += cmd[k] === "\\" ? 2 : 1;
+        if (k >= n) return cmd;
+        out.push(cmd.slice(i + 1, k).indexOf("$") < 0 ? '""' : cmd.slice(i, k + 1));
+        i = k + 1;
+      } else { out.push(c); i += 1; }
+    }
+    return out.join("");
+  }
+
+  function parseShell(cmd, depth, data) {
     depth = depth || 0;
+    if (data !== false && depth === 0) cmd = stripDataHeredocs(cmd);
     var out = [];
     tokenize(cmd).forEach(function (raw) {
       var s = normalizeSeg(raw);
@@ -1045,6 +1177,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
 
   function checkShell(cmd, ctx, again) {
     if (again === undefined) again = true;
+    var raw = cmd;
+    cmd = stripDataHeredocs(cmd);
     var out = [], segs = parseShell(cmd), cwd = ctx.ws;
     var network = segs.some(function (s) { return has(NETWORK_CMDS, s.name); });
     var sensitiveReads = [], envDumped = false;
@@ -1112,9 +1246,18 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         }
       }
     });
+    if (network) { // a here-document the shell expands sends the value of a variable named in it (0.40.0)
+      var hd = heredocs(raw) || [];
+      for (var hi = 0; hi < hd.length; hi++) {
+        if (hd[hi][2] && rx(SECRET_ENV).test(raw.slice(hd[hi][0], hd[hi][1]))) {
+          out.push(F("VFY-SH-008", "deny", "Sends a secret environment variable over the network (in a here-document)."));
+          break;
+        }
+      }
+    }
     if (!out.some(function (f) { return f.rule === "VFY-SELF-006"; })) {
       var flat = segs.map(function (s) { return [s.name].concat(s.args, s.inp, s.out).join(" "); }).join(" ");
-      if (rx(PATTERNS.self_protect.secret.text, "i").test(cmd) || rx(PATTERNS.self_protect.secret.text, "i").test(flat)) {
+      if (rx(PATTERNS.self_protect.secret.text, "i").test(raw) || rx(PATTERNS.self_protect.secret.text, "i").test(flat)) {
         out.push(F("VFY-SELF-006", "deny", "Names Verfy's folder and its signing key or device token in one command." + SECRET_MSG));
       }
     }
@@ -1133,9 +1276,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (network) out.push(F("VFY-SH-008", "deny", "Prints environment variables in a command that also uses the network."));
       else out.push(F("VFY-SH-007", "ask", "Prints environment variables, which often hold secrets."));
     }
+    var scan = quotesAreText(cmd, segs) ? maskQuoted(cmd) : cmd;
     PATTERNS.shell_patterns.forEach(function (r) {
       if (out.some(function (f) { return f.rule === r[0]; })) return;
-      if (rx(r[2], r[3]).test(cmd)) out.push(F(r[0], r[1], r[4]));
+      if (rx(r[2], r[3]).test(scan)) out.push(F(r[0], r[1], r[4]));
     });
     if (network) {
       var method = shellMethod(cmd);

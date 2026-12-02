@@ -227,16 +227,49 @@ def approval_record(approval_id: str, state: dict, origin: str) -> dict:
     return rec
 
 
-def check_ledger(receipts: list[dict]) -> dict:
-    """Every passkey proof in a ledger, checked. ``checked`` counts receipts with at least one proof."""
-    checked, errors = 0, []
+# The five outcomes of AER-1 (draft-zambo-aer1), so a passkey approval is scored apart from the chain it sits in: a
+# chain can check out while an approval in it does not, and an approval made without a passkey is a result, not a
+# failure, unless a passkey is required (0.40.0).
+OUTCOMES = ("verified", "verification failed", "rejected: unresolvable record", "not checked", "absent")
+_UNRESOLVABLE = ("not a Verfy passkey proof", "the proof names no decision", "the proof is not readable")
+
+
+def proof_outcome(proof: Any, *, approval_id: str, args_sha256: str, origin: str) -> tuple[str, list[str]]:
+    problems = verify_proof(proof, approval_id=approval_id, args_sha256=args_sha256, origin=origin)
+    if not problems:
+        return "verified", []
+    if problems[0] in _UNRESOLVABLE:
+        return "rejected: unresolvable record", problems
+    if len(problems) == 1 and problems[0].startswith("unknown key type"):
+        return "not checked", problems  # a key type this checker does not know: neither good nor bad
+    return "verification failed", problems
+
+
+def check_ledger(receipts: list[dict], require: bool = False) -> dict:
+    """Every approval in a ledger, scored with the AER-1 outcomes. ``checked`` counts receipts with at least one proof;
+    ``errors`` holds what fails the check: a proof that does not verify or cannot be read, and with ``require`` an
+    approval made without a passkey."""
+    checked, errors, items = 0, [], []
+    counts = dict.fromkeys(OUTCOMES, 0)
+    worst = ("verification failed", "rejected: unresolvable record", "not checked", "verified")
     for i, r in enumerate(receipts):
-        appr = ((r or {}).get("decision") or {}).get("approval") if isinstance(r, dict) else None
-        if not isinstance(appr, dict) or not appr.get("proofs"):
+        dec = ((r or {}).get("decision") or {}) if isinstance(r, dict) else {}
+        appr = dec.get("approval") if isinstance(dec.get("approval"), dict) else None
+        if appr is None and not dec.get("approved_by"):
             continue
-        checked += 1
-        args = ((r.get("action") or {}).get("args_sha256")) or ""
-        for p in appr["proofs"]:
-            for problem in verify_proof(p, approval_id=str(appr.get("id", "")), args_sha256=str(args), origin=str(appr.get("origin", ""))):
-                errors.append({"index": i, "seq": r.get("seq"), "error": "passkey approval: " + problem})
-    return {"checked": checked, "errors": errors}
+        proofs = (appr or {}).get("proofs") or []
+        if not proofs:
+            outcome, problems = "absent", []
+        else:
+            checked += 1
+            args = ((r.get("action") or {}).get("args_sha256")) or ""
+            results = [proof_outcome(p, approval_id=str(appr.get("id", "")), args_sha256=str(args), origin=str(appr.get("origin", ""))) for p in proofs]
+            outcome = next(o for o in worst if any(res[0] == o for res in results))
+            problems = [q for _, qs in results for q in qs]
+        counts[outcome] += 1
+        items.append({"index": i, "seq": r.get("seq"), "approval": (appr or {}).get("id"), "outcome": outcome})
+        if outcome in ("verification failed", "rejected: unresolvable record"):
+            errors.extend({"index": i, "seq": r.get("seq"), "error": "passkey approval: " + q} for q in problems)
+        elif require and outcome == "absent":
+            errors.append({"index": i, "seq": r.get("seq"), "error": "approved without a passkey, and a passkey is required"})
+    return {"checked": checked, "errors": errors, "outcomes": counts, "items": items}
