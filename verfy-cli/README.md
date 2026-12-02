@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.42.0
+    rev: cli-v0.43.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.42.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.43.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -563,6 +563,8 @@ From 0.42.0 Verfy also reads what came back. After each call, Claude Code's Post
 ```json
 { "session": { "after_instructions": "ask", "trusted_paths": ["docs/security/**"] } }
 ```
+
+Since 0.43.0 text written in an encoding counts too, in a result of any length: base64 (also URL-safe, and split over lines), hex and percent-encoding, each decoded once. In outside text a run of invisible characters (zero-width spaces and joiners, direction marks) counts like tag characters. A sub-agent's answer (Claude Code's Agent or Task tool) is read as outside text, since it can pass on a page the sub-agent read, and Cursor's postToolUse hook reads MCP results the same way and tells the agent through `additional_context`.
 
 `"ask"` is the default; `"deny"` refuses instead, `"off"` stops reading results. A repository's policy can make it stricter, never turn it off. `trusted_paths` are files that are not read, for a folder that quotes attacks on purpose (a security write-up, a test suite of prompt injections).
 

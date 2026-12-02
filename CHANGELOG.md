@@ -2,6 +2,16 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.43.0 (2026-12-02)
+
+Instructions to the agent that are written so a reader does not see them, and the ways they reach it.
+
+- **Encoded text is read.** What a tool returns is now also read after decoding, once, every run of base64 (also URL-safe, and split over lines as e-mail and PEM write it), hex (`69676e…`, `\x69\x67…`) and percent-encoding (`ignore%20all…`). Before, only standard base64 was decoded, and only in a result shorter than 20 000 characters, so a page padded past that hid an encoded instruction. Decoding is linear in the length of the result and keeps only what decodes to text: hashes, keys, images and certificates are not read as instructions.
+- **Invisible characters.** In text from the network, an MCP server or a sub-agent, a run of sixteen or more invisible characters (zero-width spaces and joiners, direction marks, soft hyphens), the way data is hidden in a page, counts like text in Unicode tag characters (VFY-SCAN-003). The few an emoji or a right-to-left word uses do not.
+- **What another agent passes on.** The answer of a sub-agent (Claude Code's Agent and Task tools) is read as outside text: a sub-agent that read a page can hand its hidden blocks and requests to send the conversation on to the agent that asked, and the notice says it came from another agent.
+- **Cursor's MCP results.** The postToolUse hook Verfy installs for Cursor read MCP results only for secrets. It now reads them for instructions too: the agent is told through `additional_context`, and the conversation is marked, so its risky actions wait for a person (VFY-SESSION-002) as in Claude Code and the MCP gateway.
+- **Tests** for each form, against the 0.42.0 code (where nine of them fail), for ordinary output that must not be marked (git logs, checksums, npm integrity, data URIs, PEM blocks, JWTs, encoded URLs, minified code) and for hostile shapes of the largest result read, each read in under three seconds.
+
 ## 0.42.0 (2026-12-02)
 
 What an agent reads that tells it what to do, what a program reaches that no hook sees, and the way in for an outside audit.
