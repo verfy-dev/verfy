@@ -43,8 +43,8 @@ reading of the record could catch it. Before 0.40.0, Verfy's checker accepted al
 | a version that is not the format's (`version-downgrade`) | refused as a bad signature | also named as the wrong version |
 
 Also found: `NaN` and `Infinity` were read as numbers, and `seq: true` passed where 1 was expected (Python counts
-`True` as 1). Both are refused now. Every one of the 5,656 receipts on the machine that ran this, written by Verfy from
-0.2.0 to 0.39.0, is still accepted.
+`True` as 1). Both are refused now. Every one of the 5,656 receipts on the machine that ran this, most of them written by
+an old 0.2.0 hook, is still accepted.
 
 The form rules come from the field table in [receipt.md](receipt.md): `id` is `rcpt_` and 1 to 64 letters or digits;
 `seq` a whole number; `prev` null or a `sha256:` hash; `issued_at` a real RFC 3339 time with `T` and a time zone;
