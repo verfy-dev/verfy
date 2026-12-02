@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.41.0
+    rev: cli-v0.42.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.41.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.42.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -476,6 +476,19 @@ If `srt` is missing, or sits in a folder the command could write to, the command
 
 Receipts then carry `"sandbox": "srt"` (or `"claude-code"` when Claude Code's sandbox is on). That is what this machine states, not a proof. `srt` is a research preview. API keys in your environment stay outside the sandbox unless you pass them, and a key you do pass can leave through any host you allow.
 
+### What a command reaches on the network
+
+The hooks see the calls an agent makes through its tools, not the connections a script it runs, an install step or another program opens. `verfy run --proxy` (0.42.0) starts a command with its connections through Verfy's proxy on 127.0.0.1, and each one is checked against the policy's network rules before it opens: the deny list, `network.allow` with `network.unknown`, private and cloud metadata addresses (also when a name resolves to one), AI providers and a mission's hosts.
+
+```bash
+verfy run --proxy -- npm install                 # every host npm reaches, checked; a summary at the end
+verfy run --landlock --proxy -- ./agent.sh       # Linux 6.7+: the kernel lets it connect only through the proxy
+verfy run --landlock --proxy --allow-port 5432 -- ./migrate.sh   # and directly to port 5432 (on any host)
+verfy egress --port 8899                         # the proxy on its own, for programs you point at it
+```
+
+HTTPS passes as a tunnel: the host and port are checked, not what is sent. A host the policy would ask about is refused (`--on-ask allow` lets it through and records it). The first connection to each host and each refused one become receipts. Without `--landlock`, only programs that honour `HTTPS_PROXY` and `HTTP_PROXY` go through it (curl, git over HTTPS, pip, npm, Python, Go and Rust clients, Node with `NODE_USE_ENV_PROXY`); with it, the kernel stops the rest from connecting at all. Landlock holds TCP by port, not by host, and does not hold UDP, so DNS and QUIC are not covered.
+
 ## Scripts are read before they run
 
 An agent can put the dangerous part of a job in a file and run the file: `python fix.py` looks harmless as a command.
@@ -539,6 +552,27 @@ A web page or a tool's answer can carry instructions for the agent. Once a sessi
 - `"ask"`: also in the MCP gateway, where a server's answer counts as outside text. `"deny"` refuses instead of asking; the `strict` template sets it. `"off"` turns it off.
 - `"include_network": true` makes every request to a site not on `network.allow` wait too, not only uploads and pushes.
 - `"trusted_hosts": ["docs.example.com", "*.internal.example"]` (0.39.0): a fetch whose every address is on the list does not count as outside text, for your own documentation or API. A host where other people can write (a code host, a wiki, an issue tracker) does not belong on it. A repository's policy cannot add hosts, and an MCP server's answer still counts whatever it names.
+
+### When the text tells the agent what to do
+
+From 0.42.0 Verfy also reads what came back. After each call, Claude Code's PostToolUse hook and the MCP gateway read the result (a page, a file, a command's output, a server's answer) for text written as instructions to the agent: to ignore its instructions, to hide something from you or act without telling you, to redirect what other tools send, and, in text from the network or an MCP server, hidden instruction blocks (`<IMPORTANT>`...), requests to send the conversation or the system prompt somewhere, and text hidden in invisible Unicode tag characters. When one matches:
+
+- the agent is told at once that the result holds instructions it must treat as data;
+- from then on in that session the same risky actions wait for a person, and so does a request to any site not on `network.allow`: rule VFY-SESSION-002. This holds for a file in the project too, and also where `after_outside_text` is off.
+
+```json
+{ "session": { "after_instructions": "ask", "trusted_paths": ["docs/security/**"] } }
+```
+
+`"ask"` is the default; `"deny"` refuses instead, `"off"` stops reading results. A repository's policy can make it stricter, never turn it off. `trusted_paths` are files that are not read, for a folder that quotes attacks on purpose (a security write-up, a test suite of prompt injections).
+
+```bash
+verfy session list                 # sessions that read instructions, and from which tool
+verfy session clear SESSION        # a person, at a terminal: lift the mark (--all for every session)
+verfy injection scan page.html --outside   # read a file as a result is read; exit 1 when it holds instructions
+```
+
+These are patterns, not a model: an instruction worded another way gets through, and a page that quotes an attack is taken as one.
 
 ## Messages wait for a person
 

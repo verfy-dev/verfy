@@ -9,11 +9,15 @@ allow, so hiding one folder (such as ~/.ssh) while allowing the rest of the home
 
 It needs a kernel with Landlock enabled (most current distributions); where it is missing, ``verfy run --landlock``
 refuses to run the command rather than running it unconfined. Linux only; macOS and Windows keep ``--sandbox``.
+
+From 0.42.0, with ``--proxy`` (egress.py), the ruleset also holds TCP connections (Landlock ABI 4, Linux 6.7): the
+command may connect only to the proxy's port and the ports given with ``--allow-port``.
 """
 
 from __future__ import annotations
 
 import ctypes
+import functools
 import os
 import platform
 import sys
@@ -22,12 +26,14 @@ from typing import Iterable
 
 SYSCALLS = {"x86_64": (444, 445, 446), "aarch64": (444, 445, 446), "riscv64": (444, 445, 446)}
 CREATE_RULESET_VERSION = 1
-RULE_PATH_BENEATH = 1
+RULE_PATH_BENEATH, RULE_NET_PORT = 1, 2
 PR_SET_NO_NEW_PRIVS = 38
 
 EXECUTE, WRITE_FILE, READ_FILE, READ_DIR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
 REMOVE_DIR, REMOVE_FILE, MAKE_CHAR, MAKE_DIR, MAKE_REG, MAKE_SOCK, MAKE_FIFO, MAKE_BLOCK, MAKE_SYM = (1 << n for n in range(4, 13))
 REFER, TRUNCATE = 1 << 13, 1 << 14  # ABI 2 and ABI 3
+NET_BIND_TCP, NET_CONNECT_TCP = 1 << 0, 1 << 1  # ABI 4
+NET_ABI = 4
 
 
 class LandlockError(OSError):
@@ -38,12 +44,22 @@ class _RulesetAttr(ctypes.Structure):
     _fields_ = [("handled_access_fs", ctypes.c_uint64)]
 
 
+class _RulesetAttrNet(ctypes.Structure):
+    _fields_ = [("handled_access_fs", ctypes.c_uint64), ("handled_access_net", ctypes.c_uint64)]
+
+
 class _PathBeneath(ctypes.Structure):
     _pack_ = 1
     _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
 
+class _NetPort(ctypes.Structure):
+    _fields_ = [("allowed_access", ctypes.c_uint64), ("port", ctypes.c_uint64)]
+
+
+@functools.lru_cache(maxsize=1)
 def _libc():
+    # loaded once, in the parent: the child that applies the ruleset (restrict_self) then only makes system calls
     return ctypes.CDLL(None, use_errno=True)
 
 
@@ -81,15 +97,22 @@ def writable_roots(workspace: Path, extra: Iterable[str] = ()) -> list[Path]:
     return out
 
 
-def restrict_writes(roots: list[Path]) -> None:
-    """Apply the ruleset to this process (call it in the child, just before exec). Raises when it cannot."""
+def ruleset(roots: list[Path], connect_ports: Iterable[int] | None = None) -> int:
+    """Build the ruleset and return its file descriptor; nothing is restricted yet (restrict_self does that). With
+    ``connect_ports`` (a list, maybe empty), TCP connections are held too: only those ports may be connected to."""
     version = abi()
     if version < 1:
         raise LandlockError("this kernel has no Landlock")
-    create, add, restrict = SYSCALLS[platform.machine()]
+    ports = None if connect_ports is None else sorted({int(p) for p in connect_ports})
+    if ports is not None and version < NET_ABI:
+        raise LandlockError(f"this kernel's Landlock (ABI {version}) cannot hold network connections; that needs ABI {NET_ABI} (Linux 6.7 or later)")
+    if ports is not None and not all(0 < p < 65536 for p in ports):
+        raise LandlockError("a port is a number from 1 to 65535")
+    create, add, _restrict = SYSCALLS[platform.machine()]
     libc = _libc()
+    _ = libc.prctl  # looked up here, not in the child
     handled = write_access(version)
-    attr = _RulesetAttr(handled)
+    attr = _RulesetAttr(handled) if ports is None else _RulesetAttrNet(handled, NET_CONNECT_TCP)
     fd = libc.syscall(create, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint32(0))
     if fd < 0:
         raise LandlockError(ctypes.get_errno(), "landlock_create_ruleset failed")
@@ -108,18 +131,44 @@ def restrict_writes(roots: list[Path]) -> None:
             libc.syscall(add, ctypes.c_int(fd), ctypes.c_int(RULE_PATH_BENEATH), ctypes.byref(rule), ctypes.c_uint32(0))
         finally:
             os.close(dev)
-        if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
-            raise LandlockError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS) failed")
-        if libc.syscall(restrict, ctypes.c_int(fd), ctypes.c_uint32(0)) != 0:
-            raise LandlockError(ctypes.get_errno(), "landlock_restrict_self failed")
+        for port in ports or []:
+            rule = _NetPort(NET_CONNECT_TCP, port)
+            if libc.syscall(add, ctypes.c_int(fd), ctypes.c_int(RULE_NET_PORT), ctypes.byref(rule), ctypes.c_uint32(0)) != 0:
+                raise LandlockError(ctypes.get_errno(), f"landlock_add_rule failed for port {port}")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def restrict_self(fd: int) -> None:
+    """Apply a ruleset built by ``ruleset`` to this process and all it starts: no new privileges, then the ruleset.
+    Two system calls and nothing else, so the child of a process with threads (the proxy) can make them before exec."""
+    libc = _libc()
+    if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        raise LandlockError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS) failed")
+    if libc.syscall(SYSCALLS[platform.machine()][2], ctypes.c_int(fd), ctypes.c_uint32(0)) != 0:
+        raise LandlockError(ctypes.get_errno(), "landlock_restrict_self failed")
+
+
+def restrict_writes(roots: list[Path], connect_ports: Iterable[int] | None = None) -> None:
+    """Build and apply the ruleset to this process. Raises when it cannot."""
+    fd = ruleset(roots, connect_ports)
+    try:
+        restrict_self(fd)
     finally:
         os.close(fd)
 
 
-def run(command: list[str], workspace: Path, extra: Iterable[str] = (), env: dict | None = None) -> int:
-    """Run ``command`` with writes confined to the writable roots; its exit code."""
+def run(command: list[str], workspace: Path, extra: Iterable[str] = (), env: dict | None = None,
+        connect_ports: Iterable[int] | None = None) -> int:
+    """Run ``command`` with writes confined to the writable roots (and, with ``connect_ports``, TCP connections to
+    those ports); its exit code. The ruleset is built here and applied in the child just before exec."""
     import subprocess
     if abi() < 1:
         raise LandlockError("this kernel has no Landlock, so the command was not run")
-    roots = writable_roots(workspace, extra)
-    return subprocess.call(command, cwd=str(workspace), env=env, preexec_fn=lambda: restrict_writes(roots))  # noqa: PLW1509 - applied in the child before exec
+    fd = ruleset(writable_roots(workspace, extra), connect_ports)
+    try:
+        return subprocess.call(command, cwd=str(workspace), env=env, preexec_fn=lambda: restrict_self(fd))  # noqa: PLW1509 - applied in the child before exec
+    finally:
+        os.close(fd)

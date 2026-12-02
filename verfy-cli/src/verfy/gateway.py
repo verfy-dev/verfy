@@ -87,6 +87,7 @@ class Gateway:
         self.spent = spent_today(read_ledger(ledger_path))
         self.child: subprocess.Popen | None = None
         self.outside: str | None = None  # the first tool that brought outside text into this session
+        self.instructions: str | None = None  # the first result that held instructions for the agent (injection.py)
         self.server_lock = threading.Lock()
         self.team_transport = team_transport
         self.poll_seconds = poll_seconds
@@ -224,7 +225,7 @@ class Gateway:
         totals = spend.context(self.home, action.get("arguments") or {})
         totals["spent_today"] = max(totals.get("spent_today", 0.0), self.spent)
         decision = check(action, self.policy, {**totals, "tool": meta, "known_tools": list(self.tool_meta), "untrusted": self.outside,
-                                               "agent": "mcp:" + self.server})
+                                               "instructions": self.instructions, "agent": "mcp:" + self.server})
         if name in self.imported:
             f = self.imported[name]
             decision["findings"] = [{"rule": "VFY-IMP-001", "verdict": "deny", "message": f"`{name}` is rated high by {f['source']} ({f['rule']}): {f['message'][:200]}"}, *decision.get("findings", [])]
@@ -356,6 +357,7 @@ class Gateway:
                     spend.add(self.home, action["arguments"], payment_amount(action["arguments"]))
                 self.log(f"{decision['verdict'].upper()} {self.server}/{action['tool']} -> {r['outcome']['status']} (receipt #{r['seq']})")
                 self._redact(msg, f"{self.server}/{action['tool']}")
+                self._instructions(msg, action)
             elif p and p[0] == "read":
                 self._redact(msg, f"{self.server} resource {p[1]}")
             elif p and p[0] == "prompts" and isinstance(msg.get("result"), dict):
@@ -377,6 +379,26 @@ class Gateway:
                 n += hidden
         if n:
             self.log(f"redacted {n} secret{'s' if n != 1 else ''} in the output of {what}")
+
+    def _instructions(self, msg: dict, action: dict) -> None:
+        """A result whose text tells the agent what to do (injection.py, 0.42.0): a notice goes in front of it, and from
+        then on what can do harm needs a person (session.after_instructions)."""
+        result = msg.get("result")
+        full = f"{self.server}/{action['tool']}"
+        if not isinstance(result, dict) or (self.policy.get("session") or {}).get("after_instructions", "ask") == "off":
+            return
+        if sessions.trusted(self.policy, full, action["tool"]):
+            return
+        from . import injection
+        found = injection.scan(result, outside=True)
+        if not found:
+            return
+        if not self.instructions:
+            self.instructions = injection.described(full, found[0]["message"])
+        if isinstance(result.get("content"), list):
+            note = injection.notice(full, found, True, until="the gateway starts again")
+            result["content"] = [{"type": "text", "text": note}, *result["content"]]
+        self.log(f"the result of {full} holds instructions for the agent ({found[0]['message']}); risky calls now need a person")
 
     def _filter_prompts(self, result: dict) -> dict:
         """Prompts are pinned like tools. Their first listing is locked as it is, once the server has a lock."""

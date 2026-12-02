@@ -844,6 +844,7 @@ PERSON_ONLY = {
     "agent transfer": "`verfy agent transfer` changes who answers for an agent. A person has to run it.",
     "policy rollout": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it.",
     "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it.",
+    "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
 }
 
 
@@ -1712,6 +1713,10 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
         listed_site = kind == "network" and bool(urls) and all(_on_allow_list(u, ctx) for u in urls)
         if context.get("untrusted") and after in ("ask", "deny") and (touchy or (wide and network and not listed_site) or kind in ("message", "payment", "file_delete")):
             out.append(_f("VFY-SESSION-001", after, f"This session read outside text ({context['untrusted']}), which can carry instructions, so a person has to approve this."))
+        # 0.42.0: a result whose text tells the agent what to do (injection.py); on by default, a file in the project too
+        after_i = session_pol.get("after_instructions", "ask")
+        if context.get("instructions") and after_i in ("ask", "deny") and (touchy or (network and not listed_site) or kind in ("message", "payment", "file_delete")):
+            out.append(_f("VFY-SESSION-002", after_i, f"This session read text written as instructions to the agent ({context['instructions']}), and what it does next may come from that text, so a person has to approve this."))
 
     for r in pol.get("rules", []):
         if not name_match(r.get("tool", "*"), full) and not name_match(r.get("tool", "*"), tool):
