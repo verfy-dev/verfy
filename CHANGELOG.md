@@ -2,7 +2,7 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
-## 0.43.0 (2026-12-02)
+## 0.43.0 (2026-12-03)
 
 Instructions to the agent that are written so a reader does not see them, and the ways they reach it.
 
