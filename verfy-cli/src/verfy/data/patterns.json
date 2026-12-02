@@ -1592,14 +1592,15 @@
   "iban": "\\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\\b",
   "ssn": "(?<![0-9-])(?!000|666|9[0-9][0-9])[0-9]{3}-(?!00)[0-9]{2}-(?!0000)[0-9]{4}(?![0-9-])",
   "email": "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,24}",
-    "phone": "(?<![\\w+])\\+[1-9](?:[ ().-]{0,2}[0-9]){6,14}(?![0-9])",
-    "phone_nanp": "(?<![\\w(+])\\(?[2-9][0-9]{2}\\)?[ .-]?[2-9][0-9]{2}[ .-][0-9]{4}(?![0-9-])",
-    "mrz": "(?<![A-Z0-9<])[A-Z0-9<]{9}[0-9][A-Z<]{3}[0-9]{6}[0-9][MFX<][0-9]{6}[0-9][A-Z0-9<]{14}[0-9<][0-9](?![A-Z0-9<])",
+  "phone": "(?<![\\w+])\\+[1-9](?:[ ().-]{0,2}[0-9]){6,14}(?![0-9])",
+  "phone_nanp": "(?<![\\w(+])\\(?[2-9][0-9]{2}\\)?[ .-]?[2-9][0-9]{2}[ .-][0-9]{4}(?![0-9-])",
+  "mrz": "(?<![A-Z0-9<])[A-Z0-9<]{9}[0-9][A-Z<]{3}[0-9]{6}[0-9][MFX<][0-9]{6}[0-9][A-Z0-9<]{14}[0-9<][0-9](?![A-Z0-9<])",
   "category_keys": [
    "category",
    "merchant_category",
    "mcc",
    "category_code"
   ]
- }
+ },
+ "ai_providers": "^(?:api\\.openai\\.com|api\\.anthropic\\.com|generativelanguage\\.googleapis\\.com|(?:[a-z0-9-]+-)?aiplatform\\.googleapis\\.com|[a-z0-9-]+\\.openai\\.azure\\.com|[a-z0-9-]+\\.services\\.ai\\.azure\\.com|bedrock-runtime(?:-fips)?\\.[a-z0-9-]+\\.amazonaws\\.com|api\\.mistral\\.ai|api\\.cohere\\.(?:com|ai)|api\\.groq\\.com|api\\.together\\.(?:xyz|ai)|api\\.deepseek\\.com|api\\.x\\.ai|openrouter\\.ai|api\\.perplexity\\.ai|api\\.fireworks\\.ai|api-inference\\.huggingface\\.co|router\\.huggingface\\.co|api\\.replicate\\.com|api\\.moonshot\\.(?:ai|cn)|dashscope(?:-intl)?\\.aliyuncs\\.com|api\\.cerebras\\.ai)$"
 }

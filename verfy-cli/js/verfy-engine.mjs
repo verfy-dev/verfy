@@ -980,7 +980,15 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "agent revoke": "`verfy agent revoke` changes which agent keys you stand behind. A person has to run it.",
     "agent token": "`verfy agent token` issues a credential that speaks for you. A person has to run it.",
     "mission start": "`verfy mission start` sets what a task may do. A person has to run it.",
-    "mission end": "`verfy mission end` lifts a task's limits. A person has to run it."
+    "mission end": "`verfy mission end` lifts a task's limits. A person has to run it.",
+    "agent register": "`verfy agent register` names who answers for an agent. A person has to run it.",
+    "agent approve": "`verfy agent approve` lets an agent act. A person has to run it.",
+    "agent suspend": "`verfy agent suspend` stops an agent. A person has to run it.",
+    "agent resume": "`verfy agent resume` lets a suspended agent act again. A person has to run it.",
+    "agent retire": "`verfy agent retire` ends an agent for good. A person has to run it.",
+    "agent transfer": "`verfy agent transfer` changes who answers for an agent. A person has to run it.",
+    "policy rollout": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it.",
+    "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it."
   };
   function verfyCommand(s) {
     var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, py = /^python[0-9.]*$|^py$/.test(n);
@@ -1082,6 +1090,13 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return null;
   }
 
+  // an AI provider's API the policy's models.providers does not list (0.41.0), as check_provider in precheck.py
+  function checkProvider(host, pol) {
+    var models = isObj(pol.models) ? pol.models : {}, listed = models.providers;
+    if (!Array.isArray(listed) || !rx(PATTERNS.ai_providers, "i").test(host)) return [];
+    if (listed.some(function (p) { return typeof p === "string" && hostMatch(p, host); })) return [];
+    return [F("VFY-NET-005", models.unlisted || "ask", "`" + host + "` is an AI provider the policy's models.providers does not list, so what goes there reaches a model nobody approved.")];
+  }
   function checkUrl(url, ctx, method) {
     var out = [];
     var parts = urlParts(url);
@@ -1100,6 +1115,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (v === "ask" || v === "deny") out.push(F("VFY-NET-002", v, "`" + host + "` is not on the network allow list."));
     }
     out = out.concat(checkEndpoints(host, rest, method, net));
+    out = out.concat(checkProvider(host, ctx.p));
     var mm = ctx.mission, mhosts = isObj(mm) && isObj(mm.scope) && Array.isArray(mm.scope.hosts) ? mm.scope.hosts : null;
     if (mhosts && mhosts.length && !mhosts.some(function (p) { return typeof p === "string" && hostMatch(p, host); })) {
       out.push(F("VFY-NET-002", missionOutside(mm), "`" + host + "` is outside " + missionLabel(mm) + ", which allows only " + mhosts.join(", ").slice(0, 200) + "."));
@@ -1815,6 +1831,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     var info = isObj(hit) ? hit : {}, reason = info.reason ? " (" + String(info.reason).slice(0, 200) + ")" : "";
     if (info.by === "team") return "Your team stopped " + who + " in Verfy Cloud" + reason + ". Nothing runs until the team resumes them there.";
+    // the agent registry (lifecycle.py): suspended, retired, expired or not approved
+    if (info.by === "lifecycle") return who.charAt(0).toUpperCase() + who.slice(1) + " is " + String(info.reason || "blocked in the agent registry").slice(0, 300) + ".";
     return "A person stopped " + who + " with `verfy stop`" + reason + ". Nothing runs until a person runs `verfy resume` in a terminal.";
   }
   function isoTime(v) {

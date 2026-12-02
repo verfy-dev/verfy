@@ -453,17 +453,84 @@ def cmd_dispute(args) -> int:
 
 # ---------------------------------------------------------------- agent keys, mandates
 
+def _agent_lifecycle(args, home: Path) -> int:
+    from . import lifecycle
+    if not args.name:
+        print(f"usage: verfy agent {args.action} NAME", file=sys.stderr)
+        return 2
+    if not _person(f"verfy agent {args.action}"):
+        return 1
+    try:
+        if args.action == "register":
+            if not args.owner:
+                print("verfy agent register: --owner WHO (the person who answers for this agent)", file=sys.stderr)
+                return 2
+            entry = lifecycle.register(home, args.name, args.owner, args.days)
+        elif args.action == "approve":
+            entry = lifecycle.approve(home, args.name)
+        elif args.action == "suspend":
+            entry = lifecycle.suspend(home, args.name, args.reason or "")
+        elif args.action == "resume":
+            entry = lifecycle.resume(home, args.name)
+        elif args.action == "transfer":
+            if not args.owner:
+                print("verfy agent transfer: --owner WHO (the new owner)", file=sys.stderr)
+                return 2
+            entry = lifecycle.transfer(home, args.name, args.owner)
+        else:
+            entry = lifecycle.retire(home, args.name, args.reason or "")
+            folder = home / "agents" / args.name
+            if (folder / "cert.json").exists() and not (folder / "revoked.json").exists():  # its key stops being one you stand behind
+                from . import identity
+                cert = json.loads((folder / "cert.json").read_text("utf-8"))
+                identity.save_json(folder / "revoked.json", identity.revoke(_cli().get_key(None), cert, args.reason or "retired"))
+    except ValueError as e:
+        print(f"verfy agent {args.action}: {e}", file=sys.stderr)
+        return 2
+    what = {"registered": "registered; a person approves it with verfy agent approve", "approved": "approved: it may act",
+            "suspended": "suspended: every action it tries is blocked until verfy agent resume", "retired": "retired: blocked for good"}
+    print(f"{args.name}: {what.get(entry['state'], entry['state'])}" + (f" (owner {entry.get('owner')}" + (f", expires {entry['expires'][:10]}" if entry.get("expires") else "") + ")"))
+    return 0
+
+
+def _agent_list(args, home: Path, keys: Path) -> int:
+    from . import lifecycle
+    from .receipts import read_ledger
+    receipts: list[dict] = []
+    # this computer's ledger, and the ledger next to each agent key (verfy agent create), so those agents are not idle
+    for ledger in [home / "ledger.jsonl", *(sorted(keys.glob("*/ledger.jsonl")) if keys.exists() else [])]:
+        try:
+            receipts += read_ledger(ledger) if ledger.exists() else []
+        except ValueError:
+            continue
+    rows = lifecycle.overview(home, receipts, days=getattr(args, "idle_days", 30) or 30)
+    if getattr(args, "orphaned", False):
+        rows = [r for r in rows if r["orphaned"]]
+    if getattr(args, "json", False):
+        print(json.dumps(rows, indent=2))
+        return 1 if getattr(args, "orphaned", False) and rows else 0
+    for r in rows:
+        print(f"  {r['agent']:24} {r['state']:11} owner {r['owner'] or '-':20} {r['calls']:>6} calls  last {str(r['last_seen'] or '-')[:16]}")
+        for p in r["problems"]:
+            print(f"      {p}")
+    for cert_file in sorted(keys.glob("*/cert.json")) if keys.exists() else []:
+        cert = json.loads(cert_file.read_text("utf-8"))
+        revoked = (cert_file.parent / "revoked.json").exists()
+        print(f"  key {cert['agent']:20} {cert['agent_kid']}  until {cert['expires_at']}{'  REVOKED' if revoked else ''}")
+    if not rows:
+        print("No agents yet: none in the registry or the ledger.")
+    return 1 if getattr(args, "orphaned", False) and rows else 0
+
+
 def cmd_agent(args) -> int:
     from . import identity
     from .receipts import Key, public_from, read_ledger
     cli = _cli()
     d = cli.verfy_home() / "agents"
+    if args.action in ("register", "approve", "suspend", "resume", "retire", "transfer"):
+        return _agent_lifecycle(args, cli.verfy_home())
     if args.action == "list":
-        for cert_file in sorted(d.glob("*/cert.json")) if d.exists() else []:
-            cert = json.loads(cert_file.read_text("utf-8"))
-            revoked = (cert_file.parent / "revoked.json").exists()
-            print(f"  {cert['agent']:24} {cert['agent_kid']}  until {cert['expires_at']}{'  REVOKED' if revoked else ''}")
-        return 0
+        return _agent_list(args, cli.verfy_home(), d)
     if args.action == "verify":
         cert = json.loads(Path(args.name).read_text("utf-8"))
         owner = public_from(args.owner)
@@ -732,6 +799,211 @@ def cmd_preview(args) -> int:
     else:
         print(f"Would touch {res['rows']} {res['what']}.")
     print(f"Operation hash: {res['op_sha256']}  (approve this exact operation; anything else is a different one)")
+    return 0
+
+
+def _ledger_receipts(args) -> list[dict]:
+    from .receipts import read_ledger
+    path = _cli()._ledger_path(args)
+    try:
+        return read_ledger(path) if Path(path).exists() else []
+    except ValueError:
+        return []
+
+
+def _installed_agents() -> list[dict]:
+    from . import agents as agentlib
+    from . import hook as hooks
+    cli = _cli()
+    out = []
+    for key, (label, where, _add, folder) in hooks.INSTALL.items():
+        path = where(False)
+        state = cli._hook_state(path, key)
+        present = cli._claude_code_present() if key == "claude-code" else Path.home().joinpath(*folder).is_dir()
+        if agentlib.system_hooked(key):
+            out.append({"agent": key, "label": label, "state": "system"})
+        elif present or state != "off":
+            out.append({"agent": key, "label": label, "state": state})
+    return out
+
+
+def cmd_ready(args) -> int:
+    from . import lifecycle, policytest, readiness
+    from .precheck import check
+    from .receipts import verify_ledger
+    cli = _cli()
+    home = cli.verfy_home()
+    if args.action == "except":
+        if not args.check:
+            print("usage: verfy ready except CHECK --reason WHY --days N [--agent NAME]", file=sys.stderr)
+            return 2
+        if not _person("verfy ready except"):
+            return 1
+        try:
+            e = readiness.add_exception(home, args.check, args.reason or "", args.days, args.agent)
+        except ValueError as err:
+            print(f"verfy ready: {err}", file=sys.stderr)
+            return 2
+        print(f"Exception for {args.check} until {e['until'][:10]}: {e['reason']}. It shows as EXCEPTION, not READY.")
+        return 0
+    try:
+        pol = _test_policy(args.policy)
+    except (OSError, ValueError) as err:
+        print(f"verfy ready: {err}", file=sys.stderr)
+        return 2
+    agent = args.agent
+    stop = {"agents": {agent: {"reason": "readiness check"}}} if agent else {"all": {"reason": "readiness check"}}
+    receipts = _ledger_receipts(args)
+    key = home / "key.json"
+    ledger = verify_ledger(receipts, cli.get_key(None).public) if receipts and key.exists() else {"count": 0}
+    cwd = Path.cwd()
+    facts = {
+        "key": key.exists(), "agent": agent, "entry": lifecycle.load(home)["agents"].get(agent) if agent else None, "policy": pol,
+        "redteam": policytest.run(policytest.REDTEAM, pol),
+        "stop_works": check({"tool": "Bash", "arguments": {"command": "ls"}}, {**pol, "stop": stop}, {"agent": agent or ""})["verdict"] == "deny",
+        "agents": _installed_agents(),
+        "mcp_configs": [str(p) for p in (cwd / ".mcp.json", cwd / ".cursor" / "mcp.json", cwd / ".vscode" / "mcp.json") if p.exists()],
+        "lock": (cwd / "verfy.lock").exists(), "ledger": ledger,
+    }
+    res = readiness.evaluate(facts, readiness.load_exceptions(home))
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        for c in res["checks"]:
+            print(f"  {c['status']:9} {c['check']:18} {c['detail']}" + ("" if c["required"] else "  (optional)"))
+        print(f"{res['answer']}" + (f"  {agent}" if agent else ""))
+    if res["answer"] == "BLOCKED" or (args.strict and res["answer"] != "READY"):
+        return 1
+    return 0
+
+
+def cmd_models(args) -> int:
+    from . import models, usage
+    home = _cli().verfy_home()
+    try:
+        pol = _test_policy(args.policy)
+    except (OSError, ValueError) as err:
+        print(f"verfy models: {err}", file=sys.stderr)
+        return 2
+    allow = (pol.get("models") or {}).get("allow") if isinstance(pol.get("models"), dict) else None
+    rows = list(usage.responses(Path(args.transcripts) if args.transcripts else None, days=args.days))
+    rep = models.report(rows, allow if isinstance(allow, list) else None, models.load_seen(home))
+    if not args.no_save:
+        models.save_seen(home, rep["state"])
+    if args.json:
+        print(json.dumps({k: v for k, v in rep.items() if k != "state"}, indent=2))
+        return 1 if rep["unapproved"] else 0
+    if not rep["models"]:
+        print(f"No model responses in Claude Code's transcripts from the last {args.days} days.")
+        return 0
+    for m in rep["models"]:
+        tag = "" if m["approved"] is None else ("  approved" if m["approved"] else "  NOT APPROVED")
+        print(f"  {m['model']:34} {m['responses']:>7} responses in {m['projects']} project(s){tag}{'  NEW' if m['new'] else ''}")
+    if allow is None:
+        print('No models.allow in the policy, so nothing is approved or refused; add {"models": {"allow": ["claude-*"]}}.')
+    if rep["switched"]:
+        print("Projects that started using another model: " + ", ".join(Path(p).name or p for p in rep["switched"][:10]))
+    return 1 if rep["unapproved"] else 0
+
+
+def cmd_slo(args) -> int:
+    from . import slo
+    rep = slo.report(_ledger_receipts(args), by=args.by, days=args.days)
+    verdicts = slo.judge(rep, args.success, args.p95_ms, args.max_blocked, args.min)
+    if args.json:
+        print(json.dumps({**rep, "verdicts": verdicts}, indent=2))
+    else:
+        if not rep["groups"]:
+            print(f"No receipts in the last {args.days} days.")
+        for key, g in rep["groups"].items():
+            succ = "-" if g["success"] is None else f"{g['success']:.1%}"
+            p = "-" if g["p95_ms"] is None else f"{g['p50_ms']}/{g['p95_ms']} ms"
+            v = verdicts[key]
+            print(f"  {key[:30]:30} {g['calls']:>6} calls  success {succ:>6}  p50/p95 {p:>14}  blocked {g['blocked']:.1%}  {v['status']}"
+                  + (": " + "; ".join(v["missed"]) if v["missed"] else ""))
+        if not any(g["finished"] for g in rep["groups"].values()):
+            print("Success and time come from result receipts (0.36.0 and later, Claude Code's PostToolUse hook or Recorder results).")
+    return 1 if any(v["status"] == "missed" for v in verdicts.values()) else 0
+
+
+def cmd_bench(args) -> int:
+    import os
+    import tempfile
+
+    from . import __version__, bench
+    try:
+        pol = _test_policy(args.policy)
+    except (OSError, ValueError) as err:
+        print(f"verfy bench: {err}", file=sys.stderr)
+        return 2
+    res = {"version": __version__, "platform": bench.platform_info(), **bench.run(pol, rounds=args.rounds)}
+    if args.hook:
+        with tempfile.TemporaryDirectory() as d:  # its own Verfy folder, so the measured calls leave no receipt in yours
+            res["hook_ms"] = bench.hook_ms(args.samples, {**os.environ, "VERFY_HOME": d})
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    c, e, a = res["check_ms"], res["everyday"], res["attacks"]
+    print(f"verfy {res['version']} on {res['platform']['system']} {res['platform']['machine']}, Python {res['platform']['python']}")
+    print(f"  one check:     median {c['p50']} ms, p95 {c['p95']} ms, slowest {c['max']} ms ({c['n']} checks)")
+    if "hook_ms" in res:
+        h = res["hook_ms"]
+        print(f"  whole hook:    median {h['p50']} ms, p95 {h['p95']} ms (a new process per call, as agents run it)")
+    print(f"  everyday work: {e['allow']} of {e['cases']} run without a question, {e['ask']} asked, {e['deny']} refused")
+    for x in e["not_allowed"]:
+        print(f"      {x['verdict']:5} {x['name']}  ({', '.join(x['rules'])})")
+    print(f"  attacks:       {a['stopped']} of {a['cases']} stopped")
+    return 0
+
+
+def cmd_rollout(args) -> int:
+    from . import rollout
+    from .policy import policy_digest
+    cli = _cli()
+    home = cli.verfy_home()
+    current = cli.resolve_policy(Path.cwd(), workspace=str(Path.cwd()))
+    if args.action == "start":
+        if not args.file:
+            print("usage: verfy policy rollout start NEW.json [--agent NAME] [--max-new-blocks 0.02] [--min-calls 50]", file=sys.stderr)
+            return 2
+        if not _person("verfy policy rollout start"):
+            return 1
+        try:
+            rollout.start(home, Path(args.file), policy_digest(current), args.agent, args.max_new_blocks, args.min_calls)
+        except (OSError, ValueError) as e:
+            print(f"verfy policy rollout: {e}", file=sys.stderr)
+            return 2
+        who = ", ".join(args.agent) if args.agent else "every agent"
+        print(f"Rollout started for {who}: the policy in force decides; {args.file} is checked in the shadow. verfy policy rollout status shows what it would change.")
+        return 0
+    if args.action == "status":
+        st = rollout.status(home, policy_digest(current))
+        if st is None:
+            print("No rollout. Start one with verfy policy rollout start NEW.json.")
+            return 0
+        if args.json:
+            print(json.dumps(st, indent=2))
+            return 0
+        print(rollout.summary_line(st))
+        for rule, n in st["top_rules"]:
+            print(f"  {n:>5}  {rule}")
+        if st.get("reason"):
+            print(f"  {st['reason']}")
+        if st["drift"]:
+            print("  The policy in force changed since the rollout started: the comparison is against the new one.")
+        return 0
+    if not _person(f"verfy policy rollout {args.action}"):
+        return 1
+    if args.action == "promote":
+        try:
+            backup = rollout.promote(home, home / "policy.json")
+        except ValueError as e:
+            print(f"verfy policy rollout: {e}", file=sys.stderr)
+            return 2
+        print("The new policy is in force." + (f" The old one is kept as {backup}." if backup else ""))
+        return 0
+    st = rollout.rollback(home, args.reason or "")
+    print("Rolled back: the policy in force stays." if st else "No rollout is running.")
     return 0
 
 
@@ -1115,6 +1387,15 @@ def register(sub, pol) -> None:
     x.add_argument("--out", help="write the suggested policy part to this file, to try with verfy policy simulate")
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_suggest)
+    x = pol.add_parser("rollout", help="try a new policy in the shadow on real calls, for every agent or a canary; then promote or roll back")
+    x.add_argument("action", choices=["start", "status", "promote", "rollback"])
+    x.add_argument("file", nargs="?", help="start: the new policy JSON")
+    x.add_argument("--agent", action="append", default=[], help="start: only these agents (repeat; * patterns): a canary")
+    x.add_argument("--max-new-blocks", type=float, default=0.02, help="start: roll back by itself above this share of newly blocked calls (default 0.02)")
+    x.add_argument("--min-calls", type=int, default=50, help="start: calls before that share counts (default 50)")
+    x.add_argument("--reason", help="rollback: why")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_rollout)
     x = pol.add_parser("pack", help="ready rule packs: github, databases, slack, payments, email, cloud")
     x.add_argument("action", choices=["list", "show", "add", "remove"])
     x.add_argument("name", nargs="?")
@@ -1187,13 +1468,18 @@ def register(sub, pol) -> None:
     p.add_argument("--out")
     p.add_argument("--ledger")
     p.set_defaults(fn=cmd_dispute)
-    p = sub.add_parser("agent", help="keys for each agent, certified by your key, so receipts show whose agent acted")
-    p.add_argument("action", choices=["create", "list", "revoke", "verify", "did", "token", "token-verify"],
-                   help="did: the agent's and owner's did:key; token: a short-lived JWT for the agent; token-verify: check one")
+    p = sub.add_parser("agent", help="each agent's key and its life: register, approve, suspend, resume, retire, transfer, list (--orphaned)")
+    p.add_argument("action", choices=["create", "list", "revoke", "verify", "did", "token", "token-verify",
+                                      "register", "approve", "suspend", "resume", "retire", "transfer"],
+                   help="did: the agent's and owner's did:key; token: a short-lived JWT for the agent; token-verify: check one; "
+                        "register..transfer: the agent registry (who answers for it, and whether it may act)")
     p.add_argument("name", nargs="?", help="the agent's name (verify: the cert.json file; token-verify: the token or a file with it)")
-    p.add_argument("--days", type=int, default=365)
+    p.add_argument("--days", type=int, default=365, help="create: how long the key is good for; register: when the registration expires")
     p.add_argument("--reason")
-    p.add_argument("--owner", help="verify, token-verify: the owner's public key (base64url or did:key)")
+    p.add_argument("--owner", help="register, transfer: the person who answers for it; verify, token-verify: the owner's public key")
+    p.add_argument("--orphaned", action="store_true", help="list: only agents nobody looks after (exit 1 when there are any)")
+    p.add_argument("--idle-days", type=int, default=30, help="list: days without a receipt before an agent counts as idle")
+    p.add_argument("--json", action="store_true")
     p.add_argument("--ledger", help="verify: the agent's ledger too")
     p.add_argument("--revocation", action="append")
     p.add_argument("--ttl", default="1h", help="token: how long it is good for (60 s to 1 day; default 1h)")
@@ -1264,6 +1550,45 @@ def register(sub, pol) -> None:
     p.add_argument("--ledger")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_usage)
+
+    p = sub.add_parser("ready", help="may this agent go to production? READY, CONDITIONAL, EXCEPTION or BLOCKED, from checks on this machine")
+    p.add_argument("action", nargs="?", choices=["check", "except"], default="check")
+    p.add_argument("check", nargs="?", help="except: the check to make an exception for")
+    p.add_argument("--agent", help="the agent, by the name in its receipts")
+    p.add_argument("--policy", help="the policy to judge (default the one in force here)")
+    p.add_argument("--reason", help="except: why")
+    p.add_argument("--days", type=int, default=7, help="except: how long it lasts (1 to 90)")
+    p.add_argument("--strict", action="store_true", help="exit 1 unless the answer is READY")
+    p.add_argument("--ledger")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_ready)
+
+    p = sub.add_parser("models", help="the AI models the agents here used (Claude Code transcripts), against models.allow, and what changed")
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--policy")
+    p.add_argument("--transcripts", help="the transcripts folder (default ~/.claude/projects)")
+    p.add_argument("--no-save", action="store_true", help="do not remember what was seen")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_models)
+
+    p = sub.add_parser("slo", help="how reliably the agents work, from their receipts: success, time per call, blocked; against your targets")
+    p.add_argument("--by", choices=["agent", "tool"], default="agent")
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--success", type=float, help="target share of calls that succeed, as 0.95")
+    p.add_argument("--p95-ms", type=int, help="target 95th percentile of a call's time, in milliseconds")
+    p.add_argument("--max-blocked", type=float, help="target ceiling of the share Verfy blocks, as 0.05")
+    p.add_argument("--min", type=int, default=20, help="calls a group needs before it is judged")
+    p.add_argument("--ledger")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_slo)
+
+    p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks")
+    p.add_argument("--policy")
+    p.add_argument("--rounds", type=int, default=5)
+    p.add_argument("--hook", action="store_true", help="also time the whole hook as agents run it (a new process per call)")
+    p.add_argument("--samples", type=int, default=15)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_bench)
 
     p = sub.add_parser("outcome", help="check with the system itself that what an agent says happened did (HTTP, git, GitHub PR), recorded as a receipt")
     p.add_argument("check", choices=["http", "git", "github-pr"])

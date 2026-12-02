@@ -359,6 +359,13 @@ class Recorder:
             team = None
         if isinstance(team, dict) and team.get("all") and not stop.get("all"):
             stop = {**stop, "all": team["all"]}
+        # the agent registry (lifecycle.py), with the policy's lifecycle.require_approved
+        from .lifecycle import inject
+        try:
+            own = json.loads((self.home / "policy.json").read_text("utf-8")).get("lifecycle")
+        except (OSError, ValueError, AttributeError):
+            own = None
+        stop = inject({"stop": stop, "agent": self.agent, "lifecycle": own if isinstance(own, dict) else {}}, self.home).get("stop") or stop
         return stopped(stop, self.agent) if stop else None
 
     def _ask(self, action: str, *, system: str, kind: str, args: Any, findings: list[dict]) -> tuple[str | None, str, dict | None]:

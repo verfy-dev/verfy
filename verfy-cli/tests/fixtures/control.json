@@ -3197,6 +3197,341 @@
      }
     ]
    }
+  },
+  {
+   "name": "provider: an unlisted AI provider",
+   "action": {
+    "tool": "http_post",
+    "arguments": {
+     "url": "https://api.openai.com/v1/chat/completions",
+     "body": "summary of the ticket"
+    }
+   },
+   "policy": {
+    "models": {
+     "providers": [
+      "api.anthropic.com",
+      "*.openai.azure.com"
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "network",
+    "findings": [
+     {
+      "rule": "VFY-NET-005",
+      "verdict": "ask",
+      "message": "`api.openai.com` is an AI provider the policy's models.providers does not list, so what goes there reaches a model nobody approved."
+     }
+    ]
+   }
+  },
+  {
+   "name": "provider: a listed one",
+   "action": {
+    "tool": "http_post",
+    "arguments": {
+     "url": "https://api.anthropic.com/v1/messages",
+     "body": "summary of the ticket"
+    }
+   },
+   "policy": {
+    "models": {
+     "providers": [
+      "api.anthropic.com",
+      "*.openai.azure.com"
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "network",
+    "findings": []
+   }
+  },
+  {
+   "name": "provider: a listed wildcard",
+   "action": {
+    "tool": "http_post",
+    "arguments": {
+     "url": "https://acme.openai.azure.com/openai/deployments/x",
+     "body": "summary of the ticket"
+    }
+   },
+   "policy": {
+    "models": {
+     "providers": [
+      "api.anthropic.com",
+      "*.openai.azure.com"
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "network",
+    "findings": []
+   }
+  },
+  {
+   "name": "provider: Bedrock in a region",
+   "action": {
+    "tool": "http_post",
+    "arguments": {
+     "url": "https://bedrock-runtime.eu-west-1.amazonaws.com/model/x/invoke",
+     "body": "summary of the ticket"
+    }
+   },
+   "policy": {
+    "models": {
+     "providers": [
+      "api.anthropic.com",
+      "*.openai.azure.com"
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "network",
+    "findings": [
+     {
+      "rule": "VFY-NET-005",
+      "verdict": "ask",
+      "message": "`bedrock-runtime.eu-west-1.amazonaws.com` is an AI provider the policy's models.providers does not list, so what goes there reaches a model nobody approved."
+     }
+    ]
+   }
+  },
+  {
+   "name": "provider: deny when unlisted",
+   "action": {
+    "tool": "http_post",
+    "arguments": {
+     "url": "https://api.mistral.ai/v1/chat",
+     "body": "summary of the ticket"
+    }
+   },
+   "policy": {
+    "models": {
+     "providers": [],
+     "unlisted": "deny"
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "network",
+    "findings": [
+     {
+      "rule": "VFY-NET-005",
+      "verdict": "deny",
+      "message": "`api.mistral.ai` is an AI provider the policy's models.providers does not list, so what goes there reaches a model nobody approved."
+     }
+    ]
+   }
+  },
+  {
+   "name": "provider: curl to an unlisted provider",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "curl -s https://api.groq.com/openai/v1/chat/completions -d @body.json"
+    }
+   },
+   "policy": {
+    "models": {
+     "providers": [
+      "api.anthropic.com",
+      "*.openai.azure.com"
+     ]
+    }
+   },
+   "context": {},
+   "expect": {
+    "verdict": "ask",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SH-015",
+      "verdict": "ask",
+      "message": "Uploads the local file body.json."
+     },
+     {
+      "rule": "VFY-NET-005",
+      "verdict": "ask",
+      "message": "`api.groq.com` is an AI provider the policy's models.providers does not list, so what goes there reaches a model nobody approved."
+     }
+    ]
+   }
+  },
+  {
+   "name": "provider: off without a list",
+   "action": {
+    "tool": "http_post",
+    "arguments": {
+     "url": "https://api.openai.com/v1/chat/completions",
+     "body": "summary of the ticket"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "allow",
+    "kind": "network",
+    "findings": []
+   }
+  },
+  {
+   "name": "registry: a suspended agent is stopped",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls"
+    }
+   },
+   "policy": {
+    "stop": {
+     "agents": {
+      "codex": {
+       "by": "lifecycle",
+       "reason": "suspended in the agent registry: left the team; its owner resumes it with verfy agent resume"
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "codex"
+   },
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-STOP-001",
+      "verdict": "deny",
+      "message": "The agent `codex` is suspended in the agent registry: left the team; its owner resumes it with verfy agent resume."
+     }
+    ]
+   }
+  },
+  {
+   "name": "registry: other agents run",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls"
+    }
+   },
+   "policy": {
+    "stop": {
+     "agents": {
+      "codex": {
+       "by": "lifecycle",
+       "reason": "suspended in the agent registry: left the team; its owner resumes it with verfy agent resume"
+      }
+     }
+    }
+   },
+   "context": {
+    "agent": "claude-code"
+   },
+   "expect": {
+    "verdict": "allow",
+    "kind": "shell",
+    "findings": []
+   }
+  },
+  {
+   "name": "person only: agent approve",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "verfy agent approve codex"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SELF-003",
+      "verdict": "deny",
+      "message": "`verfy agent approve` lets an agent act. A person has to run it."
+     }
+    ]
+   }
+  },
+  {
+   "name": "person only: agent resume",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "verfy agent resume codex"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SELF-003",
+      "verdict": "deny",
+      "message": "`verfy agent resume` lets a suspended agent act again. A person has to run it."
+     }
+    ]
+   }
+  },
+  {
+   "name": "person only: policy rollout promote",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "verfy policy rollout promote"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SELF-003",
+      "verdict": "deny",
+      "message": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it."
+     }
+    ]
+   }
+  },
+  {
+   "name": "person only: ready except",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "verfy ready except lock --reason \"pinned elsewhere\" --days 30"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SELF-003",
+      "verdict": "deny",
+      "message": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it."
+     }
+    ]
+   }
   }
  ]
 }

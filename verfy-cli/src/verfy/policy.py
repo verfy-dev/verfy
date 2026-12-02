@@ -59,6 +59,10 @@ def load_policy(source: str | os.PathLike | dict | None = None, *, workspace: st
         raise ValueError("packages.allow must be a list of package names")
     if (pol.get("session") or {}).get("include_network", False) not in (True, False):
         raise ValueError("session.include_network must be true or false")
+    check_models(pol.get("models", {}))
+    life = pol.get("lifecycle", {})
+    if not isinstance(life, dict) or life.get("require_approved", False) not in (True, False) or set(life) - {"require_approved"}:
+        raise ValueError("lifecycle is {\"require_approved\": true or false}")
     trusted_hosts = (pol.get("session") or {}).get("trusted_hosts", [])
     if not isinstance(trusted_hosts, list) or not all(isinstance(h, str) and re.fullmatch(r"(\*\.)?[A-Za-z0-9.-]+", h) for h in trusted_hosts):
         raise ValueError("session.trusted_hosts must be a list of host names (example.com or *.example.com)")
@@ -123,6 +127,19 @@ def _check_extras(pol: dict) -> None:
     check_agents(pol.get("agents", {}))
     check_endpoints((pol.get("network") or {}).get("endpoints", []))
     check_sql(pol.get("sql", {}))
+
+
+def check_models(models: object) -> None:
+    """``models``: ``providers`` (AI provider hosts that may be reached, VFY-NET-005), ``unlisted`` (ask or deny) and
+    ``allow`` (model names, * patterns, that verfy models accepts)."""
+    if not isinstance(models, dict) or set(models) - {"providers", "unlisted", "allow"}:
+        raise ValueError("models is {\"providers\": [hosts], \"unlisted\": \"ask\" or \"deny\", \"allow\": [model names]}")
+    for key in ("providers", "allow"):
+        v = models.get(key, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 200 for x in v):
+            raise ValueError(f"models.{key} is a list of names")
+    if models.get("unlisted", "ask") not in ("ask", "deny"):
+        raise ValueError("models.unlisted is ask or deny")
 
 
 def check_sql(sql: Any) -> None:
@@ -232,6 +249,19 @@ def tighten(base: dict, project: Any) -> dict:
     if project.get("prompt_secrets") == "block":
         out["prompt_secrets"] = "block"
     out["session"]["after_outside_text"] = _stricter(out["session"].get("after_outside_text", "off"), part("session").get("after_outside_text"))
+    mine, theirs = (out.get("models") if isinstance(out.get("models"), dict) else {}), part("models")
+    if isinstance(theirs.get("providers"), list):  # a repository may narrow the providers, never add one
+        have = mine.get("providers")
+        keep = theirs["providers"] if not isinstance(have, list) else [p for p in have if p in theirs["providers"]]
+        mine = {**mine, "providers": keep}
+    if theirs.get("unlisted") == "deny":
+        mine = {**mine, "unlisted": "deny"}
+    if isinstance(theirs.get("allow"), list) and not isinstance(mine.get("allow"), list):
+        mine = {**mine, "allow": theirs["allow"]}
+    if mine:
+        out["models"] = mine
+    if part("lifecycle").get("require_approved") is True:  # a repository may require approved agents, never stop requiring them
+        out["lifecycle"] = {"require_approved": True}
     if part("session").get("include_network") is True:
         out["session"]["include_network"] = True
     sends = part("messages").get("send")
