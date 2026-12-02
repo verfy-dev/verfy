@@ -644,7 +644,7 @@ def _record_prompt(record: Callable[..., dict | None] | None, agent: str, payloa
 
 
 def side_answer(event: str, payload: dict, get_policy: Callable[[str | None], dict],
-                record: Callable[..., dict | None] | None) -> tuple[dict | None, int] | None:
+                record: Callable[..., dict | None] | None, home: Path | None = None) -> tuple[dict | None, int] | None:
     """The answer for a hook that is not a tool call to check: a prompt about to be sent, a Cursor tool that another
     hook already checks, or a Cursor MCP result. None for a tool call. These never block on an error of their own:
     a prompt guard that stopped every prompt when it broke would be switched off."""
@@ -670,8 +670,6 @@ def side_answer(event: str, payload: dict, get_policy: Callable[[str | None], di
     if cursor_event == "postToolUse":
         try:
             policy = get_policy(payload.get("cwd") if isinstance(payload.get("cwd"), str) else None)
-            if policy.get("redact_output", True) is False:
-                return {}, 0
             raw = payload.get("tool_output")
             value = raw
             if isinstance(raw, str) and raw[:1] in "[{":
@@ -679,11 +677,21 @@ def side_answer(event: str, payload: dict, get_policy: Callable[[str | None], di
                     value = json.loads(raw)
                 except ValueError:
                     value = raw
-            cleaned, hidden = redact_output(value)
-            if not hidden:
-                return {}, 0
-            # an object, as Cursor's hook reference says, also when the output arrived as a JSON string
-            return {"updated_mcp_tool_output": cleaned if isinstance(cleaned, (dict, list)) else {"content": [{"type": "text", "text": str(cleaned)}]}}, 0
+            out: dict = {}
+            # text in the result written as instructions to the agent (injection.py, 0.43.0 for Cursor)
+            from .injection import after_cursor_result
+            try:
+                told = after_cursor_result(payload, value, policy, home)
+            except Exception:  # noqa: BLE001 - reading for instructions never stops the result
+                told = None
+            if told:
+                out["additional_context"] = told
+            if policy.get("redact_output", True) is not False:
+                cleaned, hidden = redact_output(value)
+                if hidden:
+                    # an object, as Cursor's hook reference says, also when the output arrived as a JSON string
+                    out["updated_mcp_tool_output"] = cleaned if isinstance(cleaned, (dict, list)) else {"content": [{"type": "text", "text": str(cleaned)}]}
+            return out, 0
         except Exception:  # noqa: BLE001
             return {}, 0
     return None
@@ -726,7 +734,7 @@ def run_hook(event: str, *, stdin: IO[str] | None = None, stdout: IO[str] | None
         if len(raw) > MAX_STDIN:
             raise ValueError("hook input is larger than 4 MB")
         payload = prepare(json.loads(raw))
-        side = side_answer(event, payload, get_policy, record)
+        side = side_answer(event, payload, get_policy, record, home)
         if side is not None:
             body, code = side
             if body is not None:
