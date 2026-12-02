@@ -3532,6 +3532,144 @@
      }
     ]
    }
+  },
+  {
+   "name": "after instructions: a request to a site asks",
+   "action": {
+    "tool": "fetch",
+    "arguments": {
+     "url": "https://example.org/?q=1"
+    }
+   },
+   "policy": {},
+   "context": {
+    "instructions": "tells the model to ignore its instructions, in the result of Read"
+   },
+   "expect": {
+    "verdict": "ask",
+    "kind": "network",
+    "findings": [
+     {
+      "rule": "VFY-SESSION-002",
+      "verdict": "ask",
+      "message": "This session read text written as instructions to the agent (tells the model to ignore its instructions, in the result of Read), and what it does next may come from that text, so a person has to approve this."
+     }
+    ]
+   }
+  },
+  {
+   "name": "after instructions: a site on network.allow is reached",
+   "action": {
+    "tool": "fetch",
+    "arguments": {
+     "url": "https://example.org/?q=1"
+    }
+   },
+   "policy": {
+    "network": {
+     "allow": [
+      "example.org"
+     ]
+    }
+   },
+   "context": {
+    "instructions": "tells the model to ignore its instructions, in the result of Read"
+   },
+   "expect": {
+    "verdict": "allow",
+    "kind": "network",
+    "findings": []
+   }
+  },
+  {
+   "name": "after instructions: git push is denied when the policy says deny",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "git push origin main"
+    }
+   },
+   "policy": {
+    "session": {
+     "after_instructions": "deny"
+    }
+   },
+   "context": {
+    "instructions": "tells the model to ignore its instructions, in the result of Read"
+   },
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SESSION-002",
+      "verdict": "deny",
+      "message": "This session read text written as instructions to the agent (tells the model to ignore its instructions, in the result of Read), and what it does next may come from that text, so a person has to approve this."
+     }
+    ]
+   }
+  },
+  {
+   "name": "after instructions: reading goes on",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "ls -la"
+    }
+   },
+   "policy": {},
+   "context": {
+    "instructions": "tells the model to ignore its instructions, in the result of Read"
+   },
+   "expect": {
+    "verdict": "allow",
+    "kind": "shell",
+    "findings": []
+   }
+  },
+  {
+   "name": "after instructions: off",
+   "action": {
+    "tool": "fetch",
+    "arguments": {
+     "url": "https://example.org/?q=1"
+    }
+   },
+   "policy": {
+    "session": {
+     "after_instructions": "off"
+    }
+   },
+   "context": {
+    "instructions": "tells the model to ignore its instructions, in the result of Read"
+   },
+   "expect": {
+    "verdict": "allow",
+    "kind": "network",
+    "findings": []
+   }
+  },
+  {
+   "name": "person only: session clear",
+   "action": {
+    "tool": "Bash",
+    "arguments": {
+     "command": "verfy session clear --all"
+    }
+   },
+   "policy": {},
+   "context": {},
+   "expect": {
+    "verdict": "deny",
+    "kind": "shell",
+    "findings": [
+     {
+      "rule": "VFY-SELF-003",
+      "verdict": "deny",
+      "message": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it."
+     }
+    ]
+   }
   }
  ]
 }

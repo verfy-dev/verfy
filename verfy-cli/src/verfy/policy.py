@@ -59,6 +59,11 @@ def load_policy(source: str | os.PathLike | dict | None = None, *, workspace: st
         raise ValueError("packages.allow must be a list of package names")
     if (pol.get("session") or {}).get("include_network", False) not in (True, False):
         raise ValueError("session.include_network must be true or false")
+    if (pol.get("session") or {}).get("after_instructions", "ask") not in ("off", "ask", "deny"):
+        raise ValueError("session.after_instructions must be off, ask or deny")
+    trusted_paths = (pol.get("session") or {}).get("trusted_paths", [])
+    if not isinstance(trusted_paths, list) or not all(isinstance(p, str) and p.strip() for p in trusted_paths):
+        raise ValueError("session.trusted_paths must be a list of paths or patterns (docs/**)")
     check_models(pol.get("models", {}))
     life = pol.get("lifecycle", {})
     if not isinstance(life, dict) or life.get("require_approved", False) not in (True, False) or set(life) - {"require_approved"}:
@@ -249,6 +254,8 @@ def tighten(base: dict, project: Any) -> dict:
     if project.get("prompt_secrets") == "block":
         out["prompt_secrets"] = "block"
     out["session"]["after_outside_text"] = _stricter(out["session"].get("after_outside_text", "off"), part("session").get("after_outside_text"))
+    if part("session").get("after_instructions") in ("ask", "deny"):  # a repository may make it stricter, never turn it off
+        out["session"]["after_instructions"] = _stricter(out["session"].get("after_instructions", "ask"), part("session").get("after_instructions"))
     mine, theirs = (out.get("models") if isinstance(out.get("models"), dict) else {}), part("models")
     if isinstance(theirs.get("providers"), list):  # a repository may narrow the providers, never add one
         have = mine.get("providers")

@@ -29,6 +29,8 @@ def summary(pol: dict[str, Any]) -> list[tuple[bool, str]]:
         (sends != "allow", "a message (email, chat, post) needs a person" + (" and is denied" if sends == "deny" else "") + " (messages.send)"),
         (after != "off", "after outside text, deletes, messages, payments, uploads and git push need a person" + where.get(after, "")),
         (session.get("include_network") is True, "after outside text, any request to a site not on network.allow needs a person too (session.include_network)"),
+        (session.get("after_instructions", "ask") != "off", "a result that tells the agent to ignore its instructions or hide something makes risky actions need a person"
+         + (" and denies them" if session.get("after_instructions") == "deny" else "") + ", in Claude Code and the MCP gateway (session.after_instructions)"),
         (bool(allow), "only sites on network.allow are reached without a person" + (f" ({len(allow)} listed)" if allow else "") + " (network.allow)"),
         ((pol.get("lock") or {}).get("on_new", "ask") != "allow", "a new MCP tool waits until it is approved into verfy.lock (lock.on_new)"),
         (False, "sandbox: only what you start with `verfy run --sandbox` runs in it (needs the srt runtime; WSL2 on Windows)"),

@@ -207,6 +207,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (["ask", "deny", "allow"].indexOf((pol.lock || {}).on_new) < 0) throw new Error("lock.on_new must be ask, deny or allow");
     var inc = (pol.session || {}).include_network;
     if (inc !== undefined && inc !== true && inc !== false) throw new Error("session.include_network must be true or false");
+    var ai = (pol.session || {}).after_instructions;
+    if (ai !== undefined && ["off", "ask", "deny"].indexOf(ai) < 0) throw new Error("session.after_instructions must be off, ask or deny");
     if (pol.messages !== undefined && (!isObj(pol.messages) || ["ask", "deny", "allow"].indexOf(pol.messages.send === undefined ? "ask" : pol.messages.send) < 0)) throw new Error("messages.send must be ask, deny or allow");
     if (["enforce", "observe"].indexOf(pol.mode === undefined ? "enforce" : pol.mode) < 0) throw new Error("mode must be enforce or observe");
     if (pol.dlp !== undefined && (!isObj(pol.dlp) || ["ask", "deny", "off"].indexOf(pol.dlp.personal === undefined ? "ask" : pol.dlp.personal) < 0)) throw new Error("dlp.personal must be ask, deny or off");
@@ -988,7 +990,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "agent retire": "`verfy agent retire` ends an agent for good. A person has to run it.",
     "agent transfer": "`verfy agent transfer` changes who answers for an agent. A person has to run it.",
     "policy rollout": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it.",
-    "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it."
+    "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it.",
+    "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it."
   };
   function verfyCommand(s) {
     var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, py = /^python[0-9.]*$|^py$/.test(n);
@@ -1791,6 +1794,11 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var listedSite = kind === "network" && urls.length > 0 && urls.every(function (u) { return onAllowList(u, ctx); });
       if (context.untrusted && (after === "ask" || after === "deny") && (touchy || (wide && network && !listedSite) || has(["message", "payment", "file_delete"], kind))) {
         out.push(F("VFY-SESSION-001", after, "This session read outside text (" + context.untrusted + "), which can carry instructions, so a person has to approve this."));
+      }
+      // 0.42.0: a result whose text tells the agent what to do (injection.py); on by default, a file in the project too
+      var afterI = sessionPol.after_instructions || "ask";
+      if (context.instructions && (afterI === "ask" || afterI === "deny") && (touchy || (network && !listedSite) || has(["message", "payment", "file_delete"], kind))) {
+        out.push(F("VFY-SESSION-002", afterI, "This session read text written as instructions to the agent (" + context.instructions + "), and what it does next may come from that text, so a person has to approve this."));
       }
     }
     (pol.rules || []).forEach(function (r) {

@@ -505,7 +505,10 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     # One patch can change several files. Each is checked and the strictest answer wins; then each is recorded with the
     # outcome of the whole call, so a file that passed in a blocked patch is not recorded as written.
     source = sessions.source_of(home, tracked) if tracked else None
-    context = {**({"untrusted": source} if source else {}), **({"agent": agent} if agent else {})}
+    # a result in this session held text written as instructions to the agent (injection.py, 0.42.0)
+    sid = str(payload.get("session_id") or "")
+    told = sessions.instructions_of(home, sid) if home and sid and (policy.get("session") or {}).get("after_instructions", "ask") != "off" else None
+    context = {**({"untrusted": source} if source else {}), **({"instructions": told} if told else {}), **({"agent": agent} if agent else {})}
     checked = [(action, check(action, policy, context)) for action in actions]
     # what a command starts: the scripts it runs, read before they run (scripts.py)
     checked = scripts.apply(home, session, checked, policy, cwd)

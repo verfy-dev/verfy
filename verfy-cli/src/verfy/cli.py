@@ -1753,11 +1753,39 @@ def _run_in_wsl(args) -> int:
     return subprocess.run(command).returncode
 
 
+def _run_proxied(args) -> int:
+    """``verfy run --proxy`` (0.42.0): the command's connections through Verfy's proxy; with --landlock, held there."""
+    from . import egress, landlock
+    if args.landlock and args.agent:
+        raise SystemExit("verfy run: an agent with the Verfy hook writes its ledger in Verfy's folder; give it with --allow-write, without --agent")
+    pol = get_policy(args)
+    if args.print:
+        print(json.dumps({"landlock_abi": landlock.abi(), "kernel_holds_connections": bool(args.landlock) and landlock.abi() >= landlock.NET_ABI,
+                          "allow_ports": args.allow_port, "on_ask": args.on_ask,
+                          "network": {k: (pol.get("network") or {}).get(k) for k in ("allow", "deny", "unknown")}}, indent=2))
+        return 0
+    from .hookenv import _hook_record
+    name = f"proxy:{Path(args.cmd[0]).name}"
+    record = functools.partial(_hook_record, policy=pol, agent=name)
+    try:
+        return egress.run_command(args.cmd, pol, kernel=args.landlock, allow_write=args.allow_write, allow_ports=args.allow_port,
+                                  on_ask=args.on_ask, record=record, agent=name)
+    except OSError as e:
+        print(f"verfy run: {e}", file=sys.stderr)
+        return 3
+
+
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if getattr(args, "proxy", False):
+        if args.sandbox:
+            raise SystemExit("verfy run: --sandbox has a network proxy of its own; use --proxy alone, or with --landlock")
+        return _run_proxied(args)
+    if args.allow_port:
+        raise SystemExit("verfy run: --allow-port goes with --landlock --proxy")
     if args.landlock == args.sandbox:
-        raise SystemExit("verfy run: choose one: --sandbox (the sandbox runtime) or --landlock (Linux kernel write limits)")
+        raise SystemExit("verfy run: choose one: --sandbox (the sandbox runtime), --landlock (Linux kernel write limits) or --proxy (Verfy's network proxy)")
     if args.landlock:
         from . import landlock
         if args.agent:
@@ -2611,6 +2639,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.set_defaults(fn=cmd_policy_trust)
     from . import cli029
     cli029.register(sub, pol)
+    from . import cli042
+    cli042.register(sub)
 
     p = sub.add_parser("update", help="install the newest version, or choose automatic updates")
     p.add_argument("--check", action="store_true", help="only report whether a newer version exists (exit 1 if it does)")
@@ -2945,6 +2975,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a host it may reach, on top of network.allow in your policy (repeat for more)")
     p.add_argument("--allow-env", action="append", default=[], metavar="NAME", help="an environment variable it may read, on top of PATH, HOME and the other basics (repeat for more)")
     p.add_argument("--allow-write", action="append", default=[], metavar="PATH", help="a path it may write to, on top of this folder (repeat for more)")
+    p.add_argument("--proxy", action="store_true", help="send the command's connections through Verfy's proxy, which checks each host against the policy; with --landlock (Linux 6.7+) the kernel lets it connect nowhere else")
+    p.add_argument("--allow-port", action="append", default=[], type=int, metavar="PORT", help="with --landlock --proxy: a TCP port it may also connect to directly, on any host (repeat for more)")
+    p.add_argument("--on-ask", choices=["deny", "allow"], default="deny", help="with --proxy: a host the policy would ask about is refused (default) or let through and recorded")
     p.add_argument("--policy")
     p.add_argument("--print", action="store_true", help="print the sandbox settings and stop")
     p.set_defaults(fn=cmd_run)

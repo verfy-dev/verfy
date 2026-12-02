@@ -146,15 +146,38 @@ def record_result(payload: Any, home: Path | None = None) -> dict | None:
     return _hook_record(action=action, decision=decision, session=str(payload.get("session_id") or ""), policy=policy, outcome=outcome)
 
 
-def run_post_tool_use() -> int:
-    """``verfy hook post-tool-use``: never blocks and prints nothing; the call has already run."""
+def instructions_notice(payload: Any, home: Path | None = None) -> str | None:
+    """What to tell the agent when the result it just got holds text written as instructions to it (injection.py)."""
+    if not isinstance(payload, dict) or payload.get("hook_event_name", "PostToolUse") != "PostToolUse":
+        return None
+    from . import injection
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    return injection.after_result(payload, _hook_policy(cwd), home or verfy_home())
+
+
+def run_post_tool_use(stdin: Any = None, stdout: Any = None, home: Path | None = None) -> int:
+    """``verfy hook post-tool-use``: never blocks; the call has already run. It records what came of the call and, when
+    the result holds instructions for the agent, says so to the agent (Claude Code's ``additionalContext``)."""
     from . import hook as hooks
+    stdout = stdout or sys.stdout
     try:
-        raw = hooks.read_input(sys.stdin)
-        if len(raw) <= hooks.MAX_STDIN:
-            record_result(json.loads(raw))
-    except Exception:  # noqa: BLE001 - a result that cannot be recorded must not disturb the agent
+        raw = hooks.read_input(stdin or sys.stdin)
+        if len(raw) > hooks.MAX_STDIN:
+            return 0
+        payload = json.loads(raw)
+    except Exception:  # noqa: BLE001 - a result that cannot be read must not disturb the agent
+        return 0
+    try:
+        record_result(payload, home)
+    except Exception:  # noqa: BLE001 - nor one that cannot be recorded
         pass
+    try:
+        told = instructions_notice(payload, home)
+    except Exception:  # noqa: BLE001
+        told = None
+    if told:
+        stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": told}}) + "\n")
+        stdout.flush()
     return 0
 
 
