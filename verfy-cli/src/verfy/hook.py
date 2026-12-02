@@ -516,6 +516,9 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     verdicts = {d["verdict"] for _, d in checked}
     verdict = "deny" if "deny" in verdicts else ("ask" if "ask" in verdicts else "allow")
     status = {"allow": "pending", "ask": "asked", "deny": "blocked"}[verdict]
+    if home is not None and (home / "rollout.json").exists():  # a new policy tried in the shadow (verfy policy rollout)
+        from . import rollout
+        rollout.shadow(home, checked, policy, str(agent or policy.get("agent") or "claude-code"), context)
     if tracked and verdict != "deny":
         for action, decision in checked:
             read = sessions.outside_text(action, decision, policy)

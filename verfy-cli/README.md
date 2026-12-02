@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.40.0
+    rev: cli-v0.41.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.40.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.41.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -587,6 +587,10 @@ Measured on a Windows 11 laptop (12-core AMD, Python 3.14) with 0.28.1:
 Agents start the hook as a new program for every tool call, so most of the second number is Python starting and
 reading Verfy's rules. Linux and macOS start programs faster than Windows.
 
+`verfy bench` measures it on your machine with the policy in force: one check, the whole hook with `--hook`, and how a
+hand-written set of 81 everyday commands and edits fares (each one asked about or refused is named with its rule),
+next to the 28 red-team attacks. `--json` for a CI artifact.
+
 ## Stop everything, or open emergency access
 
 ```bash
@@ -609,6 +613,40 @@ access never opens what guards Verfy, a stop or protected paths; every action in
 verfy today            # plain words from the receipts: actions, what was blocked, asked, let through
 verfy today --date 2026-11-26 --json
 ```
+
+## Who answers for each agent, and may it go to production
+
+```bash
+verfy agent register codex --owner ann@example.com --days 90   # who answers for it; the registration runs out (default 365 days)
+verfy agent approve codex         # a person lets it act; also suspend --reason, resume, transfer --owner, retire
+verfy agent list --orphaned       # agents nobody looks after: not registered, no owner, expired, no receipt in 30 days (exit 1)
+verfy ready --agent codex         # READY, CONDITIONAL, EXCEPTION or BLOCKED, from checks on this machine (exit 1 when blocked)
+verfy ready except lock --reason "servers pinned by image digest" --days 30   # accept one failing check for a while
+verfy models                      # the models Claude Code used here, by project, against models.allow; new ones named
+verfy slo --success 0.95 --p95-ms 5000 --max-blocked 0.05     # each agent's success, time per call and blocks, against targets
+verfy policy rollout start new-policy.json --agent codex      # try a policy on real calls in the shadow (here, a canary)
+verfy policy rollout status       # what it would newly block or let through; then promote or rollback
+```
+
+The registry is `agents.json` in Verfy's folder, which agents may not write, and every change is a receipt. A
+suspended, retired or expired agent is blocked like a stopped one (VFY-STOP-001) by the hook and `Recorder.guard`,
+with the reason; retiring also revokes the key `verfy agent create` gave it. A registered agent acts unless the
+policy says `"lifecycle": {"require_approved": true}`, which blocks every agent that is not registered and approved.
+Names are the ones agents sign as: `claude-code`, `cursor`, `codex`, a recorder's name, `mcp:<server>` for the
+gateway, `acs:<id>` for the ACS Guardian.
+
+`verfy ready` checks that this computer can sign receipts, that the agent is registered, approved and has an owner,
+that no tool is trusted wholesale and observe mode is off, that the red-team set is stopped, that the secret and
+personal-data rules are on, that a stop blocks the agent, that every agent installed here has the hook, that the
+project's MCP servers are in `verfy.lock` and that the ledger's chain checks. It shows these controls are on, not
+that the agent is safe. An exception lasts at most 90 days, and while it does the answer is EXCEPTION, not READY;
+`--strict` exits 1 unless the answer is READY.
+
+A rollout never decides anything: the policy in force does, and the new one is only counted. It rolls itself back
+when more than `--max-new-blocks` (default 0.02) of the calls would be newly blocked after `--min-calls` (default
+50). `promote` makes it your policy file in Verfy's folder and keeps the old one as a backup. Only a person at a
+terminal changes the registry, records an exception, or starts, promotes and ends a rollout (VFY-SELF-003 when an
+agent tries).
 
 ## Rules in plain English, packs, observe mode and the simulator
 
@@ -755,6 +793,13 @@ JSON merged over `src/verfy/data/default_policy.json`. Precedence: `--policy FIL
 `network.endpoints` (0.36.0) narrows a host to the methods and paths it lists: `"METHOD /path"`, `*` for any method, `*` in a path for anything. Every entry whose host matches must allow the request; otherwise its `then` applies (VFY-NET-002). The method comes from a fetch tool's `method` argument (GET when there is none) and from curl and wget flags (`-X`, `--request`, `-d`, `--json`, `-T`, `-I`, `--method`, `--post-data`); a command whose method Verfy cannot tell matches only `*`.
 
 `agents` (0.35.0) adds limits for some agents only, by the name the hook, gateway, SDK or ACS Guardian signs as (`claude-code`, `cursor`, `codex`, `acs:<id>`, a recorder's name), or a `*` pattern: `tools` lists tool names, `kinds` what Verfy reads a call as (`shell`, `sql`, `payment`, `file_read`, `file_write`, `file_delete`, `network`, `message`, `other`). They only add limits, also to a trusted tool, and a cloned `verfy.policy.json` may add them too. SDK rules take `"agent"` the same way: `{"agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "then": "ask"}`.
+
+`models` (0.41.0) governs AI providers and models. With `providers` set (host names, `*.` for subdomains), a call to an AI provider's API that is not on the list asks first, or is refused with `"unlisted": "deny"` (VFY-NET-005). The hosts Verfy knows are those of OpenAI, Anthropic, Google Gemini and Vertex AI, Azure OpenAI and Azure AI, Amazon Bedrock, Mistral, Cohere, Groq, Together, DeepSeek, xAI, OpenRouter, Perplexity, Fireworks, Hugging Face, Replicate, Moonshot, Alibaba DashScope and Cerebras; a provider reached through another host (an LLM gateway, a proxy, your own deployment) is not recognized. `allow` lists the model names or `*` patterns `verfy models` accepts. A cloned `verfy.policy.json` may narrow `providers` and set `"unlisted": "deny"`, never widen them. `lifecycle` (0.41.0) has one setting, `require_approved`, which a cloned policy may turn on but not off.
+
+```json
+{"models": {"providers": ["api.anthropic.com", "*.openai.azure.com"], "unlisted": "deny", "allow": ["claude-*"]},
+ "lifecycle": {"require_approved": true}}
+```
 
 ## Receipt format (`verfy.receipt/1`)
 

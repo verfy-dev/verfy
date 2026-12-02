@@ -836,6 +836,14 @@ PERSON_ONLY = {
     "agent token": "`verfy agent token` issues a credential that speaks for you. A person has to run it.",
     "mission start": "`verfy mission start` sets what a task may do. A person has to run it.",
     "mission end": "`verfy mission end` lifts a task's limits. A person has to run it.",
+    "agent register": "`verfy agent register` names who answers for an agent. A person has to run it.",
+    "agent approve": "`verfy agent approve` lets an agent act. A person has to run it.",
+    "agent suspend": "`verfy agent suspend` stops an agent. A person has to run it.",
+    "agent resume": "`verfy agent resume` lets a suspended agent act again. A person has to run it.",
+    "agent retire": "`verfy agent retire` ends an agent for good. A person has to run it.",
+    "agent transfer": "`verfy agent transfer` changes who answers for an agent. A person has to run it.",
+    "policy rollout": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it.",
+    "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it.",
 }
 
 
@@ -927,6 +935,17 @@ def shell_method(cmd: str) -> str | None:
     return None
 
 
+def check_provider(host: str, pol: dict) -> list[dict]:
+    """An AI provider's API the policy's ``models.providers`` does not list (0.41.0). Off until the list is set."""
+    models = pol.get("models") if isinstance(pol.get("models"), dict) else {}
+    listed = models.get("providers")
+    if not isinstance(listed, list) or not rx(PATTERNS["ai_providers"], "i").search(host):
+        return []
+    if any(isinstance(p, str) and host_match(p, host) for p in listed):
+        return []
+    return [_f("VFY-NET-005", models.get("unlisted", "ask"), f"`{host}` is an AI provider the policy's models.providers does not list, so what goes there reaches a model nobody approved.")]
+
+
 def check_url(url: str, ctx: _Ctx, method: str | None = None) -> list[dict]:
     out: list[dict] = []
     parts = _url_parts(url)
@@ -950,6 +969,7 @@ def check_url(url: str, ctx: _Ctx, method: str | None = None) -> list[dict]:
             if v in ("ask", "deny"):
                 out.append(_f("VFY-NET-002", v, f"`{host}` is not on the network allow list."))
     out.extend(check_endpoints(host, rest, method, net))
+    out.extend(check_provider(host, ctx.p))
     m = getattr(ctx, "mission", None)
     hosts = (m.get("scope") or {}).get("hosts") if isinstance(m, dict) else None
     if hosts and not any(host_match(p, host) for p in hosts if isinstance(p, str)):
@@ -1743,6 +1763,8 @@ def stopped(stop: Any, agent: str) -> str | None:
     reason = f" ({str(info['reason'])[:200]})" if info.get("reason") else ""
     if info.get("by") == "team":
         return f"Your team stopped {who} in Verfy Cloud{reason}. Nothing runs until the team resumes them there."
+    if info.get("by") == "lifecycle":  # the agent registry (lifecycle.py): suspended, retired, expired or not approved
+        return f"{who[0].upper()}{who[1:]} is {str(info.get('reason') or 'blocked in the agent registry')[:300]}."
     return f"A person stopped {who} with `verfy stop`{reason}. Nothing runs until a person runs `verfy resume` in a terminal."
 
 
