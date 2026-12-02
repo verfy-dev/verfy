@@ -13,6 +13,7 @@ interoperates with this one. They are part of the MIT-licensed project: anyone m
 | `verfy.incident/1` | The evidence for a stretch of an agent's work, in one file | [incident.md](incident.md) |
 | Rule feed | Rules Verfy publishes between releases, signed | [rule-feed.md](rule-feed.md) |
 | `verfy.approval-proof/1` | A person's passkey approval of one action, inside its receipt | [approval.md](approval.md) |
+| AER-1 outcomes | How `verfy verify` maps onto AER-1's five outcomes, and what its corpus found | [aer1-mapping.md](aer1-mapping.md) |
 | `verfy.claim/1`, `verfy.attribution/1` | One signed file about a disputed action, and the rules for whose side it came from | [claim.md](claim.md) |
 
 Four implementations check these formats, tested against each other on shared vectors:

@@ -449,12 +449,28 @@ def _data_file(p: str) -> bool:
     return name.endswith(DATA_SUFFIXES) and not name.startswith("cmakelists") and "$" not in p and "`" not in p
 
 
-def strip_data_heredocs(cmd: str) -> str:
-    """The command without the bodies of here-documents that are only text for documentation files.
+def _heredoc_sink(s: dict) -> bool:
+    """A command that takes a here-document on standard input as data to send or store, and never runs it: curl with
+    `@-` or `-T -`, gh with `--body-file -` or `--input -`, git commit, tag or notes with `-F -` (0.40.0)."""
+    n, a = s["name"], s["args"]
+    if n == "curl":
+        stdin = any(x == "@-" or x.endswith("=@-") or (x.startswith("-") and not x.startswith("--") and x.endswith("@-")) for x in a)
+        return stdin or any(x in ("-T", "--upload-file") and y == "-" for x, y in zip(a, a[1:]))
+    if n == "gh":
+        return bool(a) and a[0] in ("pr", "issue", "release", "api") and any(x in ("--body-file", "--notes-file", "--input", "-F") and y == "-" for x, y in zip(a, a[1:]))
+    if n == "git":
+        return bool(a) and a[0] in ("commit", "tag", "notes") and any(x in ("-F", "--file") and y == "-" for x, y in zip(a, a[1:]))
+    return False
 
-    That holds when every command around them is one of DATA_AROUND, nothing is piped, run in a subshell or with sudo,
-    every file written has a documentation suffix (or is /dev/null), and no unquoted body holds `$(...)` or backticks.
-    Otherwise the command comes back as it is."""
+
+def strip_data_heredocs(cmd: str) -> str:
+    """The command without the bodies of here-documents that are only data: text for documentation files, or what a
+    command sends or stores without running it (_heredoc_sink).
+
+    That holds when every command around them is one of DATA_AROUND or such a sink, nothing is piped, run in a subshell
+    or with sudo, every file written has a documentation suffix (or is /dev/null), no unquoted body holds `$(...)` or
+    backticks, and a body a sink sends does not expand variables (it would send their values). Otherwise the command
+    comes back as it is."""
     if "<<" not in cmd:
         return cmd
     docs = _heredocs(cmd)
@@ -470,14 +486,72 @@ def strip_data_heredocs(cmd: str) -> str:
     if "$(" in outer or "`" in outer:
         return cmd
     segs = parse_shell(outer, data=False)
-    if any(s["depth"] or s["sudo"] or s["xargs"] or s["name"] not in DATA_AROUND for s in segs):
+    if any(s["depth"] or s["sudo"] or s["xargs"] or (s["name"] not in DATA_AROUND and not _heredoc_sink(s)) for s in segs):
         return cmd
     if len({s["pipe"] for s in segs}) != len(segs):
         return cmd
+    sinks = any(_heredoc_sink(s) for s in segs)
+    if sinks and any(expands and "$" in cmd[a:b] for a, b, expands in docs):
+        return cmd
     written = [p for s in segs for p in _written(s) if p != "/dev/null"]
-    if not written or not all(_data_file(p) for p in written):
+    if (not written and not sinks) or not all(_data_file(p) for p in written):
         return cmd
     return outer
+
+
+# Quoted text given to a command that never runs it (a commit message, an issue body, a grep pattern, what echo prints)
+# is text: the patterns over the whole command line do not read it (0.40.0). Only when every command is one of these,
+# nothing is piped, nothing runs in `$(...)` or backticks, and every file written is documentation.
+QUOTE_PLAIN = {"echo", "printf", "grep", "egrep", "fgrep", "true", "cd"}
+QUOTE_GIT = {"add", "commit", "tag", "log", "show", "grep", "notes", "status", "diff", "push"}
+QUOTE_GH = ({"pr", "issue", "release"}, {"create", "edit", "comment", "review", "close", "reopen", "view", "list", "merge"})
+
+
+def _quotes_are_text(cmd: str, segs: list[dict]) -> bool:
+    if not segs or "$(" in cmd or "`" in cmd or len({s["pipe"] for s in segs}) != len(segs):
+        return False
+    for s in segs:
+        n, a = s["name"], s["args"]
+        if s["depth"] or s["sudo"] or s["xargs"]:
+            return False
+        if n in QUOTE_PLAIN:
+            continue
+        if n == "rg" and not any(x == "--pre" or x.startswith("--pre=") for x in a):
+            continue
+        if n == "git" and a and a[0] in QUOTE_GIT and not any(x.startswith(("--receive-pack", "--exec", "--upload-pack")) for x in a):
+            continue
+        if n == "gh" and len(a) >= 2 and a[0] in QUOTE_GH[0] and a[1] in QUOTE_GH[1]:
+            continue
+        return False
+    return all(_data_file(p) for s in segs for p in _written(s) if p != "/dev/null")
+
+
+def mask_quoted(cmd: str) -> str:
+    """The command with the text inside quotes left out: single quotes always, double quotes when they hold no `$`."""
+    out, i, n = [], 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+        elif c == "'":
+            j = cmd.find("'", i + 1)
+            if j < 0:
+                return cmd
+            out.append("''")
+            i = j + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and cmd[j] != '"':
+                j += 2 if cmd[j] == "\\" else 1
+            if j >= n:
+                return cmd
+            out.append('""' if "$" not in cmd[i + 1:j] else cmd[i:j + 1])
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def operands(args: list[str]) -> list[str]:
@@ -1070,6 +1144,12 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True) -> tuple[list[dict], bo
                     out.append(_f("VFY-SH-008", "deny", "Sends a secret environment variable over the network."))
                     break
 
+    if network:  # a here-document the shell expands sends the value of a variable named in it (0.40.0)
+        for a, b, expands in _heredocs(raw) or []:
+            if expands and re.search(SECRET_ENV, raw[a:b]):
+                out.append(_f("VFY-SH-008", "deny", "Sends a secret environment variable over the network (in a here-document)."))
+                break
+
     if not any(f["rule"] == "VFY-SELF-006" for f in out):
         flat = " ".join(" ".join([s["name"], *s["args"], *s["inp"], *s["out"]]) for s in segs)
         if rx(SECRET["text"], "i").search(raw) or rx(SECRET["text"], "i").search(flat):
@@ -1092,10 +1172,11 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True) -> tuple[list[dict], bo
         else:
             out.append(_f("VFY-SH-007", "ask", "Prints environment variables, which often hold secrets."))
 
+    scan = mask_quoted(cmd) if _quotes_are_text(cmd, segs) else cmd
     for rule, verdict, pat, flags, msg in PATTERNS["shell_patterns"]:
         if any(f["rule"] == rule for f in out):
             continue
-        if rx(pat, flags).search(cmd):
+        if rx(pat, flags).search(scan):
             out.append(_f(rule, verdict, msg))
     if network:
         method = shell_method(cmd)

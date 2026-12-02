@@ -152,3 +152,9 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **`session.trusted_hosts`**: a host on the list is trusted completely, so a page on it that someone else can change (a comment, an upload) brings outside text in unnoticed.
 - **Browser uploads and forms**: a tool is taken as an upload by its name (upload, attach) and a path argument; a form by a list of fields with a reference to the page. A browser tool that takes a file another way, or a form built field by field with other names, is judged as before.
 - **`verfy run --landlock`** limits writing, not reading or the network, and only on Linux with Landlock. A command that writes through another process already running outside it (a daemon, a socket) is not held.
+
+## Added in 0.40.0
+
+- **Quoted text and here-documents read as data** only when every command in the line is one that never runs its text (git commit, tag, log and push without a pack program; gh pr, issue and release; echo, printf, grep and rg without `--pre`), nothing is piped, nothing runs in `$(...)` or backticks, and every file written is documentation; and for a here-document, when curl, gh or git takes it on standard input and, unless its delimiter is quoted, it names no variable. Anything else is read as before. A program that later runs text it was given (a commit message used by a hook, an issue body read by another agent) is not followed.
+- **The record form** is checked by `verfy verify` and not by the libraries in `verifiers/` or Verfy Cloud's chain check, which check signatures and the chain. Hash fields a writer passes in (`decision.policy_sha256`, `outcome.result_sha256`, `tool_sha256`) are checked to be text, not hashes.
+- **Approval outcomes** say whether a passkey signed the request, the arguments' hash and the decision. They do not say the person understood the request; an approval without a passkey is reported as absent and fails only with `--require-passkey`.

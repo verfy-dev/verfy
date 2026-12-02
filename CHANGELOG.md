@@ -2,6 +2,15 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.40.0 (2026-12-02)
+
+Fewer false blocks, approvals scored on their own, and receipts a checker must not accept even when signed.
+
+- **Text is not a command.** A commit message, a pull request or issue body, a grep pattern or what echo prints no longer trips the patterns that read the whole command line, so `git commit -m "block rm -rf ~"` and `gh pr create --body "..."` go through. This holds only when every command in the line never runs its text, nothing is piped, nothing runs in `$(...)` or backticks, and only documentation files are written: `echo ... | sh`, `trap '...'`, `git rebase -x`, `git -c alias...`, a variable run as a command, `rg --pre` and writing to `~/.bashrc` are still stopped. Both engines, checked against 18 new shared cases.
+- **Here-documents that are only data.** A here-document curl sends (`-d @-`, `-T -`), gh takes as a body (`--body-file -`, `--input -`) or git takes as a message (`-F -`) is data, not lines of commands. One whose delimiter is not quoted and that names a variable is still read, and one that names a secret variable in a command that uses the network is refused (VFY-SH-008, also new). The JavaScript engine now strips data here-documents too, as the Python one did.
+- **Approvals scored apart from the chain** with the five outcomes of AER-1 (verified, verification failed, rejected: unresolvable record, not checked, absent): `verfy verify` reports the chain and the team approvals in it separately, an approval made without a passkey is absent rather than failed, and `--require-passkey` fails on it. `--json` has `chain.outcome` and `approvals.outcomes`.
+- **Records a checker must not accept.** `verfy verify` checks the form of every receipt against the receipt spec: a real RFC 3339 time with a time zone (no Feb 30, no leap second), the id and hash formats, a whole-number `seq`, a known verdict and status. A record signed with the right key but not in that form is "rejected: unresolvable record". Ledgers are read so every JSON reader reads them the same way: a member name twice, `NaN` and lone surrogates are refused. These came from trying the record cases of AER-1's public corpus on Verfy's checker, which accepted them all before; [docs/spec/aer1-mapping.md](docs/spec/aer1-mapping.md) has the cases and the mapping.
+
 ## 0.39.0 (2026-12-01)
 
 Checking the policy, following the agents, and proving what happened.
