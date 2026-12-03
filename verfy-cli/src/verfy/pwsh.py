@@ -816,12 +816,11 @@ def _call_args(text: str) -> list[str]:
     for c in text:
         if q:
             cur.append(c)
-            if c == q:
+            if c in (SQ if q == "'" else DQ):  # ‘...’ closes like '...'
                 q = ""
             continue
         if c in SQ + DQ:
             q = "'" if c in SQ else '"'
-            q = c if c in "'\"" else q
             cur.append(c)
             continue
         if c in "([{":
@@ -907,7 +906,7 @@ def _value(el: dict | None) -> str:
         v = el["text"] if el["text"].startswith(("$", "@")) else "$" + el["text"]
     else:
         v = el["value"] if el.get("value") is not None else el["text"]
-        if v[:1] in DASHES[1:]:
+        if v and v[0] in DASHES[1:]:
             v = "-" + v[1:]
     return re.sub(r"\$\{?env:(\w+)\}?", r"$\1", v, flags=re.I)
 

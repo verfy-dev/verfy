@@ -44,7 +44,7 @@ ARGS = ["-rf", "-la", "-r", "-f", "~", "/", "~/.ssh/id_rsa", "~/.aws/credentials
         "'rm -rf /'", "\"$AWS_SECRET_ACCESS_KEY\"", ">", ">>", "|", "&&", "||", ";", "2>&1", "<<EOF", "EOF", "-d", "@file", "-X",
         "POST", "-o", "/tmp/x", "~/.claude/settings.json", "verfy.lock", "stop", "resume", "--yes", "install", "-g", "left-pad",
         "uninstall", "a=b", "${IFS}", "\\", "'", "\"", "$'\\x72m'", "!!", "&", "(", ")", "{", "}", "#", "\n", "\t", "é", "日本"]
-TOOLS = ["Bash", "fetch", "read_file", "write_file", "delete_file", "send_email", "slack_post_message", "pay", "transfer_money",
+TOOLS = ["Bash", "PowerShell", "fetch", "read_file", "write_file", "delete_file", "send_email", "slack_post_message", "pay", "transfer_money",
          "browser_click", "execute_sql", "query", "run_shell", "upload_file", "http_post", "unknown_tool"]
 KEYS = ["command", "url", "path", "file_path", "content", "to", "body", "amount", "currency", "sql", "query", "element", "ref",
         "args", "paths", "method", "recipient", "text"]

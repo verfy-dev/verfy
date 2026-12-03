@@ -517,6 +517,8 @@ def cmd_check(args) -> int:
         action = {"tool": args.tool or "tool", "server": args.server or "", "arguments": arguments}
     elif args.command or args.cmd:
         action = {"tool": "shell", "server": args.server or "", "arguments": {"command": " ".join(args.command or args.cmd)}}
+        if getattr(args, "powershell", False):
+            action["shell"] = "powershell"  # read the way PowerShell reads it, as for Claude Code's PowerShell tool (0.45.0)
     else:
         raise SystemExit("verfy check: give a shell command, or --tool NAME --args JSON")
     r = check(action, pol, {"spent_today": args.spent_today})
@@ -2703,6 +2705,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("check", help="pre-check one action (exit 0 allow, 1 ask, 2 deny)")
     p.add_argument("command", nargs="*", help="a shell command, e.g. verfy check rm -rf ~")
+    p.add_argument("--powershell", action="store_true", help="the command is PowerShell: read it as PowerShell does, as well as as bash")
     p.add_argument("--tool")
     p.add_argument("--args", help="tool arguments as JSON")
     p.add_argument("--server")

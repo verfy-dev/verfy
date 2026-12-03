@@ -2,6 +2,16 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.45.0 (2026-12-03)
+
+One reading of PowerShell in every engine, rules that match the same text in Python and JavaScript, and a website held to what the release says.
+
+- **PowerShell in the JavaScript engine.** The reader that 0.44.0 added to the CLI is ported, function for function, to the JavaScript engine that runs on verfy.dev/try and in the npm package. Both find the same commands as PowerShell's own parser on the 207 commands of `tests/data/ps_corpus.json`. They give the same reading and the same verdict on 1500 generated PowerShell texts in every test run, and 30 PowerShell cases join the shared fixtures that both engines must pass. Two shared cases that only the Python engine answered with the new rules now have one answer.
+- **The same rules match the same text.** The rules are written for Python's regular expressions, which treat é, 本 and other letters as letters and Unicode spaces as spaces. JavaScript's do not, so a rule next to such a letter could fire in one engine and not the other: 10 of the 1500 generated texts got a different verdict. The JavaScript engine now rewrites each rule into the same pattern for its Unicode mode (`\b`, `\w`, `\s`, `\d`, `.` and `$` as Python reads them), and the nightly comparison of the two engines also generates PowerShell calls. With three seeds of 3000 cases each, the engines agree on every case.
+- **`verfy check --powershell "COMMAND"`** reads a command as PowerShell, as the hook does for the agents that run PowerShell. On verfy.dev/try you can choose bash or PowerShell.
+- **Reader fixes,** in both engines: a call argument in typographic quotes (`‘...’`) is read to its closing quote, and an empty argument (`''`) no longer reads as `-`.
+- **The website** says what 0.44.0 changed on every page. The pricing, how-it-works, security, try and home pages no longer say that Windows needs WSL2 for a sandbox or that Windows commands are checked with patterns. The home pages give the number of rules the guard reads each call with: 95, counted from the release. The site's tests now count that number from the vendored CLI and fail on a sentence a release made false.
+
 ## 0.44.0 (2026-12-03)
 
 PowerShell read the way PowerShell reads it, a sandbox of Windows' own, and UDP closed on Linux.

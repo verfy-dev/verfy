@@ -56,6 +56,11 @@ async function main() {
     expect("precheck: " + c.name, { verdict: r.verdict, kind: r.kind, rules }, c.expect);
   }
 
+  // 0.45.0: the PowerShell reader finds the commands PowerShell's own parser finds (recorded with tests/data/ps_ast.ps1)
+  const DATA_DIR = path.join(__dirname, "data");
+  const corpus = readJson(path.join(DATA_DIR, "ps_corpus.json")), parsed = readJson(path.join(DATA_DIR, "ps_ast_expected.json"));
+  corpus.forEach((text, i) => { if (!parsed[i].errors) expect("powershell parse: " + text.slice(0, 60), K.pwsh.commandsOf(text), parsed[i].commands); });
+
   // 0.29.0: stop, break glass, observe mode, personal data, browser actions, payment limits, message by message
   const ctl = JSON.parse(fs.readFileSync(path.join(FX, "control.json"), "utf8"));
   for (const c of ctl.cases) {
