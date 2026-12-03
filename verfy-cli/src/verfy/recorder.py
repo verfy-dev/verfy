@@ -382,7 +382,7 @@ class Recorder:
             decision = check(call, self.policy, context)
             return [f for f in decision["findings"] if f.get("verdict") in ("ask", "deny") and not f.get("waived")]
         except Exception as e:  # noqa: BLE001 - fail closed
-            return [{"rule": "VFY-ADAPT-001", "verdict": "deny", "message": f"Verfy could not check this call ({type(e).__name__}), so it does not run."}]
+            return [{"rule": "VFY-ADAPT-001", "verdict": "deny", "message": f"Verfy could not check this call ({type(e).__name__}), so it did not run."}]
 
     def delegate(self, *, to_public: str | bytes, to_agent: str, rules: list | None = None, tools: list[str] | None = None,
                  minutes: int = 60) -> dict:

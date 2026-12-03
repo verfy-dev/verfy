@@ -96,7 +96,7 @@ class ToolCalls:
         except Exception as e:  # noqa: BLE001 - fail closed: a call that could not be checked does not run
             with self._lock:
                 self._stopped.add(call_id)
-            findings = [{"rule": "VFY-ADAPT-001", "verdict": "deny", "message": f"Verfy could not check {name} ({type(e).__name__}), so it does not run."}]
+            findings = [{"rule": "VFY-ADAPT-001", "verdict": "deny", "message": f"Verfy could not check {name} ({type(e).__name__}), so it did not run."}]
             try:
                 rec._refuse(name, system=self.system, kind=self.kind_of(name), args={}, session=None, verdict="deny", findings=findings,
                             status="blocked", why=findings[0]["message"])

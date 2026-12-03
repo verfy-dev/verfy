@@ -356,21 +356,42 @@ decision = rec.guard("refund", kind="payment", args={"amount": 900})   # or chec
 - It fails closed: a limit whose number is missing counts as over, and an approver that cannot be reached declines. Daily totals are kept per agent on this machine, under a lock, so two processes cannot both spend the last of a limit.
 - Rules also come from `~/.verfy/policy.json` and the team policy (`"actions": [...]`). The format: [docs/spec/rules.md](../docs/spec/rules.md).
 
-### LangChain, the OpenAI Agents SDK and CrewAI
+### Agent frameworks
+
+One adapter contract (`verfy.integrations`) and a thin adapter per framework, so a tool call gets the same treatment in each:
 
 ```python
-from verfy.integrations.langchain import VerfyCallbackHandler
-agent.invoke({"input": "..."}, config={"callbacks": [VerfyCallbackHandler(rec, kinds={"refund": "payment"})]})
+rec = Recorder("ops-agent", policy=True)   # the same policy engine as the hooks (0.47.0)
 
-from verfy.integrations.openai_agents import VerfyRunHooks
-await Runner.run(agent, "Refund order A-1042", hooks=VerfyRunHooks(rec, kinds={"refund": "payment"}))
+from verfy.integrations.langchain import VerfyCallbackHandler          # LangChain and LangGraph
+app.invoke({"messages": [...]}, config={"callbacks": [VerfyCallbackHandler(rec)]})
 
-from verfy.integrations.crewai import VerfyCrewHooks
-with VerfyCrewHooks(rec, kinds={"refund": "payment"}):     # or .register() for every crew in the process
+from verfy.integrations.openai_agents import VerfyRunHooks             # OpenAI Agents SDK
+await Runner.run(agent, "Refund order A-1042", hooks=VerfyRunHooks(rec))
+
+from verfy.integrations.crewai import VerfyCrewHooks                   # CrewAI
+with VerfyCrewHooks(rec):
     crew.kickoff()
+
+from verfy.integrations.llamaindex import guard_tools                  # LlamaIndex
+agent = FunctionAgent(tools=guard_tools(tools, rec), llm=llm)
+
+from verfy.integrations.agent_framework import VerfyMiddleware         # Microsoft Agent Framework
+agent = Agent(client=client, tools=tools, middleware=[VerfyMiddleware(rec)])
+
+from verfy.integrations.autogen import guard_tools                     # AutoGen 0.4+ (maintenance; existing projects)
+agent = AssistantAgent("ops", model_client=client, tools=guard_tools(tools, rec))
+
+from verfy.integrations.semantic_kernel import guard_kernel            # Semantic Kernel
+guard_kernel(kernel, rec)
 ```
 
-Every tool call becomes a receipt, with the recorder's rules checked first: a call they stop raises `ActionDenied` and the tool does not run. None of the frameworks is a dependency of Verfy (`pip install "verfy[langchain]"`, `"verfy[openai-agents]"` or `"verfy[crewai]"` to get them). CrewAI ignores an exception raised in a hook and runs the tool anyway, so Verfy's CrewAI hook never raises: a call it cannot check is blocked, and the agent reads Verfy's reason instead of a result.
+- **Before a tool runs**, the recorder's rules decide, and with `Recorder(policy=True)` (or a policy dict or file) so does the policy engine the hooks use: shell commands, files, URLs, secrets, SQL, messages and payments. An agent built with a framework gets the same verdict on `run_shell("rm -rf ~")` as Claude Code does. A deny stops the call (`ActionDenied`); an ask goes to `on_ask` (a function, your team with `on_ask="team"`, or a refusal).
+- **A check that fails** (a bug, a policy that cannot be read) is a deny with VFY-ADAPT-001: a call Verfy could not check does not run.
+- **After a tool runs**, its result is a signed receipt linked to the decision, and it is read for text written as instructions to the agent. When a result has some, the agent is told where the adapter can change the result, and from then on the policy's risky actions need a person (VFY-SESSION-002), as in a hooked agent's session.
+- Calls are kept apart by call id, so parallel and async calls do not mix, and asking a person waits in a worker thread.
+
+Each adapter is tested in CI through its framework's own way of calling a tool, at the versions in `.github/requirements/integrations.txt`: LangGraph's ToolNode in a graph, LlamaIndex's `acall`, AutoGen's `run_json`, Agent Framework's middleware pipeline and Semantic Kernel's `kernel.invoke`. None of the frameworks is a dependency of Verfy. CrewAI ignores an exception raised in a hook and runs the tool anyway, so Verfy's CrewAI hook never raises: a call it cannot check is blocked, and the agent reads Verfy's reason instead of a result. Microsoft recommends Agent Framework for new projects over AutoGen and Semantic Kernel; the receipts and the policy stay the same when a project moves.
 
 ### Node.js
 

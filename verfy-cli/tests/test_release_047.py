@@ -279,8 +279,11 @@ class SemanticKernel(Base):
         fn = kernel.get_function("sh", "run_shell")
         with self.assertRaises(Exception) as e:
             asyncio.run(kernel.invoke(fn, KernelArguments(command="rm -rf ~")))
-        chain = [e.exception, e.exception.__cause__, e.exception.__context__]
-        self.assertTrue(any(isinstance(x, ActionDenied) for x in chain) or "verfy stopped" in str(e.exception), repr(e.exception))
+        chain, x = [], e.exception
+        while x is not None and len(chain) < 10:  # Semantic Kernel wraps the refusal in its own exceptions
+            chain.append(x)
+            x = x.__cause__ or x.__context__
+        self.assertTrue(any(isinstance(c, ActionDenied) for c in chain), [repr(c) for c in chain])
         result = asyncio.run(kernel.invoke(fn, KernelArguments(command="ls")))
         self.assertEqual(str(result), "done")
         self.assertEqual(ran, ["ls"])
