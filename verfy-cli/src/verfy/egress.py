@@ -337,7 +337,8 @@ def proxy_env(env: dict, port: int) -> dict:
 
 def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow_write: Iterable[str] = (),
                 allow_ports: Iterable[int] = (), on_ask: str = "deny", record: Callable[..., Any] | None = None,
-                agent: str | None = None, port: int = 0, out: Any = None, windows: bool = False, state: Path | None = None) -> int:
+                agent: str | None = None, port: int = 0, out: Any = None, windows: bool = False, state: Path | None = None,
+                watch: bool = False) -> int:
     """Run ``command`` with its connections through the proxy (and, with ``kernel``, held there by Landlock, with UDP
     and raw sockets closed by seccomp); its exit code. With ``windows`` it runs in winsandbox.py's sandbox, where the
     network is not held. A summary of the hosts goes to ``out`` (stderr) when it ends."""
@@ -358,7 +359,16 @@ def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow
     print(f"verfy egress: on 127.0.0.1:{bound}" + (" (the kernel lets the command connect only there"
           + (f" and to ports {', '.join(str(p) for p in allow_ports)}" if allow_ports else "") + ", over TCP)" if kernel else ""), file=out)
     try:
-        if kernel:
+        if watch:  # every program the command starts checked too (watch.py), inside Landlock when asked
+            from . import watch as watcher
+            confine, close = landlock.prepare(Path.cwd(), allow_write, [bound, *allow_ports], False) if kernel else (None, None)
+            try:
+                code = watcher.run(command, policy, on_ask=on_ask, record=record, agent=agent or f"watch:{Path(command[0]).name}", env=env,
+                                   out=out, preexec=confine)
+            finally:
+                if close:
+                    close()
+        elif kernel:
             code = landlock.run(command, Path.cwd(), allow_write, env=env, connect_ports=[bound, *allow_ports], datagrams=False)
         elif windows:
             from . import winsandbox

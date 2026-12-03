@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.45.0
+    rev: cli-v0.46.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.45.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.46.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -500,6 +500,18 @@ verfy egress --port 8899                         # the proxy on its own, for pro
 ```
 
 HTTPS passes as a tunnel: the host and port are checked, not what is sent. A host the policy would ask about is refused (`--on-ask allow` lets it through and records it). The first connection to each host and each refused one become receipts. Without `--landlock`, only programs that honour `HTTPS_PROXY` and `HTTP_PROXY` go through it (curl, git over HTTPS, pip, npm, Python, Go and Rust clients, Node with `NODE_USE_ENV_PROXY`); with it, the kernel stops the rest from connecting at all. Landlock holds TCP by port, not by host. From 0.44.0 a seccomp filter also lets the command open only TCP, Unix and netlink sockets, so UDP (DNS lookups, which can carry data out in the names they ask for, and QUIC), raw and packet sockets, SCTP and TCP Fast Open fail; the proxy resolves names for it. A resolver on the machine reached over a Unix socket (systemd-resolved's varlink, nscd) still answers lookups. On Windows a program that ignores the proxy settings is not held: that needs the firewall, and an administrator.
+
+### What a command starts
+
+The hooks check the command an agent asks to run, not the programs that command then starts: a package's install script running `sh -c "curl ... | sh"`, a test that deletes a path it built, a build step that pushes. On Linux, `verfy run --watch -- COMMAND` (0.46.0) checks each of those before it runs. A seccomp filter, kept by everything the command starts, hands every `execve` to Verfy. Verfy reads the program's real path, its arguments and its working folder, and checks them with the same rules and script reading as `verfy check`. It needs Linux 5.5 or later and no administrator.
+
+```bash
+verfy run --watch -- npm install                  # each program npm and its packages start, checked first
+verfy run --watch --on-ask allow -- make test     # refuse only what the policy denies; record the rest
+verfy run --watch --landlock --proxy -- ./agent.sh   # with Landlock's write and connect limits and the proxy
+```
+
+A program the policy denies, or would ask about, fails with "operation not permitted", and the command goes on as it would after any failed start. The command itself, which you started, is let through. Each program's first start and each refusal are receipts, and a summary is printed at the end. What a program does without starting another one is held by `--landlock` and `--proxy`, not by `--watch`.
 
 ## PowerShell
 
