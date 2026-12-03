@@ -1771,7 +1771,7 @@ def _run_proxied(args) -> int:
     record = functools.partial(_hook_record, policy=pol, agent=name)
     try:
         return egress.run_command(args.cmd, pol, kernel=args.landlock, allow_write=args.allow_write, allow_ports=args.allow_port,
-                                  on_ask=args.on_ask, record=record, agent=name)
+                                  on_ask=args.on_ask, record=record, agent=name, watch=getattr(args, "watch", False))
     except OSError as e:
         print(f"verfy run: {e}", file=sys.stderr)
         return 3
@@ -1806,6 +1806,24 @@ def _run_windows_native(args) -> int:
         return 3
 
 
+def _run_watched(args, preexec) -> int:
+    """``verfy run --watch`` (0.46.0): every program the command starts checked against the policy first (watch.py)."""
+    from . import watch
+    from .hookenv import _hook_record
+    pol = get_policy(args)
+    if args.print:
+        print(json.dumps({"watch": "every execve and execveat checked before it runs", "on_ask": args.on_ask,
+                          "landlock": preexec is not None}, indent=2))
+        return 0
+    name = f"watch:{Path(args.cmd[0]).name}"
+    try:
+        return watch.run(args.cmd, pol, on_ask=args.on_ask, record=functools.partial(_hook_record, policy=pol, agent=name), agent=name,
+                         preexec=preexec)
+    except OSError as e:
+        print(f"verfy run: {e}", file=sys.stderr)
+        return 3
+
+
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
@@ -1817,12 +1835,21 @@ def cmd_run(args) -> int:
         if not sys.platform.startswith("linux"):
             raise SystemExit("verfy run: --native-sandbox is for Linux (Landlock) and Windows (low integrity); on macOS use --sandbox")
         args.landlock = True
+    if getattr(args, "watch", False):
+        if not sys.platform.startswith("linux"):
+            raise SystemExit("verfy run: --watch is for Linux (seccomp); on Windows use --native-sandbox, on macOS --sandbox")
+        if args.sandbox:
+            raise SystemExit("verfy run: --watch goes alone or with --landlock and --proxy, not with --sandbox")
+        if args.agent:
+            raise SystemExit("verfy run: --watch is for a command; an agent's own calls go through its Verfy hook")
     if getattr(args, "proxy", False):
         if args.sandbox:
             raise SystemExit("verfy run: --sandbox has a network proxy of its own; use --proxy alone, or with --landlock")
         return _run_proxied(args)
     if args.allow_port:
         raise SystemExit("verfy run: --allow-port goes with --landlock --proxy")
+    if getattr(args, "watch", False) and not args.landlock:
+        return _run_watched(args, None)
     if args.landlock == args.sandbox:
         raise SystemExit("verfy run: choose one: --sandbox (the sandbox runtime), --landlock (Linux kernel write limits) or --proxy (Verfy's network proxy)")
     if args.landlock:
@@ -1833,6 +1860,12 @@ def cmd_run(args) -> int:
             print(json.dumps({"landlock_abi": landlock.abi(), "writable": [str(p) for p in landlock.writable_roots(Path.cwd(), args.allow_write)]}, indent=2))
             return 0
         try:
+            if getattr(args, "watch", False):
+                confine, close = landlock.prepare(Path.cwd(), args.allow_write)
+                try:
+                    return _run_watched(args, confine)
+                finally:
+                    close()
             return landlock.run(args.cmd, Path.cwd(), args.allow_write)
         except OSError as e:
             print(f"verfy run: {e}", file=sys.stderr)
@@ -3021,7 +3054,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-write", action="append", default=[], metavar="PATH", help="a path it may write to, on top of this folder (repeat for more)")
     p.add_argument("--proxy", action="store_true", help="send the command's connections through Verfy's proxy, which checks each host against the policy; with --landlock (Linux 6.7+) the kernel lets it connect nowhere else")
     p.add_argument("--allow-port", action="append", default=[], type=int, metavar="PORT", help="with --landlock --proxy: a TCP port it may also connect to directly, on any host (repeat for more)")
-    p.add_argument("--on-ask", choices=["deny", "allow"], default="deny", help="with --proxy: a host the policy would ask about is refused (default) or let through and recorded")
+    p.add_argument("--watch", action="store_true",
+                   help="Linux: check every program the command starts (each execve) against the policy before it runs, and refuse what "
+                        "it denies; alone or with --landlock and --proxy")
+    p.add_argument("--on-ask", choices=["deny", "allow"], default="deny",
+                   help="with --proxy or --watch: what the policy would ask about is refused (default) or let through and recorded")
     p.add_argument("--policy")
     p.add_argument("--print", action="store_true", help="print the sandbox settings and stop")
     p.set_defaults(fn=cmd_run)

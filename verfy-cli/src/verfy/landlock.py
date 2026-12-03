@@ -166,6 +166,16 @@ def run(command: list[str], workspace: Path, extra: Iterable[str] = (), env: dic
     those ports); its exit code. Without ``datagrams``, seccomp.py lets it open TCP, Unix and netlink sockets only
     (0.44.0). The ruleset and the filter are built here and applied in the child just before exec."""
     import subprocess
+    confine, close = prepare(workspace, extra, connect_ports, datagrams)
+    try:
+        return subprocess.call(command, cwd=str(workspace), env=env, preexec_fn=confine)  # noqa: PLW1509 - applied in the child before exec
+    finally:
+        close()
+
+
+def prepare(workspace: Path, extra: Iterable[str] = (), connect_ports: Iterable[int] | None = None, datagrams: bool = True):
+    """The ruleset (and the socket filter) built here, and (what the child calls before exec, what closes the ruleset
+    here). For run(), and for ``verfy run --watch`` (watch.py), which adds its own filter after these."""
     if abi() < 1:
         raise LandlockError("this kernel has no Landlock, so the command was not run")
     prog = None
@@ -180,7 +190,4 @@ def run(command: list[str], workspace: Path, extra: Iterable[str] = (), env: dic
             from . import seccomp
             seccomp.install(prog)
 
-    try:
-        return subprocess.call(command, cwd=str(workspace), env=env, preexec_fn=confine)  # noqa: PLW1509 - applied in the child before exec
-    finally:
-        os.close(fd)
+    return confine, lambda: os.close(fd)
