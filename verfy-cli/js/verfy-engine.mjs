@@ -11,6 +11,1015 @@
  * ES module: call createEngine(patterns, defaultPolicy) with the JSON files in
  * verfy-cli/src/verfy/data. The hosted Verfy web app (Verfy Cloud) does this with a copy of this directory.
  */
+/*
+ * PowerShell read the way PowerShell reads it (0.44.0 in Python, 0.45.0 here): a port of verfy-cli/src/verfy/pwsh.py,
+ * function for function. Both are compared with PowerShell's own parser on tests/data/ps_corpus.json and with each
+ * other on generated text (tests/test_release_045.py), so a PowerShell command gets the same verdict in the browser.
+ *
+ * Python's string tests (isspace, isalpha, \s and \w in a pattern) count Unicode letters, digits and spaces, so the
+ * classes below spell out the same sets for JavaScript.
+ */
+function createPwsh() {
+  "use strict";
+  var DASHES = "-\u2013\u2014\u2015";
+  var SQ = "'\u2018\u2019\u201a\u201b";
+  var DQ = "\"\u201c\u201d\u201e";
+  var ESCAPES = { "0": "\0", a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+  var MAX_TEXT = 200000, MAX_NEST = 64, MAX_DECODE = 8;
+  // Python's whitespace (str.isspace) and word characters
+  var SP = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+  var W = "\\p{L}\\p{N}_";
+  var SPACE = new RegExp("^[" + SP + "]$", "u");
+  var ALPHA = /^\p{L}$/u, DIGIT = /^\p{Nd}$/u, ALNUM = /^[\p{L}\p{N}]$/u;
+  function isSpace(c) { return c !== "" && c !== undefined && SPACE.test(c); }
+  function isAlpha(c) { return !!c && ALPHA.test(c); }
+  function isDigit(c) { return !!c && DIGIT.test(c); }
+  function isAlnum(c) { return !!c && ALNUM.test(c); }
+  function inSet(c, set) { return c !== "" && c !== undefined && set.indexOf(c) >= 0; }
+  function strip(t) { return t.replace(new RegExp("^[" + SP + "]+|[" + SP + "]+$", "gu"), ""); }
+  function splitWs(t) { return t.split(new RegExp("[" + SP + "]+", "u")).filter(function (x) { return x !== ""; }); }
+  function at(re, s, i) { re.lastIndex = i; var m = re.exec(s); return m ? { text: m[0], g: m, end: i + m[0].length } : null; }
+  function setOf(list) { var o = {}; list.forEach(function (x) { o[x] = true; }); return o; }
+
+  var FLOW = setOf(["if", "elseif", "else", "while", "until", "for", "foreach", "switch", "do", "try", "catch", "finally", "trap", "function",
+    "filter", "workflow", "configuration", "param", "begin", "process", "end", "clean", "dynamicparam", "data", "return",
+    "throw", "exit", "break", "continue", "class", "enum", "using", "parallel", "sequence", "inlinescript"]);
+  var BLOCK_ONLY = setOf(["begin", "process", "end", "clean", "dynamicparam", "parallel", "sequence", "inlinescript", "else", "finally"]);
+  var KEYWORD = new RegExp("([A-Za-z]+)(?=[" + SP + "({;]|$)", "yu");
+  var WORD = new RegExp("[^" + SP + "(){};|&,]+", "yu");
+  var VAR_SRC = "\\$(?:\\{(?:`[^]|[^}]){0,1000}\\}|[$?^_](?![" + W + "])|(?:[A-Za-z_][" + W + "]*:)?[" + W + "?]+)";
+  var VAR = new RegExp(VAR_SRC, "yu");
+  var REDIRECT = /(?:[1-6*])?>>?(?:&[12])?(?!>)/y;
+  var FOREACH_IN = new RegExp("\\([" + SP + "]*\\$(?:\\{[^}]*\\}|[" + W + ":]+)[" + SP + "]+in(?=[" + SP + "(])", "yiu");
+  var ELSE = new RegExp("(elseif|else)(?=[" + SP + "({]|$)", "yiu");
+  var WHILE = new RegExp("(while|until)(?=[" + SP + "(]|$)", "yiu");
+  var CATCH = new RegExp("(catch|finally)(?=[" + SP + "\\[{]|$)", "yiu");
+  var FUNC_NAME = new RegExp("[^" + SP + "({]+", "yu");
+  var CLASS_BASE = new RegExp(":[" + SP + "]*[^{]+", "yu");
+  var TABLE_KEY = new RegExp("[^" + SP + "=;}]+", "yu");
+  var HERE_START = /[ \t]*\r?\n/y;
+  var MEMBER = new RegExp("(::|\\.)([A-Za-z_][" + W + "]*)", "yu");
+  var NUM_WORD = new RegExp("\\p{Nd}+[A-Za-z_][" + W + ".\\-]*(?=[" + SP + ";|&)}]|$)", "yu");
+  var NUMBER = new RegExp("\\p{Nd}+(?:kb|mb|gb|tb|pb|l|d|u|ul|lu|y|uy|s|us|n)?(?=[" + SP + ";|&)}]|$)", "yiu");
+  var ASSIGN_TARGET = new RegExp("^\\$(?:\\{([^}]*)\\}|([" + W + ":]+))$", "u");
+  var PARAM_NAME = new RegExp("[^" + SP + ":;|&(){},\"'\u2018-\u201e`]+", "yu");
+  var SPLAT = new RegExp("@[" + W + ":]+", "yu");
+  var LONE_SQ = new RegExp("(?<![" + SQ + "])[" + SQ + "](?![" + SQ + "])", "u");
+  var DOUBLE_SQ = new RegExp("[" + SQ + "]{2}", "gu");
+  var ENV_REF = new RegExp("\\$\\{?env:([" + W + "]+)\\}?", "giu");
+  var UNC = new RegExp("^(?:\\\\\\\\|//)(?![?.][\\\\/])([^\\\\/" + SP + "]+)[\\\\/]", "u");
+  var PLAIN_ARG = new RegExp("^[" + W + "./:\\\\~$=@%+\\-]*$", "u");
+  var DRIVE_VAR = /\$\{([A-Za-z]:[\\/][^}]*)\}/g;
+
+  var ALIASES = {
+    rm: "remove-item", del: "remove-item", erase: "remove-item", rd: "remove-item", rmdir: "remove-item", ri: "remove-item",
+    cp: "copy-item", copy: "copy-item", cpi: "copy-item", mv: "move-item", move: "move-item", mi: "move-item",
+    ren: "rename-item", rni: "rename-item", cat: "get-content", gc: "get-content", type: "get-content",
+    sc: "set-content", ac: "add-content", clc: "clear-content", ni: "new-item", ls: "get-childitem",
+    dir: "get-childitem", gci: "get-childitem", gi: "get-item", cd: "set-location", sl: "set-location",
+    chdir: "set-location", pushd: "push-location", iwr: "invoke-webrequest", irm: "invoke-restmethod",
+    iex: "invoke-expression", icm: "invoke-command", saps: "start-process", start: "start-process",
+    "%": "foreach-object", foreach: "foreach-object", "?": "where-object", where: "where-object", sls: "select-string",
+    tee: "tee-object", sajb: "start-job", nmo: "new-module", ipmo: "import-module", ii: "invoke-item"
+  };
+  // a cmdlet: [positional parameters, switch parameters, parameters that take a value, aliases of parameters]
+  var CMDLETS = {
+    "remove-item": [["path"], ["recurse", "force", "whatif", "confirm"], ["literalpath", "filter", "include", "exclude", "credential", "stream"],
+      { lp: "literalpath", pspath: "literalpath" }],
+    "copy-item": [["path", "destination"], ["recurse", "force", "container", "passthru", "whatif", "confirm"],
+      ["literalpath", "filter", "include", "exclude", "credential", "tosession", "fromsession"], { lp: "literalpath", pspath: "literalpath" }],
+    "move-item": [["path", "destination"], ["force", "passthru", "whatif", "confirm"], ["literalpath", "filter", "include", "exclude", "credential"],
+      { lp: "literalpath", pspath: "literalpath" }],
+    "rename-item": [["path", "newname"], ["force", "passthru", "whatif", "confirm"], ["literalpath", "credential"], { lp: "literalpath" }],
+    "get-content": [["path"], ["raw", "force", "wait", "asbytestream"],
+      ["literalpath", "totalcount", "tail", "head", "first", "last", "readcount", "encoding", "delimiter", "filter", "include", "exclude", "stream"],
+      { lp: "literalpath", pspath: "literalpath" }],
+    "set-content": [["path", "value"], ["force", "passthru", "nonewline", "asbytestream", "whatif", "confirm"],
+      ["literalpath", "encoding", "stream", "filter", "include", "exclude", "credential"], { lp: "literalpath", pspath: "literalpath" }],
+    "clear-content": [["path"], ["force", "whatif", "confirm"], ["literalpath", "filter", "include", "exclude", "stream", "credential"], { lp: "literalpath" }],
+    "out-file": [["filepath", "encoding"], ["append", "force", "noclobber", "nonewline", "whatif", "confirm"], ["literalpath", "width", "inputobject"],
+      { path: "filepath", lp: "literalpath" }],
+    "tee-object": [["filepath"], ["append"], ["literalpath", "variable", "inputobject", "encoding"], { path: "filepath" }],
+    "new-item": [["path"], ["force", "whatif", "confirm"], ["name", "itemtype", "value", "target", "credential"], { type: "itemtype" }],
+    "get-childitem": [["path", "filter"], ["recurse", "force", "name", "directory", "file", "hidden", "readonly", "system", "followsymlink"],
+      ["literalpath", "include", "exclude", "depth", "attributes"], { lp: "literalpath", s: "recurse" }],
+    "get-item": [["path"], ["force"], ["literalpath", "filter", "include", "exclude", "stream", "credential"], { lp: "literalpath" }],
+    "set-location": [["path"], ["passthru"], ["literalpath", "stackname"], { lp: "literalpath" }],
+    "push-location": [["path"], ["passthru"], ["literalpath", "stackname"], { lp: "literalpath" }],
+    "invoke-webrequest": [["uri"], ["usebasicparsing", "usedefaultcredentials", "disablekeepalive", "passthru", "skipcertificatecheck", "resume",
+      "skipheadervalidation", "skiphttperrorcheck", "allowinsecureredirect", "noproxy"],
+      ["method", "body", "infile", "outfile", "headers", "contenttype", "form", "proxy", "credential", "certificate", "useragent",
+        "websession", "sessionvariable", "timeoutsec", "maximumredirection", "transferencoding", "custommethod", "authentication", "token"], { url: "uri" }],
+    "start-bitstransfer": [["source", "destination"], ["asynchronous", "suspended"], ["description", "displayname", "priority", "transfertype", "credential"], {}],
+    "invoke-expression": [["command"], [], [], {}],
+    "start-process": [["filepath", "argumentlist"], ["wait", "passthru", "nonewwindow", "usenewenvironment", "loaduserprofile"],
+      ["verb", "workingdirectory", "credential", "windowstyle", "redirectstandardinput", "redirectstandardoutput", "redirectstandarderror"],
+      { args: "argumentlist", path: "filepath", pspath: "filepath" }],
+    "select-string": [["pattern", "path"], ["simplematch", "casesensitive", "quiet", "list", "notmatch", "allmatches", "raw", "noemphasis"],
+      ["literalpath", "include", "exclude", "encoding", "context", "inputobject", "culture"], { lp: "literalpath" }],
+    "new-object": [["typename", "argumentlist"], ["strict"], ["comobject", "property"], { args: "argumentlist" }]
+  };
+  CMDLETS["add-content"] = CMDLETS["set-content"];
+  CMDLETS["invoke-restmethod"] = CMDLETS["invoke-webrequest"];
+  var NETWORK_TYPES = /net\.webclient|net\.http\.httpclient|httpclient\b|net\.sockets\.(?:tcpclient|udpclient|socket)|net\.(?:ftp|http)webrequest|msxml2\.(?:server)?xmlhttp|winhttp\.winhttprequest/i;
+  var FILE_TYPES = /^\[(?:system\.)?io\.(?:file|directory)\]$/i;
+  var SHELLS = ["powershell", "pwsh", "powershell_ise"];
+  var SHELL_VALUE_OPTIONS = ["executionpolicy", "ep", "windowstyle", "inputformat", "outputformat", "workingdirectory", "wd", "configurationname",
+    "psconsolefile", "version", "settingsfile", "custompipename", "encodedarguments", "configurationfile"];
+
+  function el(kind, text, start, end, value, more) {
+    var o = { kind: kind, text: text, start: start, end: end, value: value === undefined ? null : value };
+    for (var k in more || {}) o[k] = more[k];
+    return o;
+  }
+  function esc(c) { return Object.prototype.hasOwnProperty.call(ESCAPES, c) ? ESCAPES[c] : c; }
+  function unescape(text) {
+    var out = "", i = 0, n = text.length;
+    while (i < n) {
+      var c = text.charAt(i);
+      if (c === "`" && i + 1 < n) { out += esc(text.charAt(i + 1)); i += 2; continue; }
+      out += c; i += 1;
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ the reader */
+
+  function Reader(text) {
+    this.long = text.length > MAX_TEXT;
+    this.s = text.slice(0, MAX_TEXT);
+    this.n = this.s.length;
+    this.commands = [];
+    this.calls = [];
+    this.assigned = {};
+    this.pipes = 0;
+    this.nest = 0;
+    this.tooDeep = false;
+  }
+  var R = Reader.prototype;
+
+  R.read = function () {
+    this.statements(0, null, "", 0);
+    this.commands.sort(function (a, b) { return a.start - b.start; });
+    return this.commands;
+  };
+
+  R.space = function (i, newlines) {
+    var s = this.s, n = this.n;
+    while (i < n) {
+      var c = s.charAt(i);
+      if (c === "`" && i + 1 < n && inSet(s.charAt(i + 1), "\r\n")) { i += !(s.charAt(i + 1) === "\r" && i + 2 < n && s.charAt(i + 2) === "\n") ? 2 : 3; continue; }
+      if (c === "\r" || c === "\n") { if (!newlines) break; i += 1; continue; }
+      if (c === "#") { while (i < n && !inSet(s.charAt(i), "\r\n")) i += 1; continue; }
+      if (c === "<" && s.startsWith("<#", i)) { var j = s.indexOf("#>", i + 2); i = j < 0 ? n : j + 2; continue; }
+      if (isSpace(c)) { i += 1; continue; }
+      break;
+    }
+    return i;
+  };
+
+  R.statements = function (i, close, owner, depth) {
+    var s = this.s, n = this.n;
+    for (;;) {
+      i = this.space(i, true);
+      while (i < n && s.charAt(i) === ";") i = this.space(i + 1, true);
+      if (i >= n) return n;
+      var c = s.charAt(i);
+      if (close && c === close) return i + 1;
+      if (inSet(c, ")}]")) { i += 1; continue; }
+      var j = this.statement(i, close, owner, depth);
+      i = j > i ? j : i + 1;
+    }
+  };
+
+  R.statement = function (i, close, owner, depth) {
+    if (i >= this.n) return this.n;
+    if (!this.enter()) return this.n;
+    try { return this.statement1(i, close, owner, depth); } finally { this.nest -= 1; }
+  };
+
+  R.statement1 = function (i, close, owner, depth) {
+    var s = this.s, m;
+    if (s.charAt(i) === ":" && i + 1 < this.n && (isAlpha(s.charAt(i + 1)) || s.charAt(i + 1) === "_")) {
+      m = at(WORD, s, i);
+      i = this.space(m ? m.end : i + 1);
+      if (i >= this.n) return i;
+    }
+    m = at(KEYWORD, s, i);
+    if (m && FLOW[m.g[1].toLowerCase()]) {
+      var j = this.keyword(m.g[1].toLowerCase(), m.end, close, owner, depth);
+      if (j !== null) return j;
+    }
+    return this.pipeline(i, close, owner, depth);
+  };
+
+  R.keyword = function (kw, i, close, owner, depth) {
+    var s = this.s, n = this.n, m, k;
+    var j = this.space(i, true);
+    var nxt = j < n ? s.charAt(j) : "";
+    if (BLOCK_ONLY[kw] || kw === "data") {
+      if (kw === "data") {
+        while (j < n && s.charAt(j) !== "{" && !inSet(s.charAt(j), "\r\n;")) j += 1;
+        nxt = j < n ? s.charAt(j) : "";
+      }
+      return nxt === "{" ? this.block(j, owner, depth) : null;
+    }
+    if (["if", "elseif", "while", "until", "for", "foreach", "switch"].indexOf(kw) >= 0) {
+      i = this.space(i);
+      while (i < n && inSet(s.charAt(i), DASHES)) {
+        m = at(WORD, s, i);
+        i = this.space(m ? m.end : i + 1);
+        if (kw === "switch" && m && m.text.slice(1).toLowerCase().indexOf("f") === 0 && i < n && s.charAt(i) !== "(") {
+          i = this.element(i, owner, depth)[1];
+          i = this.space(i);
+        }
+      }
+      m = kw === "foreach" ? at(FOREACH_IN, s, i) : null;
+      if (m) {
+        i = this.space(this.statement(this.space(m.end, true), ")", owner, depth + 1), true);
+        i = i < n && s.charAt(i) === ")" ? i + 1 : i;
+      } else if (i >= n || s.charAt(i) !== "(") {
+        if (kw !== "switch") return null;
+      } else {
+        i = this.group(i + 1, ")", owner, depth);
+      }
+      i = this.space(i, true);
+      if (i < n && s.charAt(i) === "{") i = kw === "switch" ? this.switchBody(i + 1, owner, depth) : this.block(i, owner, depth);
+      if (kw === "if" || kw === "elseif") {
+        j = this.space(i, true);
+        m = at(ELSE, s, j);
+        if (m) { k = this.keyword(m.g[1].toLowerCase(), m.end, close, owner, depth); return k || j; }
+      }
+      return i;
+    }
+    if (kw === "do") {
+      if (nxt !== "{") return null;
+      i = this.block(j, owner, depth);
+      j = this.space(i, true);
+      m = at(WHILE, s, j);
+      return m ? this.keyword(m.g[1].toLowerCase(), m.end, close, owner, depth) : i;
+    }
+    if (kw === "try" || kw === "catch") {
+      i = j;
+      while (kw === "catch" && i < n && inSet(s.charAt(i), "[,")) {
+        if (s.charAt(i) === ",") { i = this.space(i + 1, true); continue; }
+        i = this.brackets(i, owner, depth);
+        i = this.space(i, true);
+      }
+      if (i >= n || s.charAt(i) !== "{") return null;
+      i = this.block(i, owner, depth);
+      j = this.space(i, true);
+      m = at(CATCH, s, j);
+      if (m) { k = this.keyword(m.g[1].toLowerCase(), m.end, close, owner, depth); return k || j; }
+      return i;
+    }
+    if (["function", "filter", "workflow", "configuration", "class", "enum"].indexOf(kw) >= 0) {
+      i = this.space(i);
+      m = at(FUNC_NAME, s, i);
+      if (!m) return null;
+      i = this.space(m.end, true);
+      if (kw === "class" && i < n && s.charAt(i) === ":") { m = at(CLASS_BASE, s, i); i = m ? m.end : i + 1; }
+      if (i < n && s.charAt(i) === "(") i = this.space(this.group(i + 1, ")", owner, depth), true);
+      return i < n && s.charAt(i) === "{" ? this.block(i, kw === "function" || kw === "filter" ? "function" : owner, depth) : i;
+    }
+    if (kw === "param") return nxt === "(" ? this.group(j + 1, ")", owner, depth) : null;
+    if (kw === "trap") {
+      if (nxt === "[") j = this.space(this.brackets(j, owner, depth), true);
+      return j < n && s.charAt(j) === "{" ? this.block(j, owner, depth) : null;
+    }
+    if (["return", "throw", "exit", "break", "continue"].indexOf(kw) >= 0) {
+      i = this.space(i);
+      if (kw === "break" || kw === "continue") {
+        m = at(WORD, s, i);
+        return m && i < n && !inSet(s.charAt(i), "\r\n;)}") ? m.end : i;
+      }
+      if (i < n && !inSet(s.charAt(i), "\r\n;)}")) return this.pipeline(i, close, owner, depth);
+      return i;
+    }
+    if (kw === "using") {
+      while (i < n && !inSet(s.charAt(i), "\r\n;")) i += 1;
+      return i;
+    }
+    return null;
+  };
+
+  R.switchBody = function (i, owner, depth) {
+    var s = this.s, n = this.n;
+    if (!this.enter()) return n;
+    try {
+      for (;;) {
+        i = this.space(i, true);
+        while (i < n && s.charAt(i) === ";") i = this.space(i + 1, true);
+        if (i >= n) return n;
+        if (s.charAt(i) === "}") return i + 1;
+        if (s.charAt(i) === "{") i = this.block(i, owner, depth);
+        else if (s.charAt(i) === "(") i = this.group(i + 1, ")", owner, depth);
+        else { var j = this.element(i, owner, depth)[1]; i = j > i ? j : i + 1; }
+        i = this.space(i, true);
+        if (i < n && s.charAt(i) === "{") i = this.block(i, "switch", depth);
+      }
+    } finally { this.nest -= 1; }
+  };
+
+  R.enter = function () {
+    this.nest += 1;
+    if (this.nest > MAX_NEST) { this.tooDeep = true; this.nest -= 1; return false; }
+    return true;
+  };
+  R.group = function (i, close, owner, depth) {
+    if (!this.enter()) return this.n;
+    try { return this.statements(i, close, owner, depth + 1); } finally { this.nest -= 1; }
+  };
+  R.block = function (i, owner, depth) { return this.group(i + 1, "}", owner, depth); };
+
+  R.hashtable = function (i, owner, depth) {
+    var s = this.s, n = this.n, m;
+    if (!this.enter()) return n;
+    try {
+      for (;;) {
+        i = this.space(i, true);
+        while (i < n && s.charAt(i) === ";") i = this.space(i + 1, true);
+        if (i >= n) return n;
+        if (s.charAt(i) === "}") return i + 1;
+        if (inSet(s.charAt(i), SQ)) i = this.squote(i)[1];
+        else if (inSet(s.charAt(i), DQ)) i = this.dquote(i, owner, depth)[1];
+        else if (s.charAt(i) === "(") i = this.group(i + 1, ")", owner, depth);
+        else { m = at(TABLE_KEY, s, i); i = m ? m.end : i + 1; }
+        i = this.space(i);
+        if (i < n && s.charAt(i) === "=") i = this.statement(this.space(i + 1, true), "}", owner, depth + 1);
+        else if (i < n && !inSet(s.charAt(i), "}\r\n;")) i += 1;
+      }
+    } finally { this.nest -= 1; }
+  };
+
+  R.brackets = function (i, owner, depth) {
+    var s = this.s, n = this.n, level = 0;
+    while (i < n) {
+      var c = s.charAt(i);
+      if (c === "[") level += 1;
+      else if (c === "]") { level -= 1; if (level === 0) return i + 1; }
+      else if (c === "(") { i = this.group(i + 1, ")", owner, depth); continue; }
+      else if (inSet(c, SQ)) { i = this.squote(i)[1]; continue; }
+      else if (inSet(c, DQ)) { i = this.dquote(i, owner, depth)[1]; continue; }
+      else if (c === "\r" || c === "\n") return i;
+      i += 1;
+    }
+    return n;
+  };
+
+  R.squote = function (i) {
+    var s = this.s, n = this.n, out = "", j = i + 1;
+    while (j < n) {
+      var c = s.charAt(j);
+      if (inSet(c, SQ)) {
+        if (j + 1 < n && inSet(s.charAt(j + 1), SQ)) { out += "'"; j += 2; continue; }
+        return [out, j + 1];
+      }
+      out += c; j += 1;
+    }
+    return [out, n];
+  };
+
+  R.dquote = function (i, owner, depth) {
+    var s = this.s, n = this.n, out = "", j = i + 1, dynamic = false, m, k;
+    if (!this.enter()) return ["", n, true];
+    try {
+      while (j < n) {
+        var c = s.charAt(j);
+        if (c === "`" && j + 1 < n) { out += esc(s.charAt(j + 1)); j += 2; continue; }
+        if (inSet(c, DQ)) {
+          if (j + 1 < n && inSet(s.charAt(j + 1), DQ)) { out += "\""; j += 2; continue; }
+          return [out, j + 1, dynamic];
+        }
+        if (c === "$" && j + 1 < n && s.charAt(j + 1) === "(") { k = this.group(j + 2, ")", owner, depth); out += s.slice(j, k); j = k; dynamic = true; continue; }
+        if (c === "$") { m = at(VAR, s, j); if (m) { out += m.text; j = m.end; dynamic = true; continue; } }
+        out += c; j += 1;
+      }
+      return [out, n, dynamic];
+    } finally { this.nest -= 1; }
+  };
+
+  R.herestring = function (i, owner, depth) {
+    var s = this.s, n = this.n, quote = s.charAt(i + 1);
+    var m = at(HERE_START, s, i + 2);
+    if (!m) return null;
+    var body = m.end;
+    var close = inSet(quote, SQ) ? SQ : DQ;
+    var endRe = new RegExp("\\r?\\n[" + close.replace(/[\\\]\[^-]/g, "\\$&") + "]@", "g");
+    endRe.lastIndex = body - 1;
+    var e = endRe.exec(s);
+    var stop = e ? e.index : n, after = e ? e.index + e[0].length : n;
+    if (inSet(quote, SQ)) return [s.slice(body, stop), after, false];
+    var out = "", j = body, dynamic = false, k, mv;
+    while (j < stop) {
+      var c = s.charAt(j);
+      if (c === "`" && j + 1 < stop) { out += esc(s.charAt(j + 1)); j += 2; continue; }
+      if (c === "$" && j + 1 < stop && s.charAt(j + 1) === "(") { k = Math.min(this.group(j + 2, ")", owner, depth), stop); out += s.slice(j, k); j = k; dynamic = true; continue; }
+      if (c === "$") { mv = at(VAR, s, j); if (mv && mv.end <= stop) { out += mv.text; j = mv.end; dynamic = true; continue; } }
+      out += c; j += 1;
+    }
+    return [out, after, dynamic];
+  };
+
+  R.members = function (i, owner, depth, target, statics) {
+    var s = this.s, n = this.n;
+    while (i < n) {
+      var m = at(MEMBER, s, i);
+      if (m) {
+        var j = m.end;
+        if (j < n && s.charAt(j) === "(") {
+          var k = this.group(j + 1, ")", owner, depth);
+          this.calls.push({ target: target, method: m.g[2], args: callArgs(s.slice(j + 1, k - 1)), start: i });
+          j = k;
+        }
+        target = target + s.slice(i, j); i = j;
+        continue;
+      }
+      if (i < n && s.charAt(i) === "[") { i = this.brackets(i, owner, depth); continue; }
+      break;
+    }
+    return i;
+  };
+
+  R.pipeline = function (i, close, owner, depth) {
+    var s = this.s, n = this.n, pipe = this.pipes, index = 0;
+    this.pipes += 1;
+    for (;;) {
+      i = this.space(i);
+      if (i >= n) return n;
+      var j = this.pipelineElement(i, close, owner, depth, pipe, index);
+      i = this.space(j > i ? j : i + 1);
+      if (i >= n) return n;
+      var c = s.charAt(i);
+      if (c === "|" && !s.startsWith("||", i)) { i = this.space(i + 1, true); index += 1; continue; }
+      if (s.startsWith("&&", i) || s.startsWith("||", i)) { i = this.space(i + 2, true); pipe = this.pipes; index = 0; this.pipes += 1; continue; }
+      if (c === "&") return i + 1;
+      return i;
+    }
+  };
+
+  R.pipelineElement = function (i, close, owner, depth, pipe, index) {
+    var s = this.s, n = this.n, c = s.charAt(i);
+    if (c === "&" && !s.startsWith("&&", i)) return this.command(this.space(i + 1), owner, depth, pipe, index, "&", i);
+    if (c === "." && i + 1 < n && (isSpace(s.charAt(i + 1)) || inSet(s.charAt(i + 1), SQ + DQ + "$({"))) return this.command(this.space(i + 1), owner, depth, pipe, index, ".", i);
+    var nxt = i + 1 < n ? s.charAt(i + 1) : "";
+    if ((inSet(c, "$@([{,!+" + SQ + DQ) || isDigit(c) || (c === "." && isDigit(nxt)) || (inSet(c, DASHES) && !isSpace(nxt) && nxt !== ""))
+        && !(isDigit(c) && at(NUM_WORD, s, i) && !at(NUMBER, s, i))) {
+      return this.expression(i, close, owner, depth);
+    }
+    return this.command(i, owner, depth, pipe, index, "", i);
+  };
+
+  R.expression = function (i, close, owner, depth) {
+    var s = this.s, n = this.n, start = i, m, g, b, got;
+    while (i < n) {
+      var c = s.charAt(i);
+      if (c === "`" && i + 1 < n && inSet(s.charAt(i + 1), "\r\n")) { i = this.space(i); continue; }
+      if (c === "\r" || c === "\n") return i;
+      if (isSpace(c)) { i += 1; continue; }
+      if (c === "#" && (i === start || isSpace(s.charAt(i - 1)))) return this.space(i);
+      if (c === "<" && s.startsWith("<#", i)) { i = this.space(i); continue; }
+      if (inSet(c, ";)}|&")) return i;
+      if (inSet(c, SQ)) { i = this.squote(i)[1]; continue; }
+      if (inSet(c, DQ)) { i = this.dquote(i, owner, depth)[1]; continue; }
+      if (c === "@" && i + 1 < n && inSet(s.charAt(i + 1), SQ + DQ)) { got = this.herestring(i, owner, depth); if (got) { i = got[1]; continue; } }
+      if (c === "$" && i + 1 < n && s.charAt(i + 1) === "(") { i = this.members(this.group(i + 2, ")", owner, depth), owner, depth, "$()"); continue; }
+      if (c === "@" && i + 1 < n && s.charAt(i + 1) === "(") { i = this.members(this.group(i + 2, ")", owner, depth), owner, depth, "@()"); continue; }
+      if (c === "@" && i + 1 < n && s.charAt(i + 1) === "{") { i = this.hashtable(i + 2, owner, depth); continue; }
+      if (c === "(") { g = i; i = this.group(i + 1, ")", owner, depth); i = this.members(i, owner, depth, s.slice(g, i)); continue; }
+      if (c === "{") { i = this.block(i, owner, depth); continue; }
+      if (c === "[") { b = i; i = this.brackets(i, owner, depth); if (s.startsWith("::", i)) i = this.members(i, owner, depth, s.slice(b, i), true); continue; }
+      if (c === "]") { i += 1; continue; }
+      if (c === "$") { m = at(VAR, s, i); if (m) { i = this.members(m.end, owner, depth, m.text); continue; } }
+      if (c === "=" && !s.startsWith("==", i) && (i === 0 || !inSet(s.charAt(i - 1), "=!<>"))) {
+        var target = strip(s.slice(start, i).replace(/[ \t+\-*\/%?]+$/, ""));
+        var j = this.space(i + 1, true);
+        var lit = literalAssignment(s, j);
+        var mv = ASSIGN_TARGET.exec(target);
+        if (mv && lit !== null) this.assigned[(mv[1] !== undefined ? mv[1] : mv[2]).toLowerCase()] = lit;
+        return j < n && !inSet(s.charAt(j), "\r\n;)}") ? this.statement(j, close, owner, depth) : j;
+      }
+      i += 1;
+    }
+    return i;
+  };
+
+  R.command = function (i, owner, depth, pipe, index, invocation, start) {
+    var s = this.s, n = this.n, m, k, arg, pname, end;
+    if (i >= n) { this.commands.push(this.makeCommand(null, [], [], invocation, pipe, index, depth, owner, start, i)); return i; }
+    var r = this.element(i, owner, depth, true), name = r[0];
+    i = r[1];
+    var elements = [], redirects = [];
+    for (;;) {
+      i = this.space(i);
+      if (i >= n) break;
+      var c = s.charAt(i);
+      if (inSet(c, "\r\n;)}|") || c === "&") break;
+      m = inSet(c, ">123456*") ? at(REDIRECT, s, i) : null;
+      if (c === "<" && !s.startsWith("<#", i)) m = { text: "<", end: i + 1 };
+      if (m && (inSet(c, "<>") || (i + 1 < n && s.charAt(i + 1) === ">") || (inSet(c, "123456*") && s.slice(i + 1, i + 2) === ">"))) {
+        var op = m.text, target = null;
+        i = m.end;
+        if (!/&[12]$/.test(op)) {
+          i = this.space(i);
+          if (i < n && !inSet(s.charAt(i), "\r\n;)}|&")) { r = this.element(i, owner, depth); target = r[0]; i = r[1]; }
+        }
+        redirects.push([op, target]);
+        continue;
+      }
+      if (s.startsWith("--%", i) && (i + 3 >= n || isSpace(s.charAt(i + 3)))) {
+        elements.push(el("word", "--%", i, i + 3, "--%"));
+        var j = i + 3;
+        while (j < n && inSet(s.charAt(j), " \t")) j += 1;
+        k = j;
+        while (k < n && !inSet(s.charAt(k), "|\r\n")) k += 1;
+        if (k > j) elements.push(el("verbatim", s.slice(j, k), j, k, s.slice(j, k)));
+        i = k;
+        continue;
+      }
+      if (inSet(c, DASHES) && i + 1 < n && (isAlpha(s.charAt(i + 1)) || inSet(s.charAt(i + 1), "_?"))) {
+        m = at(PARAM_NAME, s, i + 1);
+        pname = m ? m.text : "";
+        end = i + 1 + pname.length;
+        if (end < n && s.charAt(end) === ":") {
+          if (end + 1 < n && !isSpace(s.charAt(end + 1))) { r = this.element(end + 1, owner, depth); arg = r[0]; k = r[1]; }
+          else {
+            k = this.space(end + 1);
+            if (k < n && !inSet(s.charAt(k), "\r\n;)}|&")) { r = this.element(k, owner, depth); arg = r[0]; k = r[1]; }
+            else { arg = null; k = end + 1; }
+          }
+          elements.push(el("param", s.slice(i, k), i, k, null, { param: pname.toLowerCase(), arg: arg }));
+          i = k;
+          continue;
+        }
+        elements.push(el("param", s.slice(i, end), i, end, null, { param: pname.toLowerCase(), arg: null }));
+        i = end;
+        continue;
+      }
+      r = this.element(i, owner, depth);
+      elements.push(r[0]);
+      i = r[1] > i ? r[1] : i + 1;
+    }
+    this.commands.push(this.makeCommand(name, elements, redirects, invocation, pipe, index, depth, owner, start, i));
+    return i;
+  };
+
+  R.makeCommand = function (nameEl, elements, redirects, invocation, pipe, index, depth, owner, start, end) {
+    var name = null, resolved = null, escaped = false, built = false;
+    if (nameEl) {
+      if ((nameEl.kind === "word" || nameEl.kind === "string") && nameEl.constant) {
+        name = resolved = nameEl.value;
+        escaped = !!nameEl.escaped;
+      } else if (nameEl.kind === "expr" && nameEl.folded !== null && nameEl.folded !== undefined) {
+        resolved = nameEl.folded; built = true;
+      } else if (nameEl.kind === "var") {
+        var key = nameEl.text.replace(/^\$+/, "").replace(/^[{}]+|[{}]+$/g, "").toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(this.assigned, key)) { resolved = this.assigned[key]; built = true; }
+      } else if (nameEl.kind === "word" && nameEl.value) {
+        resolved = nameEl.value;
+      }
+    }
+    return { name: name, resolved: resolved, escaped: escaped, built: built, head: nameEl, elements: elements, redirects: redirects,
+      invocation: invocation, pipe: pipe, index: index, depth: depth, owner: owner, start: start, end: end };
+  };
+
+  R.element = function (i, owner, depth, head) {
+    var s = this.s, n = this.n, start = i;
+    var r = this.piece(i, owner, depth, !!head), first = r[0];
+    i = r[1];
+    var parts = [first];
+    while (i < n && s.charAt(i) === "," && !head) {
+      var j = this.space(i + 1, true);
+      if (j >= n || inSet(s.charAt(j), "\r\n;)}|&")) { i = j; break; }
+      r = this.piece(j, owner, depth, false);
+      parts.push(r[0]); i = r[1];
+    }
+    if (parts.length === 1) return [first, i];
+    var values = parts.map(function (p) { return p.constant ? p.value : p.text; });
+    return [el("array", s.slice(start, i), start, i, values.map(function (v) { return v || ""; }).join(","),
+      { parts: parts, constant: parts.every(function (p) { return !!p.constant; }) }), i];
+  };
+
+  R.piece = function (i, owner, depth, head) {
+    var s = this.s, n = this.n, start = i, c = s.charAt(i), j, m, got, v;
+    if (c === "{") { j = this.block(i, (head ? owner : "") || "{}", depth); return [el("block", s.slice(i, j), i, j), j]; }
+    if (c === "(" || (inSet(c, "$@") && i + 1 < n && s.charAt(i + 1) === "(")) {
+      j = this.group(i + (c === "(" ? 1 : 2), ")", owner, depth);
+      var folded = c === "(" ? fold(s.slice(i, j)) : null;
+      j = this.members(j, owner, depth, s.slice(i, j));
+      return [el("expr", s.slice(i, j), i, j, folded, { folded: folded, constant: false }), j];
+    }
+    if (c === "@" && i + 1 < n && s.charAt(i + 1) === "{") { j = this.hashtable(i + 2, owner, depth); return [el("expr", s.slice(i, j), i, j), j]; }
+    if (c === "@" && i + 1 < n && inSet(s.charAt(i + 1), SQ + DQ)) {
+      got = this.herestring(i, owner, depth);
+      if (got) return [el("string", s.slice(i, got[1]), i, got[1], got[0], { constant: !got[2] }), got[1]];
+    }
+    if (c === "@" && i + 1 < n && (isAlnum(s.charAt(i + 1)) || s.charAt(i + 1) === "_")) {
+      m = at(SPLAT, s, i);
+      return [el("splat", m.text, i, m.end), m.end];
+    }
+    if (c === "$" && !head && (m = at(VAR, s, i))) {
+      j = m.end;
+      if (!(j < n && !(isSpace(s.charAt(j)) || inSet(s.charAt(j), ";|&(){},.[") || s.charAt(j) === ":"))) {
+        j = this.members(j, owner, depth, m.text);
+        return [el("var", s.slice(i, j), i, j, s.slice(i, j)), j];
+      }
+    }
+    if (c === "$" && head && (m = at(VAR, s, i))) {
+      j = this.members(m.end, owner, depth, m.text);
+      if (j >= n || isSpace(s.charAt(j)) || inSet(s.charAt(j), ";|&)}")) return [el("var", s.slice(i, j), i, j, s.slice(i, j)), j];
+    }
+    var out = "", dynamic = false, escaped = false, quoted = false, r;
+    while (i < n) {
+      c = s.charAt(i);
+      if (inSet(c, SQ)) { r = this.squote(i); out += r[0]; i = r[1]; quoted = true; continue; }
+      if (inSet(c, DQ)) { r = this.dquote(i, owner, depth); out += r[0]; i = r[1]; dynamic = dynamic || r[2]; quoted = true; continue; }
+      if (c === "$" && i + 1 < n && s.charAt(i + 1) === "(") { j = this.group(i + 2, ")", owner, depth); out += s.slice(i, j); i = j; dynamic = true; continue; }
+      if (c === "$") { m = at(VAR, s, i); if (m) { out += m.text; i = m.end; dynamic = true; continue; } }
+      if (c === "`") {
+        if (i + 1 < n && inSet(s.charAt(i + 1), "\r\n")) break;
+        if (i + 1 < n) { out += esc(s.charAt(i + 1)); i += 2; escaped = true; continue; }
+      }
+      if (isSpace(c) || inSet(c, ";|&(){}") || (c === "," && !head)) break;
+      if (c === ">" || (c === "<" && !s.startsWith("<#", i))) break;
+      out += c; i += 1;
+    }
+    if (i === start) return [el("word", s.slice(i, i + 1), i, i + 1, s.slice(i, i + 1), { constant: true }), i + 1];
+    var kind = quoted && inSet(s.charAt(start), SQ + DQ) && !dynamic ? "string" : "word";
+    return [el(kind, s.slice(start, i), start, i, out, { constant: !dynamic, escaped: escaped && !quoted }), i];
+  };
+
+  /* ------------------------------------------------------------------ literals */
+
+  function callArgs(text) {
+    var out = [], depth = 0, cur = "", q = "";
+    if (text.length > 4000) return [];
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charAt(i);
+      if (q) { cur += c; if (inSet(c, q === "'" ? SQ : DQ)) q = ""; continue; }
+      if (inSet(c, SQ + DQ)) { q = inSet(c, SQ) ? "'" : "\""; cur += c; continue; }
+      if (inSet(c, "([{")) depth += 1;
+      else if (inSet(c, ")]}")) depth -= 1;
+      if (c === "," && depth === 0) { out.push(strip(cur)); cur = ""; continue; }
+      cur += c;
+    }
+    if (strip(cur)) out.push(strip(cur));
+    return out.map(function (a) { var l = literal(a); return l !== null ? l : a; });
+  }
+
+  function literal(text) {
+    var t = strip(text);
+    if (t.length >= 2 && inSet(t.charAt(0), SQ) && inSet(t.charAt(t.length - 1), SQ)) {
+      var inner = t.slice(1, -1);
+      return LONE_SQ.test(inner) ? null : inner.replace(DOUBLE_SQ, "'");
+    }
+    if (t.length >= 2 && inSet(t.charAt(0), DQ) && inSet(t.charAt(t.length - 1), DQ) && t.slice(1, -1).indexOf("$") < 0) return unescape(t.slice(1, -1));
+    return null;
+  }
+
+  function fold(text) {
+    var t = strip(text);
+    if (t.length > 2000 || !(t.charAt(0) === "(" && t.charAt(t.length - 1) === ")")) return null;
+    var inner = t.slice(1, -1), parts = [], cur = "", q = "";
+    for (var i = 0; i < inner.length; i++) {
+      var c = inner.charAt(i);
+      if (q) { cur += c; if (c === q || (q === "'" && inSet(c, SQ)) || (q === "\"" && inSet(c, DQ))) q = ""; continue; }
+      if (inSet(c, SQ + DQ)) { q = inSet(c, SQ) ? "'" : "\""; cur += c; continue; }
+      if (c === "+") { parts.push(cur); cur = ""; continue; }
+      cur += c;
+    }
+    parts.push(cur);
+    var values = parts.map(literal);
+    return values.every(function (v) { return v !== null; }) ? values.join("") : null;
+  }
+
+  function literalAssignment(s, i) {
+    var end = Math.min(s.length, i + 1001);
+    var m = /^[^\r\n;|]*/.exec(s.slice(i, end));
+    if (i + m[0].length === end && end < s.length) return null;
+    var rest = strip(m[0]);
+    return rest ? fold("(" + rest + ")") : null;
+  }
+
+  /* ------------------------------------------------------------------ from commands to what the checks read */
+
+  function canonical(name) {
+    var low = name.toLowerCase();
+    low = low.split("\\").pop().split("/").pop();
+    return Object.prototype.hasOwnProperty.call(ALIASES, low) ? ALIASES[low] : low;
+  }
+
+  function value(e) {
+    if (e === null || e === undefined) return "";
+    var v;
+    if (e.kind === "param") v = "-" + e.param + (e.arg !== null && e.arg !== undefined ? ":" + value(e.arg) : "");
+    else if (e.kind === "expr") v = e.text.charAt(0) === "$" || e.text.charAt(0) === "@" ? e.text : "$" + e.text;
+    else {
+      v = e.value !== null && e.value !== undefined ? e.value : e.text;
+      if (v !== "" && DASHES.slice(1).indexOf(v.charAt(0)) >= 0) v = "-" + v.slice(1);
+    }
+    return v.replace(ENV_REF, "$$$1");
+  }
+  function isEl(v) { return v !== null && typeof v === "object"; }
+  function split(e) {
+    if (!isEl(e)) return [];
+    if (e.kind === "array") return e.parts.map(value);
+    return [value(e)];
+  }
+  function paths(bound) {
+    var out = [];
+    for (var a = 1; a < arguments.length; a++) split(isEl(bound[arguments[a]]) ? bound[arguments[a]] : null).forEach(function (v) { out.push(v.replace(/\\/g, "/")); });
+    return out;
+  }
+
+  function bind(cmd, spec) {
+    var positional = spec[0], switches = spec[1], valued = spec[2], aliases = spec[3];
+    var names = [];
+    positional.concat(switches, valued).forEach(function (x) { if (names.indexOf(x) < 0) names.push(x); });
+    var bound = {}, loose = [], els = cmd.elements, k = 0;
+    while (k < els.length) {
+      var e = els[k];
+      if (e.kind === "param") {
+        var p = e.param.replace(new RegExp("^[" + DASHES + "]+"), ""), hit = null;
+        if (p) {
+          hit = Object.prototype.hasOwnProperty.call(aliases, p) && aliases[p] ? aliases[p] : null;
+          if (!hit) hit = names.indexOf(p) >= 0 ? p : null;
+          if (!hit) for (var x = 0; x < names.length; x++) if (names[x].indexOf(p) === 0) { hit = names[x]; break; }
+        }
+        if (hit === null) { loose.push(e); k += 1; continue; }
+        if (switches.indexOf(hit) >= 0) bound[hit] = !(e.arg !== null && e.arg !== undefined && /^(?:\$false|0)$/i.test(strip(e.arg.text)));
+        else if (e.arg !== null && e.arg !== undefined) bound[hit] = e.arg;
+        else if (k + 1 < els.length && els[k + 1].kind !== "param") { bound[hit] = els[k + 1]; k += 1; }
+        else bound[hit] = null;
+        k += 1;
+        continue;
+      }
+      loose.push(e);
+      k += 1;
+    }
+    var rest = loose.filter(function (e2) { return e2.kind !== "param"; });
+    positional.forEach(function (p2) { if (!Object.prototype.hasOwnProperty.call(bound, p2) && rest.length) bound[p2] = rest.shift(); });
+    return [bound, rest];
+  }
+
+  function decode(blob) {
+    var b = blob.replace(/^['"]+|['"]+$/g, "").replace(new RegExp("[" + SP + "]+", "gu"), "");
+    var padded = b + "====".slice(0, (4 - b.length % 4) % 4);
+    if (padded.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(padded)) return null;
+    var A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", bytes = [], bits = 0, acc = 0;
+    for (var i = 0; i < padded.length; i++) {
+      var c = padded.charAt(i);
+      if (c === "=") break;
+      acc = (acc << 6) | A.indexOf(c); bits += 6;
+      if (bits >= 8) { bits -= 8; bytes.push((acc >> bits) & 255); }
+    }
+    if (bytes.length % 2) return null;
+    var out = "";
+    for (var j = 0; j < bytes.length; j += 2) {
+      var u = bytes[j] | (bytes[j + 1] << 8);
+      if (u >= 0xd800 && u <= 0xdbff) {
+        if (j + 3 >= bytes.length) return null;
+        var lo = bytes[j + 2] | (bytes[j + 3] << 8);
+        if (lo < 0xdc00 || lo > 0xdfff) return null;
+        out += String.fromCharCode(u, lo); j += 2; continue;
+      }
+      if (u >= 0xdc00 && u <= 0xdfff) return null;
+      out += String.fromCharCode(u);
+    }
+    return out;
+  }
+
+  function innerOfShell(args) {
+    var k = 0;
+    while (k < args.length) {
+      var a = args[k];
+      if (a !== "" && !inSet(a.charAt(0), DASHES + "/")) return a.toLowerCase().slice(-4) === ".ps1" ? [null, false] : [args.slice(k).join(" "), false];
+      var flag = a.replace(new RegExp("^[" + DASHES + "/]+"), "").toLowerCase();
+      if (flag && "command".indexOf(flag) === 0) {
+        var rest = args.slice(k + 1).join(" ");
+        return [strip(rest) !== "" && strip(rest) !== "-" ? rest : null, false];
+      }
+      if (flag && (flag === "e" || flag === "ec" || (flag.length >= 2 && "encodedcommand".indexOf(flag) === 0))) return [k + 1 < args.length ? decode(args[k + 1]) : null, true];
+      if (flag && "file".indexOf(flag) === 0) return [null, false];
+      if (flag && SHELL_VALUE_OPTIONS.some(function (o) { return o.indexOf(flag) === 0; }) && flag !== "e" && flag !== "ec") { k += 2; continue; }
+      k += 1;
+    }
+    return [null, false];
+  }
+
+  function Reading() { this.segments = []; this.lines = []; this.findings = []; this.decoded = 0; }
+  Reading.prototype.text = function () { return this.lines.join("\n"); };
+  Reading.prototype.addFinding = function (rule, verdict, message) {
+    if (!this.findings.some(function (f) { return f.rule === rule && f.message === message; })) this.findings.push({ rule: rule, verdict: verdict, message: message });
+  };
+
+  function read(text, bash, normalize, depth, reading) {
+    var out = reading || new Reading();
+    var r = new Reader(text);
+    var commands = r.read();
+    depth = depth || 0;
+    if (r.long || r.tooDeep) out.addFinding("VFY-PS-004", "ask", "PowerShell too long or too deeply nested for Verfy to read all of it.");
+    var pipes = {};
+    commands.forEach(function (c) { (pipes[c.pipe] = pipes[c.pipe] || []).push(c); });
+    commands.forEach(function (c) { translate(c, pipes[c.pipe] || [], out, bash, normalize, depth); });
+    r.calls.forEach(function (m) { member(m, out, normalize, depth); });
+    var dm;
+    DRIVE_VAR.lastIndex = 0;
+    while ((dm = DRIVE_VAR.exec(text)) !== null) seg(["cat", "--", dm[1]], out, normalize, depth + 1);
+    return out;
+  }
+
+  function seg(argv, out, normalize, depth, pipe, redirects, xargs, sudo) {
+    redirects = redirects || [];
+    var outs = redirects.filter(function (r) { return r[1] !== null && r[0].indexOf(">") >= 0 && ["$null", "nul"].indexOf(value(r[1]).toLowerCase()) < 0; }).map(function (r) { return value(r[1]); });
+    var ins = redirects.filter(function (r) { return r[1] !== null && r[0] === "<"; }).map(function (r) { return value(r[1]); });
+    var raw = { argv: (sudo ? ["sudo"] : []).concat(argv), out: outs, inp: ins, pipe: 1000 + (pipe || 0) };
+    var sg = normalize ? normalize(raw) : { name: argv.length ? argv[0] : "", args: argv.slice(1), out: outs, inp: ins, pipe: raw.pipe, sudo: !!sudo, xargs: false };
+    sg.xargs = !!sg.xargs || !!xargs;
+    sg.depth = depth;
+    out.segments.push(sg);
+    out.lines.push(raw.argv.map(function (x) { return x && PLAIN_ARG.test(x) ? x : "'" + x.replace(/'/g, "''") + "'"; }).join(" "));
+  }
+
+  function fromPipeline(cmd) { return cmd.index > 0 || ["foreach-object", "where-object", "%", "?", "foreach"].indexOf(cmd.owner) >= 0; }
+  function usesItem(values) { return values.some(function (v) { return /^\$(?:_|psitem)\b/i.test(v); }); }
+  function shortText(text) { text = splitWs(text).join(" "); return text.length <= 60 ? text : text.slice(0, 57) + "..."; }
+
+  function unc(list, out, normalize, depth) {
+    list.forEach(function (p) {
+      var m = UNC.exec(p);
+      if (m) seg(["curl", "smb://" + m[1] + "/" + p.slice(m[0].length).replace(/\\/g, "/")], out, normalize, depth);
+    });
+  }
+
+  var PASS_THROUGH = ["foreach-object", "where-object", "invoke-command", "start-job", "start-threadjob", "write-output", "write-host", "out-null",
+    "select-object", "sort-object", "measure-object", "format-table", "format-list", "out-string", "test-path", "join-path",
+    "split-path", "resolve-path", "get-location", "get-command", "get-process", "get-date", "write-error", "write-verbose"];
+
+  function translate(c, pipe, out, bash, normalize, depth) {
+    var name = c.resolved, d = depth + c.depth, argv, src, p;
+    if (c.head !== null && c.head.kind === "block") return;
+    if (name === null) {
+      if (c.invocation || (c.head !== null && ["var", "expr", "splat"].indexOf(c.head.kind) >= 0)) {
+        out.addFinding("VFY-PS-001", "ask", "Runs a command whose name PowerShell puts together while it runs (`" + shortText(c.head ? c.head.text : "") + "`), so Verfy cannot tell which command it is.");
+      }
+      return;
+    }
+    if (c.escaped || c.built) out.addFinding("VFY-PS-002", "ask", "Writes the command name `" + shortText(name) + "` in pieces or with escape characters, a way to hide which command runs.");
+    var cmdlet = canonical(name), els = c.elements, texts = els.map(value);
+    if ((cmdlet === "curl" || cmdlet === "wget") && els.some(function (e) { return e.kind === "param" && (["uri", "infile", "outfile", "body", "method", "headers", "usebasicparsing"].indexOf(e.param) >= 0 || "uri".indexOf(e.param) === 0); })) cmdlet = "invoke-webrequest";
+    var spec = Object.prototype.hasOwnProperty.call(CMDLETS, cmdlet) ? CMDLETS[cmdlet] : null;
+    var b = spec ? bind(c, spec) : [{}, []], bound = b[0], rest = b[1];
+    var redirects = c.redirects, pipeId = c.pipe, piped = fromPipeline(c);
+    var splat = null;
+    for (var x = 0; x < els.length; x++) if (els[x].kind === "splat") { splat = els[x].text; break; }
+    if (spec && splat && cmdlet !== "foreach-object") out.addFinding("VFY-PS-005", "ask", "Passes " + name + "'s parameters from a table (" + splat + "), so Verfy cannot see what it is told to do.");
+    if (spec) unc(paths(bound, "path", "literalpath", "destination", "filepath", "infile", "outfile").concat(redirects.filter(function (r) { return r[1] !== null; }).map(function (r) { return value(r[1]).replace(/\\/g, "/"); })), out, normalize, d);
+
+    if (cmdlet === "remove-item") {
+      p = paths(bound, "path", "literalpath");
+      var recurse = !!bound.recurse || texts.some(function (t) { return t.toLowerCase() === "/s" || t.toLowerCase() === "-s"; });
+      argv = ["rm"].concat(recurse ? ["-r"] : [], bound.force ? ["-f"] : [], ["--"], p);
+      seg(argv, out, normalize, d, pipeId, redirects, (!p.length && piped) || (usesItem(p) && piped));
+      return;
+    }
+    if (cmdlet === "copy-item" || cmdlet === "move-item") {
+      src = paths(bound, "path", "literalpath");
+      var dst = paths(bound, "destination");
+      if (!dst.length) dst = ["."];
+      seg([cmdlet === "copy-item" ? "cp" : "mv"].concat(bound.recurse ? ["-r"] : [], ["--"], src, [dst[dst.length - 1]]), out, normalize, d, pipeId, redirects, !src.length && piped);
+      return;
+    }
+    if (cmdlet === "rename-item") {
+      src = paths(bound, "path", "literalpath");
+      var nw = paths(bound, "newname");
+      if (src.length && nw.length) {
+        var base = src[0].split(/[\\/]/);
+        var target = /[\\/]/.test(nw[0]) ? nw[0] : base.length > 1 ? base.slice(0, -1).concat([nw[0]]).join("/") : nw[0];
+        seg(["mv", "--", src[0], target], out, normalize, d, pipeId, redirects);
+      }
+      return;
+    }
+    if (cmdlet === "get-content") { seg(["cat", "--"].concat(paths(bound, "path", "literalpath")), out, normalize, d, pipeId, redirects); return; }
+    if (cmdlet === "select-string") { seg(["grep", "--", "PATTERN"].concat(paths(bound, "path", "literalpath")), out, normalize, d, pipeId, redirects); return; }
+    if (["set-content", "add-content", "clear-content"].indexOf(cmdlet) >= 0) { seg(["tee", "--"].concat(paths(bound, "path", "literalpath")), out, normalize, d, pipeId, redirects); return; }
+    if (cmdlet === "out-file" || cmdlet === "tee-object") { seg(["tee", "--"].concat(paths(bound, "filepath", "literalpath")), out, normalize, d, pipeId, redirects); return; }
+    if (cmdlet === "new-item") {
+      p = paths(bound, "path");
+      var names = paths(bound, "name");
+      if (names.length) p = p.length ? p.map(function (q) { return q + "/" + names[0]; }) : names;
+      var kind = isEl(bound.itemtype) ? (split(bound.itemtype)[0] || "").toLowerCase() : "";
+      if (["symboliclink", "junction", "hardlink"].indexOf(kind) >= 0 && isEl(bound.target)) seg(["ln", "-s", "--"].concat(split(bound.target), p), out, normalize, d, pipeId, redirects);
+      else seg(["touch", "--"].concat(p), out, normalize, d, pipeId, redirects);
+      return;
+    }
+    if (cmdlet === "set-location" || cmdlet === "push-location") { seg(["cd"].concat(paths(bound, "path", "literalpath")), out, normalize, d, pipeId, redirects); return; }
+    if (cmdlet === "get-childitem" || cmdlet === "get-item") {
+      p = paths(bound, "path", "literalpath");
+      if (p.some(function (q) { return /^env:/i.test(q); })) seg(["env"], out, normalize, d, pipeId, redirects);
+      else seg(["ls", "--"].concat(p), out, normalize, d, pipeId, redirects);
+      return;
+    }
+    if (["invoke-webrequest", "invoke-restmethod", "start-bitstransfer"].indexOf(cmdlet) >= 0) {
+      if (cmdlet === "start-bitstransfer") {
+        argv = ["curl"].concat(paths(bound, "source"), bound.destination ? ["-o"].concat(paths(bound, "destination").slice(0, 1)) : []);
+      } else {
+        argv = ["curl"].concat(paths(bound, "uri"));
+        if (bound.method) argv = argv.concat(["-X"], paths(bound, "method").slice(0, 1));
+        if (bound.infile) argv = argv.concat(["-T"], paths(bound, "infile").slice(0, 1));
+        if (bound.outfile) argv = argv.concat(["-o"], paths(bound, "outfile").slice(0, 1));
+        if (isEl(bound.headers)) argv = argv.concat(["-H", value(bound.headers)]);
+        ["body", "form"].forEach(function (key) { if (isEl(bound[key])) { var v = value(bound[key]); argv = argv.concat(["--data", v.charAt(0) === "@" ? v.slice(1) : v]); } });
+        argv = argv.concat(rest.map(value));
+      }
+      seg(argv, out, normalize, d, pipeId, redirects);
+      return;
+    }
+    if (cmdlet === "invoke-expression") {
+      var arg = isEl(bound.command) ? bound.command : null;
+      var lit = arg !== null && arg.constant && (arg.kind === "string" || arg.kind === "word") ? arg.value : null;
+      if (lit !== null && out.decoded < MAX_DECODE) { out.decoded += 1; read(lit, bash, normalize, d + 1, out); }
+      else if (!(piped && pipe.some(function (q) { return q.index < c.index && ["invoke-webrequest", "invoke-restmethod", "curl", "wget"].indexOf(canonical(q.resolved || "")) >= 0; }))) {
+        out.addFinding("VFY-PS-003", "ask", "Runs text as PowerShell code (Invoke-Expression) that is put together while it runs, so Verfy cannot read it first.");
+      }
+      seg(["eval"].concat(texts), out, normalize, d, pipeId, redirects);
+      return;
+    }
+    if (cmdlet === "start-process") {
+      var tgt = paths(bound, "filepath"), args = [], al = bound.argumentlist;
+      if (isEl(al)) args = al.kind === "array" ? split(al) : splitWs(value(al));
+      var runas = isEl(bound.verb) && value(bound.verb).toLowerCase() === "runas";
+      if (tgt.length) native([tgt[0]].concat(args), out, bash, normalize, d, pipeId, redirects, runas, isEl(al) ? al.kind !== "array" : false);
+      return;
+    }
+    if (cmdlet === "new-object") {
+      var tn = paths(bound, "typename").concat(paths(bound, "comobject")).join(" ");
+      if (NETWORK_TYPES.test(tn)) seg(["curl"], out, normalize, d, pipeId, redirects);
+      return;
+    }
+    if (PASS_THROUGH.indexOf(cmdlet) >= 0) { seg([cmdlet].concat(texts), out, normalize, d, pipeId, redirects); return; }
+    native([name].concat(texts), out, bash, normalize, d, pipeId, redirects);
+  }
+
+  function native(argv, out, bash, normalize, depth, pipe, redirects, sudo, quoted) {
+    if (quoted && argv.length === 2) argv = [argv[0]].concat(splitWs(argv[1]));
+    var prog = argv[0].split(/[\\/]/).pop().toLowerCase();
+    if ([".exe", ".cmd", ".bat", ".com"].indexOf(prog.slice(-4)) >= 0) prog = prog.slice(0, -4);
+    if (prog === "sudo" || prog === "gsudo") {
+      if (argv.length > 1) native(argv.slice(1), out, bash, normalize, depth, pipe, redirects, true);
+      return;
+    }
+    var args = argv.slice(1), k, inner;
+    if (SHELLS.indexOf(prog) >= 0) {
+      var io = innerOfShell(args);
+      if (io[1] && io[0] === null) out.addFinding("VFY-SH-031", "ask", "Runs an encoded PowerShell command, which hides what it does.");
+      if (io[0] && out.decoded < MAX_DECODE) { out.decoded += 1; read(io[0], bash, normalize, depth + 1, out); }
+    } else if (prog === "cmd" && bash) {
+      var low = args.map(function (a) { return a.toLowerCase(); });
+      k = null;
+      ["/c", "/k", "/r"].forEach(function (f) { if (k === null && low.indexOf(f) >= 0) k = low.indexOf(f); });
+      if (k !== null && k + 1 < args.length) bash(args.slice(k + 1).join(" "), depth + 1).forEach(function (sg) { out.segments.push(sg); });
+    } else if (["bash", "sh", "zsh", "wsl"].indexOf(prog) >= 0 && bash) {
+      k = null;
+      ["-c", "-lc", "-e", "--exec"].forEach(function (f) { if (k === null && args.indexOf(f) >= 0) k = args.indexOf(f); });
+      inner = k !== null && k + 1 < args.length && prog !== "wsl" ? args[k + 1] : k !== null ? args.slice(k + 1).join(" ") : prog === "wsl" ? args.join(" ") : null;
+      if (inner) bash(inner, depth + 1).forEach(function (sg) { out.segments.push(sg); });
+    }
+    seg([prog].concat(args), out, normalize, depth, pipe, redirects, false, sudo);
+  }
+
+  function member(m, out, normalize, depth) {
+    var target = m.target, method = m.method.toLowerCase(), args = m.args.filter(function (a) { return typeof a === "string"; });
+    var first = args.slice(0, 1);
+    var tclean = target.replace(new RegExp("[" + SP + "]+", "gu"), "");
+    if (FILE_TYPES.test(tclean.indexOf("::") >= 0 ? tclean.split("::")[0] : tclean)) {
+      var isDir = tclean.toLowerCase().indexOf("directory") >= 0;
+      if (["readalltext", "readallbytes", "readalllines", "readlines", "openread", "opentext"].indexOf(method) >= 0) seg(["cat", "--"].concat(first), out, normalize, depth + 1);
+      else if (["writealltext", "writeallbytes", "writealllines", "appendalltext", "appendalllines", "create", "createtext",
+        "appendtext", "openwrite", "open", "replace", "encrypt", "setattributes"].indexOf(method) >= 0) seg(["tee", "--"].concat(first), out, normalize, depth + 1);
+      else if (method === "delete") {
+        var recursive = isDir && args.length > 1 && /\$true|1/i.test(args[1]);
+        seg(["rm"].concat(recursive ? ["-r"] : [], ["--"], first), out, normalize, depth + 1);
+      } else if ((method === "copy" || method === "move") && args.length >= 2) seg([method === "copy" ? "cp" : "mv", "--", args[0], args[1]], out, normalize, depth + 1);
+      return;
+    }
+    if (/environment\]$/i.test(tclean) && method === "getenvironmentvariables") { seg(["env"], out, normalize, depth + 1); return; }
+    if (/net\.dns\]$/i.test(tclean)) { seg(["nslookup"].concat(first), out, normalize, depth + 1); return; }
+    if (["downloadstring", "downloadfile", "downloaddata", "openread", "getstringasync", "getasync", "getbytearrayasync", "getstreamasync"].indexOf(method) >= 0) {
+      seg(["curl"].concat(first, method === "downloadfile" && args.length > 1 ? ["-o", args[1]] : []), out, normalize, depth + 1);
+    } else if (method === "uploadfile" && args.length >= 2) seg(["curl", "-T", args[args.length - 1], args[0]], out, normalize, depth + 1);
+    else if (["uploadstring", "uploaddata", "uploadvalues", "postasync", "putasync", "sendasync"].indexOf(method) >= 0) seg(["curl", "--data", args.slice(1).join(" ")].concat(first), out, normalize, depth + 1);
+  }
+
+  function commandsOf(text) {
+    return new Reader(text).read().map(function (c) { return [c.name, c.elements.map(function (e) { return e.text; })]; });
+  }
+
+  return { read: read, commandsOf: commandsOf, innerOfShell: innerOfShell, decode: decode, SHELLS: SHELLS, MAX_TEXT: MAX_TEXT };
+}
+
+var PWSH = createPwsh();
+
 export function createEngine(PATTERNS, DEFAULT_POLICY) {
   "use strict";
 
@@ -20,9 +1029,68 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
 
   /* ============================================================ helpers */
   var rxCache = {};
+  // The rules are written for Python's re, where \b, \w, \s and \d know Unicode letters, digits and spaces, `.` matches
+  // anything but \n and `$` also matches before a final \n. JavaScript's do not, so a rule could match in one engine and
+  // not the other next to a letter like é or 本 (0.45.0). pyRx rewrites a Python pattern into the same thing for
+  // JavaScript's Unicode mode; a pattern it cannot express is compiled as it is, as before.
+  var PY_SP = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+  var PY_W = "\\p{L}\\p{N}_";
+  var RX_SYNTAX = "^$\\.*+?()[]{}|/";
+  function pyRx(src, flags) {
+    var out = "", i = 0, n = src.length, cls = false, e, q;
+    var dotall = flags.indexOf("s") >= 0, multiline = flags.indexOf("m") >= 0;
+    while (i < n) {
+      var c = src.charAt(i);
+      if (c === "\\" && i + 1 < n) {
+        e = src.charAt(i + 1);
+        i += 2;
+        if (e === "b") out += cls ? "\\x08" : "(?:(?<=[" + PY_W + "])(?![" + PY_W + "])|(?<![" + PY_W + "])(?=[" + PY_W + "]))";
+        else if (e === "B" && !cls) out += "(?:(?<=[" + PY_W + "])(?=[" + PY_W + "])|(?<![" + PY_W + "])(?![" + PY_W + "]))";
+        else if (e === "w") out += cls ? PY_W : "[" + PY_W + "]";
+        else if (e === "W") out += cls ? "\\W" : "[^" + PY_W + "]";
+        else if (e === "s") out += cls ? PY_SP : "[" + PY_SP + "]";
+        else if (e === "S") out += cls ? "\\S" : "[^" + PY_SP + "]";
+        else if (e === "d") out += "\\p{Nd}";
+        else if (e === "D") out += "\\P{Nd}";
+        else if (e === "A" && !cls) out += "(?<![^])";
+        else if (e === "Z" && !cls) out += "(?![^])";
+        else if (e === "a") out += "\\x07";
+        else if ("nrtfv0xu123456789".indexOf(e) >= 0 || RX_SYNTAX.indexOf(e) >= 0 || (cls && e === "-")) out += "\\" + e;
+        else if (/[A-Za-z]/.test(e)) throw new SyntaxError("escape \\" + e);
+        else out += e; // any other escaped character stands for itself
+        continue;
+      }
+      if (cls) {
+        if (c === "]") cls = false;
+        out += c === "[" ? "\\[" : c;
+        i += 1;
+        continue;
+      }
+      if (c === "[") {
+        out += "["; i += 1; cls = true;
+        if (src.charAt(i) === "^") { out += "^"; i += 1; }
+        if (src.charAt(i) === "]") { out += "\\]"; i += 1; }
+        continue;
+      }
+      if (c === "{") {
+        q = /^\{(\d*)(,?)(\d*)\}/.exec(src.slice(i));
+        if (q && (q[1] !== "" || (q[2] && q[3] !== ""))) { out += "{" + (q[1] || "0") + q[2] + q[3] + "}"; i += q[0].length; continue; }
+        out += "\\{"; i += 1; continue;
+      }
+      if (c === "}" || c === "]") { out += "\\" + c; i += 1; continue; }
+      if (c === ".") { out += dotall ? "[^]" : "[^\\n]"; i += 1; continue; }
+      if (c === "$" && !multiline) { out += "(?=\\n?(?![^]))"; i += 1; continue; }
+      if (c === "(" && src.startsWith("(?P<", i)) { out += "(?<"; i += 4; continue; }
+      out += c; i += 1;
+    }
+    return out;
+  }
+  function compile(pattern, flags) {
+    try { return new RegExp(pyRx(pattern, flags), flags + "u"); } catch (e) { return new RegExp(pattern, flags); }
+  }
   function rx(pattern, flags, g) {
     var k = pattern + "\u0000" + (flags || "") + (g ? "g" : "");
-    if (!rxCache[k]) rxCache[k] = new RegExp(pattern, (flags || "") + (g ? "g" : ""));
+    if (!rxCache[k]) rxCache[k] = compile(pattern, (flags || "") + (g ? "g" : ""));
     var r = rxCache[k];
     r.lastIndex = 0;
     return r;
@@ -1194,15 +2262,41 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return null;
   }
 
-  function checkShell(cmd, ctx, again) {
+  function sameFinding(a, b) { return a.rule === b.rule && a.verdict === b.verdict && a.message === b.message; }
+  function addNew(out, more) { more.forEach(function (f) { if (!out.some(function (g) { return sameFinding(f, g); })) out.push(f); }); }
+
+  // a command PowerShell runs: Claude Code's PowerShell tool, or an agent's shell the hook knows is PowerShell (0.45.0)
+  function isPowershell(tool, action) { return /powershell|pwsh/i.test(tool) || action.shell === "powershell"; }
+
+  // findings for a command read as PowerShell, whether it touches the network, and its commands written plainly
+  function checkPowershell(cmd, ctx) {
+    var reading;
+    try {
+      reading = PWSH.read(cmd, function (text, depth) { return parseShell(text, depth); }, normalizeSeg);
+    } catch (e) {
+      return [[F("VFY-PS-004", "ask", "PowerShell Verfy could not read in full.")], false, cmd];
+    }
+    var res = checkShell(cmd, ctx, false, reading);
+    addNew(res[0], reading.findings);
+    return [res[0], res[1], reading.text()];
+  }
+
+  function checkShell(cmd, ctx, again, reading) {
     if (again === undefined) again = true;
-    var raw = cmd;
-    cmd = stripDataHeredocs(cmd);
-    var out = [], segs = parseShell(cmd), cwd = ctx.ws;
+    var raw = cmd, segs;
+    if (!reading) {
+      cmd = stripDataHeredocs(cmd);
+      segs = parseShell(cmd);
+    } else {
+      segs = reading.segments;
+      again = false;
+    }
+    var out = [], cwd = ctx.ws;
     var network = segs.some(function (s) { return has(NETWORK_CMDS, s.name); });
-    var sensitiveReads = [], envDumped = false;
+    var sensitiveReads = [], envDumped = false, nested = [];
     segs.forEach(function (s) {
       var n = s.name, a = s.args, ops, p, abs, hit;
+      if (!reading && PWSH.SHELLS.indexOf(n.toLowerCase()) >= 0) nested.push(s);
       var secret = verfySecret(s, ctx, s.depth === 0 ? cwd : ctx.ws);
       if (secret) out.push(secret);
       if (s.depth === 0 && n === "cd") {
@@ -1295,15 +2389,29 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (network) out.push(F("VFY-SH-008", "deny", "Prints environment variables in a command that also uses the network."));
       else out.push(F("VFY-SH-007", "ask", "Prints environment variables, which often hold secrets."));
     }
-    var scan = quotesAreText(cmd, segs) ? maskQuoted(cmd) : cmd;
+    var scan = reading ? cmd : quotesAreText(cmd, segs) ? maskQuoted(cmd) : cmd;
+    var plainText = reading ? reading.text() : "";
     PATTERNS.shell_patterns.forEach(function (r) {
-      if (out.some(function (f) { return f.rule === r[0]; })) return;
-      if (rx(r[2], r[3]).test(scan)) out.push(F(r[0], r[1], r[4]));
+      // VFY-SH-020 is bash's: a PowerShell command named while it runs is VFY-PS-001
+      if (out.some(function (f) { return f.rule === r[0]; }) || (reading && r[0] === "VFY-SH-020")) return;
+      if (rx(r[2], r[3]).test(scan) || (plainText && rx(r[2], r[3]).test(plainText))) out.push(F(r[0], r[1], r[4]));
     });
     if (network) {
-      var method = shellMethod(cmd);
-      urls(cmd).forEach(function (u) { out = out.concat(checkUrl(u, ctx, method)); });
+      var method = shellMethod(plainText || cmd), seen = {};
+      urls(cmd).concat(urls(plainText)).forEach(function (u) {
+        if (seen[u]) return;
+        seen[u] = true;
+        out = out.concat(checkUrl(u, ctx, method));
+      });
     }
+    nested.forEach(function (s) { // powershell -Command / -EncodedCommand inside another shell's command
+      var inner = PWSH.innerOfShell(s.args)[0];
+      if (inner) {
+        var more = checkPowershell(inner, ctx);
+        addNew(out, more[0]);
+        network = network || more[1];
+      }
+    });
     var plain = substituted(cmd);
     if (again && plain !== cmd) {
       var more = checkShell(plain, ctx, false);
@@ -1682,10 +2790,18 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
       if (kind === "shell") {
         var cmdText = shellText(args);
-        var res = checkShell(cmdText, ctx);
-        out = out.concat(res[0]); network = res[1];
+        var res = checkShell(cmdText, ctx), fs = res[0], plainCmd = cmdText;
+        network = res[1];
+        if (isPowershell(tool, action)) { // read as PowerShell too; the reading for bash stays, except its VFY-SH-020
+          var ps = checkPowershell(cmdText, ctx);
+          fs = fs.filter(function (f) { return f.rule !== "VFY-SH-020"; });
+          addNew(fs, ps[0]);
+          network = network || ps[1];
+          plainCmd = ps[2];
+        }
+        out = out.concat(fs);
         out = out.concat(offAllowlist(cmdText, pol));
-        touchy = pushes(cmdText) || res[0].some(function (f) { return f.rule === "VFY-SH-007" || f.rule === "VFY-SH-008" || f.rule === "VFY-SH-015"; });
+        touchy = pushes(cmdText) || pushes(plainCmd) || fs.some(function (f) { return f.rule === "VFY-SH-007" || f.rule === "VFY-SH-008" || f.rule === "VFY-SH-015"; });
       } else if (kind === "sql") {
         var qk = argKeys.filter(function (k) { return has(PATTERNS.sql_keys, k.toLowerCase()) && typeof args[k] === "string"; })[0];
         PATTERNS.sql_patterns.forEach(function (r) { if (rx(r[2], r[3]).test(sqlText(args[qk]))) out.push(F(r[0], r[1], r[4])); });
@@ -1911,7 +3027,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return r === 1;
   }
   function allMatches(pat, text) {
-    var re = new RegExp(pat, "g"), out = [], m;
+    var re = compile(pat, "g"), out = [], m;
     while ((m = re.exec(text)) !== null) { out.push(m[0]); if (m[0] === "") re.lastIndex++; }
     return out;
   }
@@ -2428,7 +3544,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     version: "0.2.0",
     PATTERNS: PATTERNS, DEFAULT_POLICY: DEFAULT_POLICY,
     canonical: canonical, digest: digest, sha256Hex: sha256Hex,
-    loadPolicy: loadPolicy, check: check, settle: settle, stopped: stopped, classify: classify, parseShell: parseShell,
+    loadPolicy: loadPolicy, check: check, settle: settle, stopped: stopped, classify: classify, parseShell: parseShell, pwsh: PWSH,
     scan: scan, toolPin: toolPin, unsafeTools: unsafeTools, grade: grade,
     scanSecrets: scanSecrets, redactValue: redactValue, paymentAmount: paymentAmount,
     checkServer: checkServer, configServers: configServers, checkConfig: checkConfig, packageOf: packageOf,

@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.44.0
+    rev: cli-v0.45.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.44.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.45.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -504,6 +504,8 @@ HTTPS passes as a tunnel: the host and port are checked, not what is sent. A hos
 ## PowerShell
 
 From 0.44.0 a command for PowerShell is read the way PowerShell reads it, not with the reader for bash. That covers Claude Code's PowerShell tool, Copilot's `powershell` tool, Codex's `powershell -Command`, Cursor on Windows, and `powershell` or `pwsh` with `-Command` or `-EncodedCommand` inside any command. Verfy splits it into PowerShell's own statements, pipelines and commands, also inside script blocks, `$(...)`, keyword bodies, strings and here-strings, the decoded `-EncodedCommand` and the literal text `Invoke-Expression` runs. On 207 commands this matches PowerShell's own parser, command for command and argument for argument (`tests/test_release_044.py`). Each command is then checked like its bash equivalent: `Remove-Item -Recurse` like `rm -r`, `Get-Content` like `cat`, `Invoke-WebRequest -InFile` like `curl -T`, and a `\\server\share` path as the network. Backticks inside names, typographic dashes and quotes, and short parameters (`ri -r -fo`) are read as PowerShell reads them.
+
+From 0.45.0 the JavaScript engine (the npm package and the page at verfy.dev/try) reads PowerShell the same way, and `verfy check --powershell "COMMAND"` checks a PowerShell command from the terminal.
 
 What PowerShell puts together while it runs cannot be read first, so each of these needs a person:
 

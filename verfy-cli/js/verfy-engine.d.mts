@@ -43,6 +43,18 @@ export interface Action {
   tool: string;
   server?: string;
   arguments?: Record<string, unknown>;
+  /** "powershell": the command is also read the way PowerShell reads it (a tool named PowerShell is read so anyway) */
+  shell?: "powershell";
+}
+
+/** The PowerShell reader (0.45.0; the Python CLI's pwsh.py). */
+export interface PowerShellReader {
+  /** Each command as PowerShell's own parser finds it: its name (null when built while it runs) and its elements' text. */
+  commandsOf(text: string): [string | null, string[]][];
+  /** What `powershell` with these arguments runs: [the text after -Command or the decoded -EncodedCommand, was it encoded]. */
+  innerOfShell(args: string[]): [string | null, boolean];
+  /** The text of -EncodedCommand (base64 of UTF-16LE), or null. */
+  decode(blob: string): string | null;
 }
 
 export interface ScanFinding {
@@ -95,6 +107,7 @@ export interface Engine {
   /** Why every action is blocked by a stop in the policy, or null. */
   stopped(stop: unknown, agent: string): string | null;
   classify(tool: string, args: Record<string, unknown>): string;
+  pwsh: PowerShellReader;
   scan(data: unknown, server?: string, pins?: Record<string, string> | null): Promise<ScanReport>;
   toolPin(tool: Record<string, unknown>): Promise<string>;
   scanSecrets(text: string): { id: string; label: string; severity: Severity; start: number; end: number }[];
