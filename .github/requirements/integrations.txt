@@ -1,0 +1,9 @@
+# The agent frameworks the adapters are tested against (CI job "Framework integrations"). Exact versions; raise them on
+# purpose, and the job shows whether the adapters still hold.
+langgraph==1.2.25
+langchain-core==1.9.0
+llama-index-core==0.14.26
+agent-framework-core==1.26.0
+autogen-agentchat==0.7.5
+autogen-core==0.7.5
+semantic-kernel==1.47.0

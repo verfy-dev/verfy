@@ -245,7 +245,8 @@ class Recorder:
     def __init__(self, agent: str | None = None, *, home: str | os.PathLike | None = None, session: str | None = None,
                  include_args: bool = False, upload: str = "auto", on_error: str = "log", rules: list | None = None,
                  policy_rules: bool = True, on_ask: str | Callable[[dict], Any] = "deny", approval_timeout: int = 120,
-                 field_hashes: bool = False, key: str | os.PathLike | None = None, delegation: dict | None = None):
+                 field_hashes: bool = False, key: str | os.PathLike | None = None, delegation: dict | None = None,
+                 policy: bool | dict | str | os.PathLike | None = None):
         self.agent = _text("agent", agent if agent is not None else os.environ.get("VERFY_AGENT") or "agent", required=True)
         self.session = _text("session", session if session is not None else "sess_" + secrets.token_hex(8), required=True)
         if upload not in UPLOAD_MODES:
@@ -277,6 +278,8 @@ class Recorder:
         except limitslib.RuleError as e:
             raise RecordError(str(e)) from None
         self.rules_sha = limitslib.rules_digest(self.rules)
+        self.policy = self._load_policy(policy)
+        self.instructions: str | None = None  # what brought text written as instructions into this recorder's work
         self.on_ask = on_ask
         self.approval_timeout = approval_timeout
         self._totals = limitslib.Totals(self.home / "limits.json")
@@ -303,8 +306,11 @@ class Recorder:
         if not isinstance(kind, str) or not _KIND.match(kind):
             raise RecordError("kind must be one lowercase word (letters, digits, - or _) of at most 40 characters")
 
+        policy_findings = self._policy_findings(action, system=system, args=args)
+
         def first(totals: dict[str, float]):
-            res = limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent)
+            res = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent),
+                        policy_findings)
             why, rule = self._stopped(), "VFY-STOP-001"
             if not why and self.delegation:  # outside the hand-over this agent works under
                 why, rule = identity.allows(self.delegation, action), "VFY-DLG-001"
@@ -325,7 +331,8 @@ class Recorder:
 
         def again(totals: dict[str, float]):
             # an approval covers the "ask" rules it was asked about, not a deny that became true while waiting
-            now = limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent)
+            now = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent),
+                        [f for f in policy_findings if f["verdict"] == "deny"])
             return now, (now["amounts"] if now["verdict"] != "deny" else None)
 
         now = self._totals.decide(again)
@@ -336,6 +343,46 @@ class Recorder:
         if approval:
             out["approval"] = approval  # the team approval and its passkey proofs, for the receipt
         return out
+
+    # -------------------------------------------------- the policy engine (0.47.0)
+
+    def _load_policy(self, policy: Any) -> dict | None:
+        """``policy=True``: the policy in force where the agent runs (as for the hooks); a dict or a file: that policy."""
+        if policy is None or policy is False:
+            return None
+        from .hookenv import resolve_policy
+        from .policy import load_policy
+        try:
+            if policy is True:
+                return resolve_policy(Path.cwd())
+            if isinstance(policy, dict):
+                return load_policy(policy)
+            return load_policy(json.loads(Path(policy).read_text("utf-8")))
+        except (OSError, ValueError) as e:
+            raise RecordError(f"policy: {e}") from None
+
+    def guards(self) -> bool:
+        """Whether calls are checked before they run: there are rules, or a policy."""
+        return bool(self.rules) or self.policy is not None
+
+    def mark_instructions(self, where: str) -> None:
+        """Text written as instructions to the agent came in (``where``): from now on, the policy's risky actions need a
+        person (VFY-SESSION-002), as in a hooked agent's session."""
+        self.instructions = self.instructions or str(where)[:200]
+
+    def _policy_findings(self, action: str, *, system: str, args: Any) -> list[dict]:
+        """The policy engine's findings on a call, the ones the hooks would give: shell commands, files, URLs, secrets,
+        SQL, messages and payments. An error checking it is a deny: a call Verfy could not check does not run."""
+        if self.policy is None:
+            return []
+        from .precheck import check
+        try:
+            call = {"server": system or "app", "tool": action, "arguments": args if isinstance(args, dict) else {"input": args}}
+            context = {"agent": self.agent, **({"instructions": self.instructions} if self.instructions else {})}
+            decision = check(call, self.policy, context)
+            return [f for f in decision["findings"] if f.get("verdict") in ("ask", "deny") and not f.get("waived")]
+        except Exception as e:  # noqa: BLE001 - fail closed
+            return [{"rule": "VFY-ADAPT-001", "verdict": "deny", "message": f"Verfy could not check this call ({type(e).__name__}), so it does not run."}]
 
     def delegate(self, *, to_public: str | bytes, to_agent: str, rules: list | None = None, tools: list[str] | None = None,
                  minutes: int = 60) -> dict:
@@ -659,6 +706,15 @@ class _ActionBlock:
         return False
 
 
+def _with(res: dict, findings: list[dict]) -> dict:
+    """A rules result with the policy engine's findings added: the stricter verdict wins."""
+    if not findings:
+        return res
+    rank = {"allow": 0, "ask": 1, "deny": 2}
+    verdict = max([res["verdict"], *[f["verdict"] for f in findings]], key=lambda v: rank.get(v, 0))
+    return {**res, "verdict": verdict, "findings": [*findings, *res["findings"]]}
+
+
 def _error_value(exc: BaseException) -> dict:
     return {"error": f"{type(exc).__module__}.{type(exc).__qualname__}", "message": str(exc)[:2000]}
 
@@ -721,7 +777,7 @@ def _tracker(get: Callable[[], Recorder], action: str, *, system: str, kind: str
                             session=session, raising=False, decision=decision)
 
         def guarding(rec: Recorder) -> bool:
-            return bool(rec.rules) if guard is None else bool(guard)
+            return rec.guards() if guard is None else bool(guard)
 
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
