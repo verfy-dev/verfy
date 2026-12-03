@@ -34,7 +34,7 @@ class VerfyFilter:
                  kind: str = "other", guard: bool | None = None, record_result: bool = True):
         self.calls = ToolCalls(recorder, system=system, kinds=kinds, kind=kind, guard=guard, record_result=record_result)
 
-    async def filter(self, context: Any, call_next: Any) -> None:
+    async def filter(self, context: Any, next: Any) -> None:  # noqa: A002 - Semantic Kernel passes it by this name
         fn = getattr(context, "function", None)
         plugin, base = getattr(fn, "plugin_name", None), str(getattr(fn, "name", None) or "function")
         name = f"{plugin}-{base}" if plugin else base
@@ -45,7 +45,7 @@ class VerfyFilter:
         cid = object()
         await self.calls.astart(cid, name, args)
         try:
-            await call_next(context)
+            await next(context)
         except BaseException as e:
             self.calls.end(cid, name, False, e)
             raise
@@ -63,8 +63,8 @@ def guard_kernel(kernel: Any, recorder: Recorder | None = None, **kw: Any) -> Ve
     """Add Verfy's filter to ``kernel`` and return it."""
     f = VerfyFilter(recorder, **kw)
 
-    async def verfy_filter(context: Any, call_next: Any) -> None:
-        await f.filter(context, call_next)
+    async def verfy_filter(context: Any, next: Any) -> None:  # noqa: A002 - Semantic Kernel passes it by this name
+        await f.filter(context, next)
 
     kernel.add_filter("function_invocation", verfy_filter)
     return f

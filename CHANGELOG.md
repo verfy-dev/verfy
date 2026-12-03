@@ -2,6 +2,26 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.47.0 (2026-12-03)
+
+One adapter contract for every agent framework, and the hooks' policy engine for agents built with one.
+
+- **`Recorder(policy=True)`.** Until now an agent built with a framework was checked only against the rules written for its `Recorder` (limits, amounts, tool names). With `policy=True` (or a policy dict or file), every guarded call also goes through the policy engine the hooks use: shell commands, files, URLs, secrets, SQL, messages and payments. `run_shell("rm -rf ~")` from a LangGraph, LlamaIndex or Agent Framework agent now gets the verdict it gets in Claude Code. The policy works with `track`, `guard`, `action` and every adapter. Without it, nothing changes.
+- **The adapter contract** (`verfy.integrations.ToolCalls`, also `AdapterContract`) is what every adapter uses:
+  - the rules and the policy decide before the tool runs;
+  - a check that fails is a deny (VFY-ADAPT-001) and is now recorded as blocked;
+  - the result is a signed receipt linked to the decision;
+  - the result is read for text written as instructions to the agent, and once it has some, the policy's risky actions need a person (VFY-SESSION-002), as in a hooked session;
+  - calls are kept apart by id, so parallel and async calls do not mix;
+  - asking a person waits in a worker thread, not on the event loop.
+- **New adapters.** Each is tested through the framework's own way of calling a tool, with no model:
+  - **LlamaIndex:** `guard_tools`; a refused call returns a tool error that says why.
+  - **Microsoft Agent Framework:** `VerfyMiddleware`, a function middleware. `on_deny="fail"` stops the run with `MiddlewareFailure`.
+  - **AutoGen 0.4 and later:** `guard_tools`, for existing projects, since AutoGen is in maintenance.
+  - **Semantic Kernel:** `guard_kernel`, a function invocation filter, also for automatic function calling.
+- **LangGraph** goes through the LangChain callback handler as before, now tested with a ToolNode inside a compiled graph. The model is told why a call was refused, and the other calls in the same turn run.
+- **A new CI job, "Framework integrations",** installs the frameworks at the versions in `.github/requirements/integrations.txt` and runs every adapter test. In that job a missing framework fails the test instead of skipping it.
+
 ## 0.46.0 (2026-12-03)
 
 What a command starts, checked before it runs.
