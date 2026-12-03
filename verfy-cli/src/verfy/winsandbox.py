@@ -36,7 +36,7 @@ from typing import Iterable
 
 LOW = "S:(ML;OICI;NW;;;LW)"  # low, inherited by files and folders: a low process may write here
 KEEP = "S:(ML;OICI;NW;;;ME)"  # medium, so a low process may not write here
-SECRET = "S:(ML;OICI;NWNR;;;ME)"  # medium, and a low process may not read here either
+NO_READ = "S:(ML;OICI;NWNR;;;ME)"  # medium, and a low process may not read here either
 LOW_SID = "S-1-16-4096"
 SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION = 1, 0x10
 TOKEN_QUERY, TOKEN_ADJUST_DEFAULT, TOKEN_INTEGRITY_LEVEL, SE_GROUP_INTEGRITY = 0x8, 0x80, 25, 0x20
@@ -324,7 +324,7 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
     temp = Path(tempfile.mkdtemp(prefix="verfy-run-"))
     roots = [workspace, temp] + [Path(p).expanduser().resolve() for p in allow_write if Path(p).expanduser().exists()]
     keep = control_paths(workspace)
-    secrets = credential_paths(home, policy)
+    closed = credential_paths(home, policy)
     journal = {"pid": os.getpid(), "started": _started(os.getpid()), "roots": [str(r) for r in roots], "temp": str(temp), "labels": [], "created": []}
     jfile = journal_dir(state) / f"windows-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
     jfile.parent.mkdir(parents=True, exist_ok=True)
@@ -354,8 +354,8 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
                 journal["created"].append(str(path))
                 save()
             mark(path, KEEP)
-        for path in secrets:
-            mark(path, SECRET)
+        for path in closed:
+            mark(path, NO_READ)
         for root in roots:
             mark(root, LOW)
         env = dict(env if env is not None else os.environ)
@@ -379,7 +379,7 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
             process.wait()
             raise
         print(f"verfy run: {Path(exe).name} runs at low integrity; it may write in {workspace}"
-              + "".join(f", {r}" for r in roots[2:]) + f" and its own temporary folder; {len(secrets)} credential places are closed", file=out)
+              + "".join(f", {r}" for r in roots[2:]) + f" and its own temporary folder; {len(closed)} credential places are closed", file=out)
         ntdll.NtResumeProcess(int(process._handle))  # type: ignore[attr-defined]
         while True:
             try:
