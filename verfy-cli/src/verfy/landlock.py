@@ -161,14 +161,26 @@ def restrict_writes(roots: list[Path], connect_ports: Iterable[int] | None = Non
 
 
 def run(command: list[str], workspace: Path, extra: Iterable[str] = (), env: dict | None = None,
-        connect_ports: Iterable[int] | None = None) -> int:
+        connect_ports: Iterable[int] | None = None, datagrams: bool = True) -> int:
     """Run ``command`` with writes confined to the writable roots (and, with ``connect_ports``, TCP connections to
-    those ports); its exit code. The ruleset is built here and applied in the child just before exec."""
+    those ports); its exit code. Without ``datagrams``, seccomp.py lets it open TCP, Unix and netlink sockets only
+    (0.44.0). The ruleset and the filter are built here and applied in the child just before exec."""
     import subprocess
     if abi() < 1:
         raise LandlockError("this kernel has no Landlock, so the command was not run")
+    prog = None
+    if not datagrams:
+        from . import seccomp
+        prog = seccomp.prepare()
     fd = ruleset(writable_roots(workspace, extra), connect_ports)
+
+    def confine() -> None:
+        restrict_self(fd)
+        if prog is not None:
+            from . import seccomp
+            seccomp.install(prog)
+
     try:
-        return subprocess.call(command, cwd=str(workspace), env=env, preexec_fn=lambda: restrict_self(fd))  # noqa: PLW1509 - applied in the child before exec
+        return subprocess.call(command, cwd=str(workspace), env=env, preexec_fn=confine)  # noqa: PLW1509 - applied in the child before exec
     finally:
         os.close(fd)

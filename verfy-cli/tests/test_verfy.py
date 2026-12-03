@@ -42,7 +42,8 @@ class Fixtures(unittest.TestCase):
             with self.subTest(c["name"]):
                 r = check(c["action"], {**data["policy"], **c["policy"]}, c["context"])
                 got = {"verdict": r["verdict"], "kind": r["kind"], "rules": sorted({f["rule"] for f in r["findings"]})}
-                self.assertEqual(got, c["expect"])
+                # "python": a PowerShell command inside another, which only this engine reads as PowerShell (0.44.0)
+                self.assertEqual(got, c.get("python", c["expect"]))
 
     def test_scan(self):
         for c in load("scan.json"):

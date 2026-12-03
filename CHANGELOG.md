@@ -2,6 +2,31 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.44.0 (2026-12-03)
+
+PowerShell read the way PowerShell reads it, a sandbox of Windows' own, and UDP closed on Linux.
+
+- **PowerShell, parsed.** A command for PowerShell used to go through the reader written for bash, plus patterns on its text. It is now split into PowerShell's own statements, pipelines and commands at any depth: script blocks, `$(...)` and groups, the bodies of if, foreach, switch, try and function, hashtable values, expandable strings and here-strings, the decoded `-EncodedCommand` and the literal text `Invoke-Expression` runs. This applies to Claude Code's PowerShell tool, Copilot's `powershell` tool, Codex's `powershell -Command`, Cursor on Windows, and `powershell` or `pwsh` inside any command. On 207 commands, everyday ones and attacks, it finds the same commands with the same arguments as PowerShell's own parser. The test checks that against recorded output everywhere, and live where PowerShell is installed. Each command then goes to the checks written for bash: `Remove-Item -Recurse` is `rm -r`, `Get-Content` and `${C:\file}` read, `Set-Content`, `Out-File` and `New-Item` write, `Invoke-WebRequest -InFile` and `.UploadFile()` send a file, `Get-ChildItem env:` prints the environment, and a `\\server\share` path is the network. These are now stopped:
+  - typographic dashes (`Remove-Item –Recurse ~`), short parameters (`ri -r -fo $HOME`) and backticks inside names;
+  - the files Verfy relies on, written by a cmdlet (`Out-File .claude\settings.json`);
+  - a secret read in one statement and sent in the next, `$env:GITHUB_TOKEN` in a header, and a key copied to a share.
+
+  Five new rules ask a person: a command whose name is put together while it runs, such as `& $x` (VFY-PS-001); a name written in pieces or with escapes (VFY-PS-002); `Invoke-Expression` on text built while it runs (VFY-PS-003); PowerShell too long or too deep to read (VFY-PS-004); and parameters passed from a table, such as `Remove-Item @p` (VFY-PS-005). The reading for bash still runs on the same command, except its VFY-SH-020, which took `$x = 5` for a command named by a variable. Because of that, 23 everyday PowerShell commands that used to be asked about now go through. The reader is in the Python engine only.
+- **A sandbox of Windows' own.** `verfy run --native-sandbox -- COMMAND` runs a command on Windows at low integrity, inside a job object, with no WSL and no administrator.
+  - It may write only in the project, its own temporary folder and the `--allow-write` paths.
+  - It may not write the rest of your files or the registry. It may not change or create `verfy.lock`, the policy, `.mcp.json`, the agents' folders, `.git/hooks` or `.git/config`.
+  - It may not read `~/.ssh`, `~/.aws`, `~/.verfy` and the other credential folders.
+  - It may not send keystrokes or messages to your programs, use the clipboard, or outlive Verfy.
+
+  Verfy marks the folders while the command runs and puts every mark back when it ends. A run that was killed is put back by the next one, from a journal. Python, Node, npm, git and PowerShell run in it; MSYS2 programs do not. With `--proxy` its connections go through Verfy's proxy, but Windows holds a program that ignores the proxy only with an administrator's firewall rule. On Linux `--native-sandbox` is `--landlock`.
+- **UDP, DNS and QUIC on Linux.** `verfy run --landlock --proxy` adds a seccomp filter: the command and what it starts may open only TCP, Unix and netlink sockets. UDP fails with "permission denied", which covers DNS lookups (they can carry data out in the names they ask for) and QUIC. So do raw and packet sockets, SCTP, MPTCP, vsock, and a TCP Fast Open send, which skips connect() and so Landlock's check. io_uring reports that it is not there. The proxy resolves names for the command.
+- **Tests:**
+  - attacks the reader for bash let through, and 21 everyday commands that must go through;
+  - the hooks marking PowerShell;
+  - the socket filter, run instruction by instruction for each architecture, and in the kernel on Linux;
+  - the Windows sandbox, run for real on Windows: what it may and may not do, PowerShell inside it, the registry, a killed run put back;
+  - two thousand random PowerShell-like inputs and the largest hostile shapes, read without an error and in time. Thirty thousand more were run before the release.
+
 ## 0.43.0 (2026-12-03)
 
 Instructions to the agent that are written so a reader does not see them, and the ways they reach it.

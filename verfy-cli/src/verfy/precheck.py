@@ -1070,18 +1070,44 @@ def _publish(s: dict) -> str | None:
     return None
 
 
-def check_shell(cmd: str, ctx: _Ctx, again: bool = True) -> tuple[list[dict], bool]:
-    """Findings for one shell command, plus whether it touches the network."""
+def is_powershell(tool: str, action: dict) -> bool:
+    """A command PowerShell runs: Claude Code's PowerShell tool, or an agent's shell the hook knows is PowerShell."""
+    return bool(re.search(r"powershell|pwsh", tool, re.I)) or action.get("shell") == "powershell"
+
+
+def check_powershell(cmd: str, ctx: _Ctx) -> tuple[list[dict], bool, str]:
+    """Findings for a command read as PowerShell (pwsh.py), whether it touches the network, and its commands written
+    plainly (names without escapes, ASCII dashes)."""
+    from . import pwsh
+    try:
+        reading = pwsh.read(cmd, bash=parse_shell, normalize=_normalize)
+    except Exception:  # noqa: BLE001 - text the reader cannot handle is asked about, never let through unread
+        return [_f("VFY-PS-004", "ask", "PowerShell Verfy could not read in full.")], False, cmd
+    out, network = check_shell(cmd, ctx, False, reading)
+    out.extend(f for f in reading.findings if f not in out)
+    return out, network, reading.text
+
+
+def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) -> tuple[list[dict], bool]:
+    """Findings for one shell command, plus whether it touches the network. With ``reading`` (a pwsh.Reading) the
+    command is PowerShell, and its commands come from there."""
+    from . import pwsh
     out: list[dict] = []
-    raw, cmd = cmd, strip_data_heredocs(cmd)
-    segs = parse_shell(cmd)
+    if reading is None:
+        raw, cmd = cmd, strip_data_heredocs(cmd)
+        segs = parse_shell(cmd)
+    else:
+        raw, segs, again = cmd, reading.segments, False
     cwd: str | None = ctx.ws
     network = any(s["name"] in NETWORK_CMDS for s in segs)
     sensitive_reads: list[str] = []
     env_dumped = False
+    nested: list[dict] = []
 
     for s in segs:
         n, a = s["name"], s["args"]
+        if reading is None and n.lower() in pwsh.SHELLS:
+            nested.append(s)
         key_hit = _verfy_key_file(s, ctx, cwd if s["depth"] == 0 else ctx.ws)
         if key_hit:
             out.append(key_hit)
@@ -1193,16 +1219,23 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True) -> tuple[list[dict], bo
         else:
             out.append(_f("VFY-SH-007", "ask", "Prints environment variables, which often hold secrets."))
 
-    scan = mask_quoted(cmd) if _quotes_are_text(cmd, segs) else cmd
+    scan = cmd if reading is not None else mask_quoted(cmd) if _quotes_are_text(cmd, segs) else cmd
+    plain = reading.text if reading is not None else ""
     for rule, verdict, pat, flags, msg in PATTERNS["shell_patterns"]:
-        if any(f["rule"] == rule for f in out):
+        if any(f["rule"] == rule for f in out) or (reading is not None and rule == "VFY-SH-020"):  # bash's; PowerShell has VFY-PS-001
             continue
-        if rx(pat, flags).search(scan):
+        if rx(pat, flags).search(scan) or (plain and rx(pat, flags).search(plain)):
             out.append(_f(rule, verdict, msg))
     if network:
-        method = shell_method(cmd)
-        for u in _urls(cmd):
+        method = shell_method(plain or cmd)
+        for u in dict.fromkeys(_urls(cmd) + _urls(plain)):
             out.extend(check_url(u, ctx, method))
+    for s in nested:  # powershell -Command / -EncodedCommand inside another shell's command (0.44.0)
+        inner, _ = pwsh.inner_of_shell(s["args"])
+        if inner:
+            more, net, _ = check_powershell(inner, ctx)
+            out.extend(f for f in more if f not in out)
+            network = network or net
     plain = _substituted(cmd)
     if again and plain != cmd:
         more, net = check_shell(plain, ctx, False)
@@ -1592,9 +1625,17 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
         if kind == "shell":
             cmd = _shell_text(args)
             fs, network = check_shell(cmd, ctx)
+            plain = cmd
+            if is_powershell(tool, action):  # read as PowerShell too (0.44.0); the reading for bash stays, so nothing it found is lost
+                more, net, plain = check_powershell(cmd, ctx)
+                # except VFY-SH-020: `$x = 5` is an assignment in PowerShell, not a command named by a variable. A command
+                # PowerShell names while it runs (`& $x`) is VFY-PS-001.
+                fs = [f for f in fs if f["rule"] != "VFY-SH-020"]
+                fs.extend(f for f in more if f not in fs)
+                network = network or net
             out.extend(fs)
             out.extend(_off_allowlist(cmd, pol))
-            touchy = _pushes(cmd) or any(f["rule"] in ("VFY-SH-007", "VFY-SH-008", "VFY-SH-015") for f in fs)
+            touchy = _pushes(cmd) or _pushes(plain) or any(f["rule"] in ("VFY-SH-007", "VFY-SH-008", "VFY-SH-015") for f in fs)
         elif kind == "sql":
             sql = next(args[k] for k in args if str(k).lower() in PATTERNS["sql_keys"] and isinstance(args[k], str))
             for rule, verdict, pat, flags, msg in PATTERNS["sql_patterns"]:

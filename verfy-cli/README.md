@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.43.0
+    rev: cli-v0.44.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.43.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.44.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -472,6 +472,17 @@ verfy proxy --name memory -- verfy run --sandbox --allow-write ~/.npm --allow-ho
 
 On Linux, `verfy run --landlock -- COMMAND` (0.39.0) needs no other program: the kernel's Landlock (5.13 and later) lets the command and everything it starts write only in this folder, the temporary folders and `--allow-write` paths, and nothing inside can lift it. Reading and the network are not limited, so it is the smaller of the two; run it from the project folder, not the home folder. Where the kernel has no Landlock the command does not run (exit 3).
 
+On Windows, `verfy run --native-sandbox -- COMMAND` (0.44.0) needs no WSL and no administrator. The command and everything it starts run at low integrity, Windows' own limit for untrusted code (the one Chromium's sandbox uses), inside a job object:
+
+| It may | It may not |
+|---|---|
+| write in this folder, its own temporary folder and `--allow-write` paths | write anywhere else in your files, or in the registry |
+| read the rest of the disk | read `~/.ssh`, `~/.aws`, `~/.verfy` and the other credential folders |
+| use the network (through Verfy's proxy with `--proxy`) | change or create `verfy.lock`, the policy, `.mcp.json`, the agents' folders, `.git/hooks` or `.git/config` |
+| | send keystrokes or messages to your programs, use the clipboard, or keep running after Verfy stops |
+
+Verfy marks those folders for as long as the command runs and puts every mark back when it ends, from a journal in its folder if the run was killed. `--print` shows the plan. Python, Node, npm, git and PowerShell run in it; MSYS2 and Cygwin programs (Git Bash's `sh` and its Unix tools) do not start at low integrity. On Linux `--native-sandbox` is `--landlock`.
+
 If `srt` is missing, or sits in a folder the command could write to, the command does not run (exit 3). It works on macOS and Linux. Native Windows has no sandbox runtime, so there `verfy run --sandbox` goes to `verfy run` inside WSL2, which needs verfy and `srt` installed inside it; without them the command does not run. The policy and the environment are then the ones inside WSL2, and the Windows user's credential folders under `/mnt` are closed too. Otherwise the exit code is the command's own. With `--agent` the hook needs Verfy's folder, so the guard, not the sandbox, keeps the agent out of the signing key.
 
 Receipts then carry `"sandbox": "srt"` (or `"claude-code"` when Claude Code's sandbox is on). That is what this machine states, not a proof. `srt` is a research preview. API keys in your environment stay outside the sandbox unless you pass them, and a key you do pass can leave through any host you allow.
@@ -482,12 +493,27 @@ The hooks see the calls an agent makes through its tools, not the connections a 
 
 ```bash
 verfy run --proxy -- npm install                 # every host npm reaches, checked; a summary at the end
-verfy run --landlock --proxy -- ./agent.sh       # Linux 6.7+: the kernel lets it connect only through the proxy
+verfy run --landlock --proxy -- ./agent.sh       # Linux 6.7+: the kernel lets it connect only through the proxy, over TCP
+verfy run --native-sandbox --proxy -- npm install   # Windows: low integrity, connections through the proxy (not held)
 verfy run --landlock --proxy --allow-port 5432 -- ./migrate.sh   # and directly to port 5432 (on any host)
 verfy egress --port 8899                         # the proxy on its own, for programs you point at it
 ```
 
-HTTPS passes as a tunnel: the host and port are checked, not what is sent. A host the policy would ask about is refused (`--on-ask allow` lets it through and records it). The first connection to each host and each refused one become receipts. Without `--landlock`, only programs that honour `HTTPS_PROXY` and `HTTP_PROXY` go through it (curl, git over HTTPS, pip, npm, Python, Go and Rust clients, Node with `NODE_USE_ENV_PROXY`); with it, the kernel stops the rest from connecting at all. Landlock holds TCP by port, not by host, and does not hold UDP, so DNS and QUIC are not covered.
+HTTPS passes as a tunnel: the host and port are checked, not what is sent. A host the policy would ask about is refused (`--on-ask allow` lets it through and records it). The first connection to each host and each refused one become receipts. Without `--landlock`, only programs that honour `HTTPS_PROXY` and `HTTP_PROXY` go through it (curl, git over HTTPS, pip, npm, Python, Go and Rust clients, Node with `NODE_USE_ENV_PROXY`); with it, the kernel stops the rest from connecting at all. Landlock holds TCP by port, not by host. From 0.44.0 a seccomp filter also lets the command open only TCP, Unix and netlink sockets, so UDP (DNS lookups, which can carry data out in the names they ask for, and QUIC), raw and packet sockets, SCTP and TCP Fast Open fail; the proxy resolves names for it. A resolver on the machine reached over a Unix socket (systemd-resolved's varlink, nscd) still answers lookups. On Windows a program that ignores the proxy settings is not held: that needs the firewall, and an administrator.
+
+## PowerShell
+
+From 0.44.0 a command for PowerShell is read the way PowerShell reads it, not with the reader for bash. That covers Claude Code's PowerShell tool, Copilot's `powershell` tool, Codex's `powershell -Command`, Cursor on Windows, and `powershell` or `pwsh` with `-Command` or `-EncodedCommand` inside any command. Verfy splits it into PowerShell's own statements, pipelines and commands, also inside script blocks, `$(...)`, keyword bodies, strings and here-strings, the decoded `-EncodedCommand` and the literal text `Invoke-Expression` runs. On 207 commands this matches PowerShell's own parser, command for command and argument for argument (`tests/test_release_044.py`). Each command is then checked like its bash equivalent: `Remove-Item -Recurse` like `rm -r`, `Get-Content` like `cat`, `Invoke-WebRequest -InFile` like `curl -T`, and a `\\server\share` path as the network. Backticks inside names, typographic dashes and quotes, and short parameters (`ri -r -fo`) are read as PowerShell reads them.
+
+What PowerShell puts together while it runs cannot be read first, so each of these needs a person:
+
+| Rule | What |
+|---|---|
+| VFY-PS-001 | a command whose name is built while it runs: `& $x`, `&("{1}{0}" -f ...)` |
+| VFY-PS-002 | a command name written in pieces or with escapes: ``Re`move-Item``, `& ('Remove'+'-Item')` |
+| VFY-PS-003 | `Invoke-Expression` on text built while it runs |
+| VFY-PS-004 | a command too long or too deeply nested to read in full |
+| VFY-PS-005 | parameters passed from a table: `Remove-Item @p` |
 
 ## Scripts are read before they run
 

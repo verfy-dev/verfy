@@ -1775,9 +1775,46 @@ def _run_proxied(args) -> int:
         return 3
 
 
+def _run_windows_native(args) -> int:
+    """``verfy run --native-sandbox`` on Windows (0.44.0): low integrity and a job object (winsandbox.py)."""
+    from . import winsandbox
+    if args.agent:
+        raise SystemExit("verfy run: an agent with the Verfy hook writes its ledger in Verfy's folder, which the native sandbox closes; "
+                         "run it with --sandbox --agent (through WSL2)")
+    pol = get_policy(args)
+    if args.print:
+        ws = Path.cwd().resolve()
+        print(json.dumps({"integrity": "low", "job": "kill on close, no breakaway, no clipboard or other windows",
+                          "writable": [str(ws), "a temporary folder of its own", *args.allow_write],
+                          "kept_medium": [str(p) for p, _ in winsandbox.control_paths(ws)],
+                          "closed_to_reading": [str(p) for p in winsandbox.credential_paths(Path.home(), pol)],
+                          "network": "through the proxy with --proxy; not held otherwise"}, indent=2))
+        return 0
+    try:
+        if args.proxy:
+            from . import egress
+            from .hookenv import _hook_record
+            name = f"proxy:{Path(args.cmd[0]).name}"
+            record = functools.partial(_hook_record, policy=pol, agent=name)
+            return egress.run_command(args.cmd, pol, windows=True, allow_write=args.allow_write, on_ask=args.on_ask, record=record,
+                                      agent=name, state=verfy_home())
+        return winsandbox.run(args.cmd, Path.cwd(), verfy_home(), args.allow_write, policy=pol)
+    except OSError as e:
+        print(f"verfy run: {e.strerror if isinstance(e, winsandbox.SandboxError) and e.strerror else e}", file=sys.stderr)
+        return 3
+
+
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if getattr(args, "native_sandbox", False):
+        if args.sandbox or args.landlock:
+            raise SystemExit("verfy run: --native-sandbox is the operating system's own limits; use it without --sandbox or --landlock")
+        if os.name == "nt":
+            return _run_windows_native(args)
+        if not sys.platform.startswith("linux"):
+            raise SystemExit("verfy run: --native-sandbox is for Linux (Landlock) and Windows (low integrity); on macOS use --sandbox")
+        args.landlock = True
     if getattr(args, "proxy", False):
         if args.sandbox:
             raise SystemExit("verfy run: --sandbox has a network proxy of its own; use --proxy alone, or with --landlock")
@@ -2971,6 +3008,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="run a command inside the sandbox runtime (`srt`, macOS, Linux, Windows through WSL2) or under Linux Landlock write limits")
     p.add_argument("--sandbox", action="store_true", help="run inside the sandbox runtime, with settings from your policy")
     p.add_argument("--landlock", action="store_true", help="Linux: the kernel lets the command write only in this folder, the temporary folders and --allow-write paths")
+    p.add_argument("--native-sandbox", action="store_true",
+                   help="the operating system's own limits, without the sandbox runtime: on Linux --landlock; on Windows the command runs at low "
+                        "integrity in a job object, may write only in this folder, its temporary folder and --allow-write paths, cannot read "
+                        "the credential folders, and cannot change verfy.lock, the policy, .mcp.json, the agents' folders or git hooks")
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a host it may reach, on top of network.allow in your policy (repeat for more)")
     p.add_argument("--allow-env", action="append", default=[], metavar="NAME", help="an environment variable it may read, on top of PATH, HOME and the other basics (repeat for more)")

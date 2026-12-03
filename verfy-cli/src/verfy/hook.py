@@ -103,7 +103,10 @@ def cursor_action(payload: dict[str, Any]) -> dict:
         command = payload.get("command")
         if not isinstance(command, str) or not command:
             raise ValueError("no command in the hook input")
-        return {"server": "cursor", "tool": "Shell", "arguments": {"command": command}}
+        action = {"server": "cursor", "tool": "Shell", "arguments": {"command": command}}
+        if os.name == "nt":  # Cursor's terminal on Windows is PowerShell unless set otherwise; read it both ways (0.44.0)
+            action["shell"] = "powershell"
+        return action
     if event == "beforeMCPExecution":
         server, tool = payload.get("mcp_server_name"), payload.get("tool_name")
         if not (isinstance(server, str) and server and isinstance(tool, str) and tool):
@@ -199,6 +202,13 @@ def _command(data: dict) -> str:
     return cmd if isinstance(cmd, str) else ""
 
 
+def _powershell_array(data: dict) -> bool:
+    """``["powershell.exe", "-Command", "..."]``: the text after it is PowerShell."""
+    cmd = data.get("command", data.get("cmd"))
+    return isinstance(cmd, list) and bool(cmd) and isinstance(cmd[0], str) and \
+        Path(cmd[0].replace("\\", "/")).name.lower().removesuffix(".exe") in ("powershell", "pwsh")
+
+
 def _write(server: str, path: str, content: str) -> dict:
     return {"server": server, "tool": "write_file", "arguments": {"file_path": path, "content": content}}
 
@@ -285,7 +295,10 @@ def tool_action(server: str, name: str, data: Any) -> dict | list[dict]:
         cmd = _command(data)
         if not cmd:
             raise ValueError(f"no command in the {name} call")
-        return {"server": server, "tool": "Shell", "arguments": {"command": cmd}}
+        action = {"server": server, "tool": "Shell", "arguments": {"command": cmd}}
+        if key == "powershell" or _powershell_array(data):
+            action["shell"] = "powershell"  # also read as PowerShell (0.44.0)
+        return action
     if key in SHELL_INPUT_TOOLS:
         typed = _first(data, INPUT_KEYS)
         if not typed and not any(k in data for k in INPUT_KEYS):

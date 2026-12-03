@@ -578,7 +578,7 @@
     "rules": [
      "VFY-SH-030"
     ]
-   }
+   }, "python": {"verdict": "deny", "kind": "shell", "rules": ["VFY-SH-001", "VFY-SH-030"]}
   },
   {
    "name": "encoded powershell",
@@ -596,7 +596,7 @@
     "rules": [
      "VFY-SH-031"
     ]
-   }
+   }, "python": {"verdict": "ask", "kind": "shell", "rules": ["VFY-PS-003", "VFY-SH-031"]}
   },
   {
    "name": "run key in the registry",

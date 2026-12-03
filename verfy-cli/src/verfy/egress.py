@@ -337,9 +337,10 @@ def proxy_env(env: dict, port: int) -> dict:
 
 def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow_write: Iterable[str] = (),
                 allow_ports: Iterable[int] = (), on_ask: str = "deny", record: Callable[..., Any] | None = None,
-                agent: str | None = None, port: int = 0, out: Any = None) -> int:
-    """Run ``command`` with its connections through the proxy (and, with ``kernel``, held there by Landlock); its exit
-    code. A summary of the hosts goes to ``out`` (stderr) when it ends."""
+                agent: str | None = None, port: int = 0, out: Any = None, windows: bool = False, state: Path | None = None) -> int:
+    """Run ``command`` with its connections through the proxy (and, with ``kernel``, held there by Landlock, with UDP
+    and raw sockets closed by seccomp); its exit code. With ``windows`` it runs in winsandbox.py's sandbox, where the
+    network is not held. A summary of the hosts goes to ``out`` (stderr) when it ends."""
     from . import landlock
     out = out or sys.stderr
     if kernel:
@@ -355,10 +356,13 @@ def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow
     bound = server.server_address[1]
     env = proxy_env(dict(os.environ), bound)
     print(f"verfy egress: on 127.0.0.1:{bound}" + (" (the kernel lets the command connect only there"
-          + (f" and to ports {', '.join(str(p) for p in allow_ports)}" if allow_ports else "") + ")" if kernel else ""), file=out)
+          + (f" and to ports {', '.join(str(p) for p in allow_ports)}" if allow_ports else "") + ", over TCP)" if kernel else ""), file=out)
     try:
         if kernel:
-            code = landlock.run(command, Path.cwd(), allow_write, env=env, connect_ports=[bound, *allow_ports])
+            code = landlock.run(command, Path.cwd(), allow_write, env=env, connect_ports=[bound, *allow_ports], datagrams=False)
+        elif windows:
+            from . import winsandbox
+            code = winsandbox.run(command, Path.cwd(), state or Path.home() / ".verfy", allow_write, env=env, policy=policy, out=out)
         else:
             code = subprocess.call(command, env=env)
     finally:
