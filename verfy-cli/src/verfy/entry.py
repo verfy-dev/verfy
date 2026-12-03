@@ -8,6 +8,9 @@ import sys
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["__low_launch__"]:  # verfy run --native-sandbox on Windows (winsandbox.py)
+        from .winsandbox import launch
+        return launch(args[1:])
     if len(args) == 2 and args[0] == "hook" and not args[1].startswith("-"):
         from . import hookenv
         code = hookenv.run(args[1])
