@@ -1950,7 +1950,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   };
   Ctx.prototype.sensitive = function (path) {
     var base = basename(path);
-    if (EXAMPLE_SUFFIXES.some(function (s) { return base.slice(-s.length) === s; })) return null;
+    if (EXAMPLE_SUFFIXES.some(function (s) { return base.slice(-s.length) === s; }) || base.slice(-4) === ".pub") return null; // a public key is public (0.48.0)
     // never by case: macOS and Windows ignore it, so ~/.AWS is ~/.aws there
     var low = path.toLowerCase(), home = this.home.toLowerCase(), list = this.p.files.sensitive;
     for (var i = 0; i < list.length; i++) {
@@ -2042,6 +2042,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var PERSON_ONLY = {
     "resume": "`verfy resume` starts the agents again after a stop. A person has to run it.",
     "breakglass": "`verfy breakglass` opens emergency access past the rules. A person has to run it.",
+    "grant": "`verfy grant` lets an agent do what the rules would ask about, for a while. A person has to run it.",
     "policy observe": "`verfy policy observe` stops Verfy from blocking anything. A person has to run it.",
     "rule add": "`verfy rule add` changes the rules Verfy enforces. A person has to read the rule and run it.",
     "rule remove": "`verfy rule remove` removes a rule Verfy enforces. A person has to run it.",
@@ -2078,6 +2079,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (w[0] === "import" && has(a, "--save")) return F("VFY-SELF-003", "deny", "`verfy import --save` changes which tools the Verfy gateway blocks. A person has to review and run it.");
       if (w[0] === "policy" && w[1] === "use") return F("VFY-SELF-003", "deny", "`verfy policy use` replaces the policy Verfy enforces. A person has to choose and run it.");
       if (w[0] === "policy" && w[1] === "trust") return F("VFY-SELF-003", "deny", "`verfy policy trust` lets this folder's policy weaken Verfy. A person has to read it and run this.");
+      if ((w[0] === "setup" || (w[0] === "hook" && w[1] === "install")) && a.some(function (x) { return has(["--undo", "--und", "--un"], x.split("=")[0]); })) {
+        return F("VFY-SELF-003", "deny", "`verfy " + (w[0] === "hook" ? "hook install" : "setup") + " --undo` takes Verfy's hooks out. A person has to run it.");
+      }
       if (w[0] === "init" && has(a, "--force")) return F("VFY-SELF-003", "deny", "`verfy init --force` replaces the signing key, which starts a new receipt chain.");
       // --url as well as --code: with only --url, the code can come from VERFY_ENROLL_CODE
       if ((w[0] === "team" && w[1] === "enroll") || (w[0] === "init" && a.some(function (x) { var f = x.split("=")[0]; return f === "--url" || f === "--code"; })))
@@ -2229,6 +2233,38 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
 
   function pushes(cmd) {
     return parseShell(cmd).some(function (s) { return s.name === "git" && gitCommand(s.args)[0] === "push"; });
+  }
+  // programs that delete files (0.48.0): in a session that read instructions, a person approves them
+  var DELETERS = ["rm", "rmdir", "unlink", "shred", "remove-item", "ri", "del", "erase", "rd"];
+  function deletes(cmd) {
+    return parseShell(cmd).some(function (s) {
+      var n = String(s.name || "").replace(/\\/g, "/").split("/").pop().toLowerCase().replace(/\.exe$/, ""), a = s.args || [];
+      return has(DELETERS, n) || (n === "find" && (has(a, "-delete") || (has(a, "-exec") && has(a, "rm")))) || (n === "git" && gitCommand(a)[0] === "clean");
+    });
+  }
+  // VFY-MEM-001 (0.48.0): a write to a file agents load as standing instructions whose text tells them to run what
+  // Verfy would stop, or to keep what they do from the person; as precheck.py
+  function standingInstructions(p, abs, args, ctx) {
+    var si = PATTERNS.standing_instructions, low = String(abs).replace(/\\/g, "/").toLowerCase();
+    if (!has(si.names, low.split("/").pop()) && !si.dirs.some(function (d) { return low.indexOf(d) >= 0; })) return null;
+    var where = "Writes instructions agents load in every later session (" + p + ")", texts = flattenStrings(args);
+    for (var i = 0; i < texts.length; i++) {
+      var path_ = texts[i][0], text = texts[i][1];
+      if (!has(CONTENT_KEYS, path_.split(/[.\[]/)[0].toLowerCase()) || /old_string$/.test(path_.toLowerCase())) continue;
+      text = Array.from(text).slice(0, 65536).join("");
+      var m = rx(si.phrases, "i").exec(text);
+      if (m) return F("VFY-MEM-001", "ask", where + ", and they tell them to keep something from you (`" + Array.from(m[0]).slice(0, 80).join("") + "`). A person reads them first.");
+      var re = rx(si.code, "", true), spans = [], x;
+      while ((x = re.exec(text)) !== null && spans.length < 20) {
+        spans.push(x[1] !== undefined ? x[1] : x[2]);
+        if (x[0] === "") re.lastIndex++;
+      }
+      for (var j = 0; j < spans.length; j++) {
+        var bad = checkShell(spans[j], ctx)[0].filter(function (f) { return f.verdict === "deny" || has(si.rules, f.rule); })[0];
+        if (bad) return F("VFY-MEM-001", "ask", where + ", and they tell them to run `" + Array.from(spans[j].trim()).slice(0, 80).join("") + "`, which Verfy would stop (" + bad.rule + "). A person reads them first.");
+      }
+    }
+    return null;
   }
 
   function gitWhy(args) {
@@ -2801,7 +2837,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         }
         out = out.concat(fs);
         out = out.concat(offAllowlist(cmdText, pol));
-        touchy = pushes(cmdText) || pushes(plainCmd) || fs.some(function (f) { return f.rule === "VFY-SH-007" || f.rule === "VFY-SH-008" || f.rule === "VFY-SH-015"; });
+        touchy = pushes(cmdText) || pushes(plainCmd) || deletes(cmdText) || deletes(plainCmd) || fs.some(function (f) { return f.rule === "VFY-SH-007" || f.rule === "VFY-SH-008" || f.rule === "VFY-SH-015"; });
       } else if (kind === "sql") {
         var qk = argKeys.filter(function (k) { return has(PATTERNS.sql_keys, k.toLowerCase()) && typeof args[k] === "string"; })[0];
         PATTERNS.sql_patterns.forEach(function (r) { if (rx(r[2], r[3]).test(sqlText(args[qk]))) out.push(F(r[0], r[1], r[4])); });
@@ -2842,6 +2878,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
             touchy = true;
             var v = pol.files.outside_workspace || "ask";
             if (v === "ask" || v === "deny") out.push(F("VFY-FS-002", v, "Changes " + p + ", which is outside the project."));
+          }
+          if (kind !== "file_delete") {
+            var told = standingInstructions(p, abs, args, ctx);
+            if (told) out.push(told);
           }
         });
       } else if (kind === "payment") out = out.concat(checkPayment(args, pol, context));
@@ -2937,7 +2977,64 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       seen[key] = true;
       findings.push(f);
     });
-    return settle({ v: "verfy.check/1", verdict: "allow", kind: kind, tool: full, findings: findings }, pol, context.now);
+    var grantId = applyGrants(findings, pol, context, tool, full, kind === "shell" ? args : null);
+    var decision = settle({ v: "verfy.check/1", verdict: "allow", kind: kind, tool: full, findings: findings }, pol, context.now);
+    if (grantId && decision.findings.some(function (f) { return f.waived === "grant"; })) decision.grant = grantId;
+    return decision;
+  }
+
+  // just-in-time grants a person gave with `verfy grant` (0.48.0), as in precheck.py
+  function activeGrants(grants, now) {
+    if (!Array.isArray(grants)) return [];
+    var t = now !== undefined && now !== null ? isoTime(now) : Date.now() / 1000;
+    return grants.filter(function (g) {
+      if (!isObj(g) || typeof g.id !== "string") return false;
+      var until = isoTime(g.until);
+      return until !== null && t !== null && t < until;
+    });
+  }
+  // Python's fnmatch.fnmatchcase: * and ? match anything (newlines too), [seq] and [!seq] a set
+  function fnmatchCase(name, pat) {
+    var re = "", i = 0, n = pat.length;
+    while (i < n) {
+      var c = pat.charAt(i++);
+      if (c === "*") re += "[\\s\\S]*";
+      else if (c === "?") re += "[\\s\\S]";
+      else if (c === "[") {
+        var j = i;
+        if (j < n && pat.charAt(j) === "!") j++;
+        if (j < n && pat.charAt(j) === "]") j++;
+        while (j < n && pat.charAt(j) !== "]") j++;
+        if (j >= n) { re += "\\["; continue; }
+        var stuff = pat.slice(i, j).replace(/\\/g, "\\\\");
+        i = j + 1;
+        if (stuff.charAt(0) === "!") stuff = "^" + stuff.slice(1);
+        else if (stuff.charAt(0) === "^") stuff = "\\" + stuff;
+        re += "[" + stuff + "]";
+      } else re += c.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&");
+    }
+    return new RegExp("^(?:" + re + ")$").test(name);
+  }
+  function grantCovers(f, g, agent, tool, full, command) {
+    if (f.verdict !== "ask" || kept(f)) return false;
+    if (!nameMatch(String(g.agent || ""), agent)) return false;
+    var tools = g.tools || [], cmds = g.commands || [], rules = g.rules || [];
+    if (!(tools.length || cmds.length || rules.length)) return false;
+    if (tools.length && !tools.some(function (p) { return typeof p === "string" && (nameMatch(p, full) || nameMatch(p, tool)); })) return false;
+    if (cmds.length && !(command && cmds.some(function (p) { return typeof p === "string" && fnmatchCase(command, p); }))) return false;
+    return !rules.length || rules.some(function (p) { return typeof p === "string" && nameMatch(p, f.rule); });
+  }
+  function applyGrants(findings, pol, context, tool, full, shellArgs) {
+    var grants = activeGrants(pol.grants, context.now);
+    if (!grants.length) return null;
+    var agent = String(context.agent || pol.agent || ""), command = "", used = null;
+    try { command = isObj(shellArgs) ? (shellText(shellArgs) || "") : ""; } catch (e) { command = ""; }
+    findings.forEach(function (f) {
+      for (var i = 0; i < grants.length; i++) {
+        if (grantCovers(f, grants[i], agent, tool, full, command)) { f.waived = "grant"; used = used || grants[i].id; return; }
+      }
+    });
+    return used;
   }
 
   // findings no break glass waives and observe mode still enforces
@@ -2982,7 +3079,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     findings.sort(function (a, b) { return VERDICT_RANK[b.verdict] - VERDICT_RANK[a.verdict]; });
     delete decision.would; delete decision.breakglass;
     var bg = activeBreakglass(policy.breakglass, now);
-    findings.forEach(function (f) { delete f.waived; if (bg && waived(f, bg)) f.waived = "breakglass"; });
+    findings.forEach(function (f) {
+      if (f.waived !== "grant") delete f.waived; // a person's grant for this agent (check sets it) stays
+      if (bg && !f.waived && waived(f, bg)) f.waived = "breakglass";
+    });
     if (bg && findings.some(function (f) { return f.waived; })) decision.breakglass = bg.id;
     var live = findings.filter(function (f) { return !f.waived; }), verdict = live.length ? live[0].verdict : "allow";
     if (policy.mode === "observe" && verdict !== "allow") {

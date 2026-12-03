@@ -118,6 +118,54 @@ def cmd_breakglass(args) -> int:
     return 0
 
 
+def _minutes(text: str) -> int:
+    """``10m``, ``2h`` or a number of minutes."""
+    t = str(text).strip().lower()
+    if t.endswith("h") and t[:-1].isdigit():
+        return int(t[:-1]) * 60
+    if t.endswith("m") and t[:-1].isdigit():
+        return int(t[:-1])
+    if t.isdigit():
+        return int(t)
+    raise ValueError(f"--for: {text} is not a time such as 10m or 2h")
+
+
+def cmd_grant(args) -> int:
+    """``verfy grant`` (0.48.0): just-in-time permission for one agent, for a while, within what it names."""
+    from . import control
+    home = _cli().verfy_home()
+    if args.agent in (None, "list"):
+        grants = control.active(home)
+        if not grants:
+            print("No grant is in force.")
+        for g in grants:
+            scope = "; ".join(f"{k} {', '.join(g[k])}" for k in ("tools", "commands", "rules") if g.get(k))
+            print(f"{g['id']}  {g['agent']}  until {g['until']}  {scope}  ({g['reason']})")
+        return 0
+    if args.agent == "revoke":
+        gone = control.revoke_grant(home, args.id)
+        print("Ended: " + ", ".join(g["id"] for g in gone) if gone else "No such grant is in force.")
+        return 0
+    if not _person("verfy grant"):
+        return 1
+    try:
+        minutes = _minutes(args.duration)
+        print(f"{args.agent} may, for {minutes} minute(s), do what the rules would ask a person about, within:")
+        for k, v in (("tools", args.tool), ("commands", args.command), ("rules", args.rule)):
+            if v:
+                print(f"  {k}: {', '.join(v)}")
+        print("What a rule denies, what guards Verfy and a stop stay on. Each action it lets through is recorded with the grant's id.")
+        if not args.yes and input("Type yes to give it: ").strip().lower() != "yes":
+            print("Nothing given.")
+            return 1
+        g = control.open_grant(home, args.agent, minutes, args.reason or "", args.tool, args.command, args.rule)
+    except ValueError as e:
+        print(f"verfy grant: {e}", file=sys.stderr)
+        return 2
+    print(f"Given until {g['until']} ({g['id']}). `verfy grant revoke {g['id']}` ends it sooner.")
+    return 0
+
+
 def cmd_today(args) -> int:
     from . import daily
     from .receipts import read_ledger, verify_ledger
@@ -936,6 +984,11 @@ def cmd_bench(args) -> int:
     except (OSError, ValueError) as err:
         print(f"verfy bench: {err}", file=sys.stderr)
         return 2
+    if args.what == "security":  # the Verfy Agent Security Benchmark (0.48.0)
+        from . import asb
+        res = {"version": __version__, **asb.run(pol if args.policy else None, args.category)}
+        print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + asb.report(res, missed=args.missed))
+        return 0
     res = {"version": __version__, "platform": bench.platform_info(), **bench.run(pol, rounds=args.rounds)}
     if args.hook:
         with tempfile.TemporaryDirectory() as d:  # its own Verfy folder, so the measured calls leave no receipt in yours
@@ -1414,6 +1467,16 @@ def register(sub, pol) -> None:
     p.add_argument("--reason")
     p.add_argument("--rule", action="append", help="waive only this rule (or VFY-XX-* pattern); repeat for more; default: every rule that asks")
     p.set_defaults(fn=cmd_breakglass)
+    p = sub.add_parser("grant", help="just-in-time permission: let one agent do what the rules would ask about, for a while, within named tools, commands or rules")
+    p.add_argument("agent", nargs="?", help="the agent's name as it signs receipts (or * for every agent); `list` or `revoke` to see or end grants")
+    p.add_argument("id", nargs="?", help="with revoke: the grant to end (all of them when left out)")
+    p.add_argument("--for", dest="duration", default="15m", help="how long: 10m, 2h (at most 4h; default 15m)")
+    p.add_argument("--reason", help="why, in a few words; it is recorded")
+    p.add_argument("--tool", action="append", help="a tool name or pattern it covers (repeat for more)")
+    p.add_argument("--command", action="append", help="a shell command pattern it covers, such as 'git push origin release/*' (repeat for more)")
+    p.add_argument("--rule", action="append", help="a rule id or pattern it covers, such as VFY-SH-004 (repeat for more)")
+    p.add_argument("--yes", action="store_true", help="give it without the question (a person still has to run this)")
+    p.set_defaults(fn=cmd_grant)
     p = sub.add_parser("today", help="what your agents did today, in plain words, from the receipts")
     p.add_argument("--date", help="another day, YYYY-MM-DD")
     p.add_argument("--ledger")
@@ -1582,7 +1645,10 @@ def register(sub, pol) -> None:
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_slo)
 
-    p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks")
+    p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks; `bench security` runs the Verfy Agent Security Benchmark")
+    p.add_argument("what", nargs="?", choices=["security"], help="security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category")
+    p.add_argument("--category", help="with security: only this category, such as ASI01")
+    p.add_argument("--missed", action="store_true", help="with security: list each attack that got through and each false alarm")
     p.add_argument("--policy")
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--hook", action="store_true", help="also time the whole hook as agents run it (a new process per call)")

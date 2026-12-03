@@ -188,6 +188,8 @@ def build_receipt(*, seq: int, prev: str | None, agent: str, session: str, actio
             # observe mode: what would have happened; emergency access: the window that let it through (control.py)
             **({"would": decision["would"]} if decision.get("would") in ("ask", "deny") else {}),
             **({"breakglass": str(decision["breakglass"])[:100]} if decision.get("breakglass") else {}),
+            # 0.48.0: the just-in-time grant (verfy grant) a person gave this agent that let it through
+            **({"grant": str(decision["grant"])[:100]} if decision.get("grant") else {}),
         },
         "outcome": outcome,
         "tool_sha256": tool_sha256,

@@ -8,8 +8,8 @@ export interface Finding {
   rule: string;
   verdict: Verdict;
   message: string;
-  /** set when emergency access (`verfy breakglass`) waived this finding */
-  waived?: "breakglass";
+  /** set when emergency access (`verfy breakglass`) or a person's grant for this agent (`verfy grant`, 0.48.0) waived this finding */
+  waived?: "breakglass" | "grant";
 }
 
 export interface CheckResult {
@@ -22,6 +22,8 @@ export interface CheckResult {
   would?: "ask" | "deny";
   /** the emergency access window that let this through */
   breakglass?: string;
+  /** the just-in-time grant (`verfy grant`, 0.48.0) that let this through */
+  grant?: string;
 }
 
 /** Context a caller may pass to check(). */
