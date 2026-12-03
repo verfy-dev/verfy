@@ -155,6 +155,7 @@ class Supervisor:
         self.stop_r, self.stop_w = os.pipe()
         self.own_exe = os.path.realpath(os.readlink("/proc/self/exe"))
         self.started: dict[str, int] = {}
+        self.decided: dict[tuple, dict] = {}
         self.refused: list[tuple[str, str]] = []
         self.session = "ses_watch_" + os.urandom(6).hex()
         self.thread = threading.Thread(target=self._serve, name="verfy-watch", daemon=True)
@@ -257,11 +258,18 @@ class Supervisor:
         if not self._valid(fd, nid):  # the process changed while being read
             return False, errno.EPERM
         line = command_line(path, argv, cwd, str(self.policy.get("workspace") or ""))
-        decision = judge(line, self.policy, self.agent)
-        allowed = decision["verdict"] == "allow" or (decision["verdict"] == "ask" and self.on_ask == "allow")
         name = Path(path).name or path
+        # a shell tries each folder on PATH in turn after a refusal: one decision, one message, one receipt for them all
+        key = (name, tuple(argv[1:]), cwd)
+        seen = key in self.decided
+        if not seen:
+            self.decided[key] = judge(line, self.policy, self.agent)
+        decision = self.decided[key]
+        allowed = decision["verdict"] == "allow" or (decision["verdict"] == "ask" and self.on_ask == "allow")
         first = name not in self.started
-        self.started[name] = self.started.get(name, 0) + 1
+        self.started[name] = self.started.get(name, 0) + (0 if seen else 1)
+        if seen:
+            return allowed, errno.EPERM
         if not allowed:
             why = "; ".join(f"[{f['rule']}] {f['message']}" for f in decision["findings"] if f.get("verdict") != "allow")
             self.refused.append((line, why))
