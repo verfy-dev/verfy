@@ -153,7 +153,7 @@ class Supervisor:
         self.prog = _prog()
         self.parent, self.child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         self.stop_r, self.stop_w = os.pipe()
-        self.first = True
+        self.own_exe = os.path.realpath(os.readlink("/proc/self/exe"))
         self.started: dict[str, int] = {}
         self.refused: list[tuple[str, str]] = []
         self.session = "ses_watch_" + os.urandom(6).hex()
@@ -232,9 +232,18 @@ class Supervisor:
         except OSError:
             return False
 
+    def _ours(self, pid: int) -> bool:
+        """``pid`` is the child Verfy forked, still running Verfy's own program: its exec is the command itself, which a
+        person started (it may try several places on PATH). Once it runs the command, what it starts is checked."""
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                ppid = int(f.read().rsplit(b")", 1)[1].split()[1])
+            return ppid == os.getpid() and os.path.realpath(os.readlink(f"/proc/{pid}/exe")) == self.own_exe
+        except (OSError, ValueError, IndexError):
+            return False
+
     def _decide(self, fd: int, nid: int, pid: int, nr: int, args: tuple) -> tuple[bool, int]:
-        if self.first:  # the command itself, which a person started
-            self.first = False
+        if self._ours(pid):
             return True, 0
         execveat = nr == EXEC[platform.machine()][2]
         try:
@@ -294,8 +303,13 @@ def run(command: list[str], policy: dict, *, on_ask: str = "deny", record: Calla
             preexec()
         sup.child()
 
+    import shutil
+    found = shutil.which(command[0], path=(env if env is not None else os.environ).get("PATH"))
+    if found is None:
+        sup.stop()
+        raise WatchError(errno.ENOENT, f"{command[0]}: no such program")
     try:
-        code = subprocess.call(command, env=env, preexec_fn=confine, pass_fds=(sup.child_end.fileno(),))  # noqa: PLW1509
+        code = subprocess.call(command, executable=found, env=env, preexec_fn=confine, pass_fds=(sup.child_end.fileno(),))  # noqa: PLW1509
     finally:
         sup.stop()
     if sup.error is not None:

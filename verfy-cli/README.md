@@ -501,6 +501,18 @@ verfy egress --port 8899                         # the proxy on its own, for pro
 
 HTTPS passes as a tunnel: the host and port are checked, not what is sent. A host the policy would ask about is refused (`--on-ask allow` lets it through and records it). The first connection to each host and each refused one become receipts. Without `--landlock`, only programs that honour `HTTPS_PROXY` and `HTTP_PROXY` go through it (curl, git over HTTPS, pip, npm, Python, Go and Rust clients, Node with `NODE_USE_ENV_PROXY`); with it, the kernel stops the rest from connecting at all. Landlock holds TCP by port, not by host. From 0.44.0 a seccomp filter also lets the command open only TCP, Unix and netlink sockets, so UDP (DNS lookups, which can carry data out in the names they ask for, and QUIC), raw and packet sockets, SCTP and TCP Fast Open fail; the proxy resolves names for it. A resolver on the machine reached over a Unix socket (systemd-resolved's varlink, nscd) still answers lookups. On Windows a program that ignores the proxy settings is not held: that needs the firewall, and an administrator.
 
+### What a command starts
+
+The hooks check the command an agent asks to run, not the programs that command then starts: a package's install script running `sh -c "curl ... | sh"`, a test that deletes a path it built, a build step that pushes. On Linux, `verfy run --watch -- COMMAND` (0.46.0) checks each of those before it runs. A seccomp filter, kept by everything the command starts, hands every `execve` to Verfy. Verfy reads the program's real path, its arguments and its working folder, and checks them with the same rules and script reading as `verfy check`. It needs Linux 5.5 or later and no administrator.
+
+```bash
+verfy run --watch -- npm install                  # each program npm and its packages start, checked first
+verfy run --watch --on-ask allow -- make test     # refuse only what the policy denies; record the rest
+verfy run --watch --landlock --proxy -- ./agent.sh   # with Landlock's write and connect limits and the proxy
+```
+
+A program the policy denies, or would ask about, fails with "operation not permitted", and the command goes on as it would after any failed start. The command itself, which you started, is let through. Each program's first start and each refusal are receipts, and a summary is printed at the end. What a program does without starting another one is held by `--landlock` and `--proxy`, not by `--watch`.
+
 ## PowerShell
 
 From 0.44.0 a command for PowerShell is read the way PowerShell reads it, not with the reader for bash. That covers Claude Code's PowerShell tool, Copilot's `powershell` tool, Codex's `powershell -Command`, Cursor on Windows, and `powershell` or `pwsh` with `-Command` or `-EncodedCommand` inside any command. Verfy splits it into PowerShell's own statements, pipelines and commands, also inside script blocks, `$(...)`, keyword bodies, strings and here-strings, the decoded `-EncodedCommand` and the literal text `Invoke-Expression` runs. On 207 commands this matches PowerShell's own parser, command for command and argument for argument (`tests/test_release_044.py`). Each command is then checked like its bash equivalent: `Remove-Item -Recurse` like `rm -r`, `Get-Content` like `cat`, `Invoke-WebRequest -InFile` like `curl -T`, and a `\\server\share` path as the network. Backticks inside names, typographic dashes and quotes, and short parameters (`ri -r -fo`) are read as PowerShell reads them.
