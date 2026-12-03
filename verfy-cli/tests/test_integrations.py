@@ -219,7 +219,7 @@ class CrewHooks(unittest.TestCase):
             allowed, replaced = self.call("refund", {"order": "A-3", "amount": 1})
         self.assertIs(allowed, False)  # CrewAI would run the tool if the hook raised
         self.assertIn("did not run", replaced)
-        self.assertEqual(self.statuses(), [])
+        self.assertEqual(self.statuses(), ["blocked"])  # from 0.47.0 the refusal is recorded (VFY-ADAPT-001)
 
     def test_a_call_another_hook_stopped_is_not_recorded(self):
         data = {"order": "A-4", "amount": 5}

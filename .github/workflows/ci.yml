@@ -67,6 +67,23 @@ jobs:
           verfy check "ls -la"
           verfy demo
 
+  integrations:
+    name: Framework integrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The agent frameworks, at the versions written down
+        run: python -m pip install --disable-pip-version-check -r .github/requirements/integrations.txt
+      - name: Each adapter through its framework's own way of calling a tool (none may be skipped)
+        working-directory: verfy-cli
+        env:
+          VERFY_INTEGRATIONS: "1"
+        run: python -m unittest tests.test_release_047 -v
+
   e2e:
     name: End-to-end
     uses: ./.github/workflows/e2e.yml
