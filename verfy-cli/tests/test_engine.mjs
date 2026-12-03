@@ -68,6 +68,7 @@ async function main() {
     const got = { verdict: r.verdict, kind: r.kind, findings: r.findings.map((f) => Object.assign({ rule: f.rule, verdict: f.verdict, message: f.message }, f.waived ? { waived: f.waived } : {})) };
     if (r.would) got.would = r.would;
     if (r.breakglass) got.breakglass = r.breakglass;
+    if (r.grant) got.grant = r.grant;
     expect("control: " + c.name, got, c.expect);
   }
 

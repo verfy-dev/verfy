@@ -50,7 +50,7 @@ class FixtureTests(unittest.TestCase):
             with self.subTest(c["name"]):
                 r = check(c["action"], {**data["policy"], **c["policy"]}, c["context"])
                 got = {"verdict": r["verdict"], "kind": r["kind"], "findings": [{k: f[k] for k in ("rule", "verdict", "message", "waived") if k in f} for f in r["findings"]]}
-                for k in ("would", "breakglass"):
+                for k in ("would", "breakglass", "grant"):
                     if k in r:
                         got[k] = r[k]
                 self.assertEqual(got, c["expect"])

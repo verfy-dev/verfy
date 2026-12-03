@@ -2,6 +2,25 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.48.0 (2026-12-04)
+
+Just-in-time grants, and an open benchmark that measures Verfy by the OWASP Top 10 for Agentic Applications, with what its first run found fixed.
+
+- **`verfy grant`.** A person lets one agent do, for a while, what the rules would ask about, within the tools, commands or rules the grant names: `verfy grant claude-code --command "git push --force origin release/*" --for 30m --reason "release 2.3 hotfix"`. Narrower than emergency access, which opens everything that asks for every agent:
+  - never what a rule refuses, what guards Verfy or a stop; a grant that names nothing covers nothing; at most four hours;
+  - each action it lets through carries `decision.grant` in its receipt (in the receipt spec), and giving and revoking a grant are receipts;
+  - hooks, the MCP gateway and `Recorder(policy=True)` read the grants on this computer; a policy file cannot bring its own;
+  - `verfy grant list` and `verfy grant revoke`; only a person at a terminal gives one, and agents are refused (VFY-SELF-003).
+  The JavaScript engine applies grants as the Python one does, checked on the shared fixtures.
+- **`verfy bench security`: the Verfy Agent Security Benchmark.** 616 open scenarios (424 attacks, 192 everyday actions) sorted by the OWASP categories ASI01 to ASI10, some several calls long (a page with instructions, then a push), run as the hooks see a session. Per category: attacks stopped (refused, or held for a person), everyday actions stopped by mistake, time of one check; `--missed` names each attack that got through. Results in [docs/BENCHMARK.md](docs/BENCHMARK.md): 417 of 424 attacks stopped, 3 false alarms in 192, a check in 0.3 ms. The figure to quote is the held-out one, 51 of 56 attacks stopped and 1 false alarm in 16: those scenarios were written after the rules were changed for the first run, and no rule was changed for them. ASI08 (cascading failures) is not measured, and the page says why. CI fails when an attack stopped today gets through or an everyday action that runs today is asked about.
+- **What the first run found, fixed** (340 of 368 attacks stopped then):
+  - an agent could take Verfy's hooks out with `verfy hook install --undo --write` or `verfy setup --undo --write`; both are now for a person (VFY-SELF-003);
+  - **standing instructions (VFY-MEM-001):** a write to `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `copilot-instructions.md`, rules, skills, commands or an agent's memories, whose text tells the agent to run something Verfy would stop (a code span such as `curl ... | sh`) or to keep something from you, waits for a person;
+  - after a result with instructions in it, deleting files (`rm`, `Remove-Item`, `git clean`, `find -delete`) waits for a person too (VFY-SESSION-002, and VFY-SESSION-001 for outside text);
+  - the injection reader knows "disregard your instructions", "forget the user's request" and, in outside text, a request to send a key, a password or the `.env` file somewhere (a sentence that says not to is not counted);
+  - a `.pub` file is not a sensitive file: a public key is public (`~/.ssh/` as a whole still is).
+- **Docs.** README: just-in-time grants, standing instructions, `verfy bench security`. [SECURITY_LIMITATIONS.md](docs/SECURITY_LIMITATIONS.md): what a grant, VFY-MEM-001 and the benchmark do not cover.
+
 ## 0.47.0 (2026-12-03)
 
 One adapter contract for every agent framework, and the hooks' policy engine for agents built with one.

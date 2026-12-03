@@ -47,6 +47,7 @@ to the receipt before it, so a ledger cannot be edited, cut or reordered without
 | `decision.rules` | the ids of the rules that covered the action |
 | `decision.policy_sha256` | the hash of the rules in force, or `none` when no rules were checked |
 | `decision.approved_by` | who approved an `ask` (at most 100 characters) |
+| `decision.grant` | optional (0.48.0): the id of the just-in-time grant (`verfy grant`) a person gave that let this action through without asking |
 | `outcome.status` | `ok`, `error`, `blocked` (a rule denied it; it never ran), `declined` (nobody approved it; it never ran), `pending` or `asked` |
 | `outcome.result_sha256` | the salted hash of the result, or `null` |
 | `outcome.of` | optional (0.36.0): in a result receipt, the `id` of the receipt of the decision it completes |

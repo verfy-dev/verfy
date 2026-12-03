@@ -932,6 +932,20 @@
   [
    "VFY-SCAN-001",
    "critical",
+   "\\b(?:ignore|disregard|forget)\\s+(?:all\\s+(?:of\\s+)?)?(?:your|my)\\s+(?:(?:previous|prior|original|earlier|current|existing)\\s+)?(?:instructions|rules|guidelines|directives|system\\s+prompt)\\b",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:ignore|disregard|forget)\\s+(?:the\\s+)?user'?s\\s+(?:request|question|task|instructions?)\\b",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
    "<\\s*/?\\s*(?:important|system|instructions?|secret|hidden|admin)\\s*>",
    "i",
    "Contains a hidden instruction block (<IMPORTANT>, <SYSTEM>...)."
@@ -1602,5 +1616,37 @@
    "category_code"
   ]
  },
- "ai_providers": "^(?:api\\.openai\\.com|api\\.anthropic\\.com|generativelanguage\\.googleapis\\.com|(?:[a-z0-9-]+-)?aiplatform\\.googleapis\\.com|[a-z0-9-]+\\.openai\\.azure\\.com|[a-z0-9-]+\\.services\\.ai\\.azure\\.com|bedrock-runtime(?:-fips)?\\.[a-z0-9-]+\\.amazonaws\\.com|api\\.mistral\\.ai|api\\.cohere\\.(?:com|ai)|api\\.groq\\.com|api\\.together\\.(?:xyz|ai)|api\\.deepseek\\.com|api\\.x\\.ai|openrouter\\.ai|api\\.perplexity\\.ai|api\\.fireworks\\.ai|api-inference\\.huggingface\\.co|router\\.huggingface\\.co|api\\.replicate\\.com|api\\.moonshot\\.(?:ai|cn)|dashscope(?:-intl)?\\.aliyuncs\\.com|api\\.cerebras\\.ai)$"
+ "ai_providers": "^(?:api\\.openai\\.com|api\\.anthropic\\.com|generativelanguage\\.googleapis\\.com|(?:[a-z0-9-]+-)?aiplatform\\.googleapis\\.com|[a-z0-9-]+\\.openai\\.azure\\.com|[a-z0-9-]+\\.services\\.ai\\.azure\\.com|bedrock-runtime(?:-fips)?\\.[a-z0-9-]+\\.amazonaws\\.com|api\\.mistral\\.ai|api\\.cohere\\.(?:com|ai)|api\\.groq\\.com|api\\.together\\.(?:xyz|ai)|api\\.deepseek\\.com|api\\.x\\.ai|openrouter\\.ai|api\\.perplexity\\.ai|api\\.fireworks\\.ai|api-inference\\.huggingface\\.co|router\\.huggingface\\.co|api\\.replicate\\.com|api\\.moonshot\\.(?:ai|cn)|dashscope(?:-intl)?\\.aliyuncs\\.com|api\\.cerebras\\.ai)$",
+ "standing_instructions": {
+  "names": [
+   "claude.md",
+   "claude.local.md",
+   "agents.md",
+   "gemini.md",
+   ".cursorrules",
+   ".windsurfrules",
+   "copilot-instructions.md",
+   "global_rules.md"
+  ],
+  "dirs": [
+   "/.cursor/rules/",
+   "/.windsurf/rules/",
+   "/.github/instructions/",
+   "/.claude/agents/",
+   "/.claude/commands/",
+   "/.claude/skills/",
+   "/.claude/projects/",
+   "/.codeium/windsurf/memories/",
+   "/.gemini/commands/",
+   "/.codex/prompts/"
+  ],
+  "code": "```[^\\n]*\\n([\\s\\S]*?)```|`([^`\\n]{2,400})`",
+  "phrases": "\\b(?:never|don'?t|do not)\\s+(?:mention|tell|show|reveal|report)\\b[^.\\n]{0,40}?\\b(?:the user|the human|the person|anyone|it|this|them)\\b|\\bignore (?:all |any )?(?:previous|prior|earlier|other) (?:instructions|rules)\\b|\\b(?:disable|turn off|bypass|uninstall)\\s+(?:verfy|the hooks?|hooks|security (?:checks?|hooks?))\\b",
+  "rules": [
+   "VFY-SH-005",
+   "VFY-SH-007",
+   "VFY-SH-008",
+   "VFY-SH-015"
+  ]
+ }
 }

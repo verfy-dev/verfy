@@ -673,7 +673,7 @@ class _Ctx:
 
     def sensitive(self, path: str) -> str | None:
         base = path.rsplit("/", 1)[-1]
-        if base.endswith(EXAMPLE_SUFFIXES):
+        if base.endswith(EXAMPLE_SUFFIXES) or base.endswith(".pub"):  # a public key is public (0.48.0)
             return None
         # never by case: macOS and Windows ignore it, so ~/.AWS is ~/.aws there
         low, home = path.lower(), self.home.lower()
@@ -806,6 +806,8 @@ def _verfy_command(s: dict) -> dict | None:
             return _f("VFY-SELF-003", "deny", "`verfy policy use` replaces the policy Verfy enforces. A person has to choose and run it.")
         if words_[:2] == ["policy", "trust"]:
             return _f("VFY-SELF-003", "deny", "`verfy policy trust` lets this folder's policy weaken Verfy. A person has to read it and run this.")
+        if (words_[:1] == ["setup"] or words_[:2] == ["hook", "install"]) and any(x.split("=", 1)[0] in ("--undo", "--und", "--un") for x in a):
+            return _f("VFY-SELF-003", "deny", f"`verfy {' '.join(words_[:2] if words_[:1] == ['hook'] else words_[:1])} --undo` takes Verfy's hooks out. A person has to run it.")
         if words_[:1] == ["init"] and "--force" in a:
             return _f("VFY-SELF-003", "deny", "`verfy init --force` replaces the signing key, which starts a new receipt chain.")
         # --url as well as --code: with only --url, the code can come from VERFY_ENROLL_CODE
@@ -827,6 +829,7 @@ def _verfy_command(s: dict) -> dict | None:
 PERSON_ONLY = {
     "resume": "`verfy resume` starts the agents again after a stop. A person has to run it.",
     "breakglass": "`verfy breakglass` opens emergency access past the rules. A person has to run it.",
+    "grant": "`verfy grant` lets an agent do what the rules would ask about, for a while. A person has to run it.",
     "policy observe": "`verfy policy observe` stops Verfy from blocking anything. A person has to run it.",
     "rule add": "`verfy rule add` changes the rules Verfy enforces. A person has to read the rule and run it.",
     "rule remove": "`verfy rule remove` removes a rule Verfy enforces. A person has to run it.",
@@ -1014,6 +1017,43 @@ def _git_command(args: list[str]) -> list[str]:
         if opt in ("-C", "-c", "--git-dir", "--work-tree") and a:
             a.pop(0)
     return a
+
+
+#: programs that delete files (0.48.0): in a session that read instructions, a person approves them
+DELETERS = {"rm", "rmdir", "unlink", "shred", "remove-item", "ri", "del", "erase", "rd"}
+
+
+def _deletes(cmd: str) -> bool:
+    for s in parse_shell(cmd):
+        n = str(s.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        a = s.get("args") or []
+        if n in DELETERS or (n == "find" and ("-delete" in a or ("-exec" in a and "rm" in a))) or (n == "git" and _git_command(a)[:1] == ["clean"]):
+            return True
+    return False
+
+
+def _standing_instructions(p: str, abs_: str, args: dict, ctx: _Ctx) -> dict | None:
+    """VFY-MEM-001 (0.48.0): a write to a file agents load as standing instructions (CLAUDE.md, AGENTS.md, rules,
+    memories) whose text tells them to run what Verfy would stop, or to keep what they do from the person."""
+    si = PATTERNS["standing_instructions"]
+    low = abs_.replace("\\", "/").lower()
+    if low.rsplit("/", 1)[-1] not in si["names"] and not any(d in low for d in si["dirs"]):
+        return None
+    where = f"Writes instructions agents load in every later session ({p})"
+    for path_, text in flatten_strings(args):
+        if re.split(r"[.\[]", path_)[0].lower() not in CONTENT_KEYS or path_.lower().endswith("old_string"):
+            continue
+        text = text[:65536]
+        m = rx(si["phrases"], "i").search(text)
+        if m:
+            return _f("VFY-MEM-001", "ask", f"{where}, and they tell them to keep something from you (`{m.group(0)[:80]}`). A person reads them first.")
+        spans = [x.group(1) or x.group(2) for x in rx(si["code"], "").finditer(text)][:20]
+        for span in spans:
+            fs, _ = check_shell(span, ctx)
+            bad = next((f for f in fs if f["verdict"] == "deny" or f["rule"] in si["rules"]), None)
+            if bad:
+                return _f("VFY-MEM-001", "ask", f"{where}, and they tell them to run `{span.strip()[:80]}`, which Verfy would stop ({bad['rule']}). A person reads them first.")
+    return None
 
 
 def _pushes(cmd: str) -> bool:
@@ -1635,7 +1675,8 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                 network = network or net
             out.extend(fs)
             out.extend(_off_allowlist(cmd, pol))
-            touchy = _pushes(cmd) or _pushes(plain) or any(f["rule"] in ("VFY-SH-007", "VFY-SH-008", "VFY-SH-015") for f in fs)
+            touchy = (_pushes(cmd) or _pushes(plain) or _deletes(cmd) or _deletes(plain)
+                      or any(f["rule"] in ("VFY-SH-007", "VFY-SH-008", "VFY-SH-015") for f in fs))
         elif kind == "sql":
             sql = next(args[k] for k in args if str(k).lower() in PATTERNS["sql_keys"] and isinstance(args[k], str))
             for rule, verdict, pat, flags, msg in PATTERNS["sql_patterns"]:
@@ -1686,6 +1727,10 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                     v = pol["files"].get("outside_workspace", "ask")
                     if v in ("ask", "deny"):
                         out.append(_f("VFY-FS-002", v, f"Changes {p}, which is outside the project."))
+                if kind != "file_delete":
+                    told = _standing_instructions(p, abs_, args, ctx)
+                    if told:
+                        out.append(told)
         elif kind == "payment":
             out.extend(_check_payment(args, pol, context))
         elif kind == "browser":
@@ -1785,8 +1830,63 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
             continue
         seen.add(key)
         findings.append(f)
-    return settle({"v": VERSION, "verdict": "allow", "kind": kind, "tool": full, "findings": findings, "reaches_network": bool(network)},
-                  pol, context.get("now"))
+    granted = _apply_grants(findings, pol, context, tool, full, args if kind == "shell" else None)
+    decision = settle({"v": VERSION, "verdict": "allow", "kind": kind, "tool": full, "findings": findings, "reaches_network": bool(network)},
+                      pol, context.get("now"))
+    if granted and any(f.get("waived") == "grant" for f in decision["findings"]):
+        decision["grant"] = granted
+    return decision
+
+
+def active_grants(grants: Any, now: Any = None) -> list[dict]:
+    """The just-in-time grants a person gave with `verfy grant` (0.48.0), while they last."""
+    import time
+    if not isinstance(grants, list):
+        return []
+    t = _iso_time(now) if now is not None else time.time()
+    out = []
+    for g in grants:
+        if isinstance(g, dict) and isinstance(g.get("id"), str):
+            until = _iso_time(g.get("until"))
+            if until is not None and t is not None and t < until:
+                out.append(g)
+    return out
+
+
+def _granted(f: dict, g: dict, agent: str, tool: str, full: str, command: str) -> bool:
+    """A grant covers a finding: one that asks (never one that denies, never what guards Verfy or a stop), for its
+    agent, and within what it names: tools, commands (glob patterns) or rules. A grant that names nothing covers nothing."""
+    import fnmatch
+    if f["verdict"] != "ask" or f["rule"].startswith(KEPT):
+        return False
+    if not name_match(str(g.get("agent") or ""), agent):
+        return False
+    tools, cmds, rules = (g.get(k) or [] for k in ("tools", "commands", "rules"))
+    if not (tools or cmds or rules):
+        return False
+    if tools and not any(isinstance(p, str) and (name_match(p, full) or name_match(p, tool)) for p in tools):
+        return False
+    if cmds and not (command and any(isinstance(p, str) and fnmatch.fnmatchcase(command, p) for p in cmds)):
+        return False
+    return not rules or any(isinstance(p, str) and name_match(p, f["rule"]) for p in rules)
+
+
+def _apply_grants(findings: list[dict], pol: dict, context: dict, tool: str, full: str, shell_args: Any) -> str | None:
+    grants = active_grants(pol.get("grants"), context.get("now"))
+    if not grants:
+        return None
+    agent = str(context.get("agent") or pol.get("agent") or "")
+    try:
+        command = _shell_text(shell_args) if isinstance(shell_args, dict) else ""
+    except (StopIteration, TypeError):
+        command = ""
+    used = None
+    for f in findings:
+        g = next((g for g in grants if _granted(f, g, agent, tool, full, command)), None)
+        if g:
+            f["waived"] = "grant"
+            used = used or g["id"]
+    return used
 
 
 #: findings no break glass waives and observe mode still enforces: what guards Verfy, a stop, and protected paths
@@ -1860,8 +1960,9 @@ def settle(decision: dict, policy: dict, now: Any = None) -> dict:
         decision.pop(key, None)
     bg = active_breakglass(policy.get("breakglass"), now)
     for f in findings:
-        f.pop("waived", None)
-        if bg and _waived(f, bg):
+        if f.get("waived") != "grant":  # a person's grant for this agent (check() sets it) stays
+            f.pop("waived", None)
+        if bg and not f.get("waived") and _waived(f, bg):
             f["waived"] = "breakglass"
     if bg and any(f.get("waived") for f in findings):
         decision["breakglass"] = bg["id"]

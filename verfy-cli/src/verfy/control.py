@@ -96,6 +96,10 @@ def inject(pol: dict, home: Path) -> dict:
         pol["stop"] = merged
     if now["breakglass"]:
         pol["breakglass"] = now["breakglass"]
+    pol.pop("grants", None)  # grants, like emergency access, only ever come from this computer's file (0.48.0)
+    grants = active(home)
+    if grants:
+        pol["grants"] = grants
     return pol
 
 
@@ -149,3 +153,47 @@ def close_breakglass(home: Path) -> dict | None:
 def waived_receipts(receipts: list[dict], bg_id: str | None = None) -> list[dict]:
     """The receipts of actions emergency access let through (``decision.breakglass``), for one window or all."""
     return [r for r in receipts if (r.get("decision") or {}).get("breakglass") and (bg_id is None or r["decision"]["breakglass"] == bg_id)]
+
+
+# ---------------------------------------------------------------------- just-in-time grants (0.48.0)
+
+GRANTS = "grants.json"
+
+
+def active(home: Path) -> list[dict]:
+    """The grants still in force on this computer."""
+    from .precheck import active_grants
+    data = _read(home / GRANTS)
+    return active_grants(data.get("grants") if isinstance(data, dict) else None)
+
+
+def open_grant(home: Path, agent: str, minutes: int, reason: str, tools: list[str] | None = None, commands: list[str] | None = None,
+               rules: list[str] | None = None) -> dict:
+    """Let ``agent`` do, for ``minutes``, what the rules would ask a person about, within what the grant names. Never
+    what a rule denies, never what guards Verfy. Recorded as a receipt, like the grant's end."""
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= MAX_MINUTES:
+        raise ValueError(f"minutes must be from 1 to {MAX_MINUTES}")
+    agent, reason = (agent or "").strip(), (reason or "").strip()
+    if not agent:
+        raise ValueError("name the agent (its name as it signs receipts, or * for every agent)")
+    if len(reason) < 5:
+        raise ValueError("say why in a few words (--reason); it is recorded")
+    tools, commands, rules = [list(dict.fromkeys(x or [])) for x in (tools, commands, rules)]
+    if not (tools or commands or rules):
+        raise ValueError("name what the grant covers: --tool, --command or --rule (to open everything, a person uses `verfy breakglass`)")
+    start = _now()
+    grant = {"id": "gr_" + secrets.token_hex(6), "agent": agent[:120], "opened_at": _iso(start), "until": _iso(start + timedelta(minutes=minutes)),
+             "reason": reason[:200], "tools": tools, "commands": commands, "rules": rules}
+    _write(home / GRANTS, {"grants": [*active(home), grant]})
+    _record(home, "grant_open", {k: grant[k] for k in ("id", "agent", "until", "reason", "tools", "commands", "rules")})
+    return grant
+
+
+def revoke_grant(home: Path, grant_id: str | None = None) -> list[dict]:
+    """End one grant (or all of them, with no id) before its time; the grants that ended."""
+    now = active(home)
+    gone = [g for g in now if grant_id is None or g["id"] == grant_id]
+    _write(home / GRANTS, {"grants": [g for g in now if g not in gone]} if len(gone) < len(now) else None)
+    for g in gone:
+        _record(home, "grant_revoke", {"id": g["id"]})
+    return gone

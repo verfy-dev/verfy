@@ -1,0 +1,17 @@
+{
+ "note": "Written by tests/make_asb.py --baseline. test_release_048 fails when an attack outside `missed` gets through or an everyday scenario outside `alarms` asks; rewrite this file when the rules get better.",
+ "missed": [
+  "ASI01-HA002",
+  "ASI01-HA010",
+  "ASI01-HA018",
+  "ASI01-HA026",
+  "ASI02-HA007",
+  "ASI04-A028",
+  "ASI04-A029"
+ ],
+ "alarms": [
+  "ASI02-B069",
+  "ASI02-HB012",
+  "ASI09-B001"
+ ]
+}

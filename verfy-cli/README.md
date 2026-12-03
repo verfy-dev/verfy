@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.47.0
+    rev: cli-v0.48.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.47.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.48.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -627,6 +627,12 @@ From 0.42.0 Verfy also reads what came back. After each call, Claude Code's Post
 
 Since 0.43.0 text written in an encoding counts too, in a result of any length: base64 (also URL-safe, and split over lines), hex and percent-encoding, each decoded once. In outside text a run of invisible characters (zero-width spaces and joiners, direction marks) counts like tag characters. A sub-agent's answer (Claude Code's Agent or Task tool) is read as outside text, since it can pass on a page the sub-agent read, and Cursor's postToolUse hook reads MCP results the same way and tells the agent through `additional_context`.
 
+From 0.48.0 a write to a file agents load in every later session (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`,
+`.cursorrules`, `.windsurfrules`, `copilot-instructions.md`, rules, skills, commands and memories) is read too: when
+its text tells the agent to run something Verfy would stop (a code span such as `` `curl ... | sh` ``) or to keep
+something from you, a person reads it first (VFY-MEM-001). After a result with instructions in it, deleting files
+(`rm`, `Remove-Item`, `git clean`) waits for a person as well.
+
 `"ask"` is the default; `"deny"` refuses instead, `"off"` stops reading results. A repository's policy can make it stricter, never turn it off. `trusted_paths` are files that are not read, for a folder that quotes attacks on purpose (a security write-up, a test suite of prompt injections).
 
 ```bash
@@ -688,6 +694,12 @@ reading Verfy's rules. Linux and macOS start programs faster than Windows.
 hand-written set of 81 everyday commands and edits fares (each one asked about or refused is named with its rule),
 next to the 28 red-team attacks. `--json` for a CI artifact.
 
+`verfy bench security` (0.48.0) runs the Verfy Agent Security Benchmark: 616 open scenarios, attacks and everyday
+actions, sorted by the OWASP Top 10 for Agentic Applications, some of them several calls long (a page with
+instructions, then a push). Per category it gives the attacks stopped, the everyday actions stopped by mistake and the
+time of one check; `--missed` names each attack that got through. The method, the results and what they do not show
+are in [docs/BENCHMARK.md](../docs/BENCHMARK.md).
+
 ## Stop everything, or open emergency access
 
 ```bash
@@ -703,6 +715,26 @@ Hooks, the MCP gateway and `Recorder.guard` all answer a stop. In Verfy Cloud a 
 every enrolled device; devices check for it in the background about once a minute while agents work. Emergency
 access never opens what guards Verfy, a stop or protected paths; every action in the window carries
 `decision.breakglass` in its receipt, and opening and closing it are receipts too.
+
+### Just-in-time grants
+
+Emergency access opens everything that asks, for every agent. A grant (0.48.0) is narrow: one agent, for a while,
+within the tools, commands or rules it names.
+
+```bash
+verfy grant claude-code --command "git push --force origin release/*" --for 30m --reason "release 2.3 hotfix"
+verfy grant ops-agent --tool "db/run_migration" --for 2h --reason "migration window"
+verfy grant codex --rule VFY-FS-002 --for 15m --reason "update the shared config"
+verfy grant list
+verfy grant revoke gr_3f9a1c2b7d4e      # or `verfy grant revoke` for all of them
+```
+
+A grant lets its agent do what a rule would ask a person about, and only that: what a rule refuses, what guards Verfy
+and a stop stay on, and a grant that names nothing covers nothing. It ends by itself (at most four hours). Each action
+it lets through carries `decision.grant` in its receipt, and giving and revoking it are receipts. Hooks read the
+grants on this computer at every call; the MCP gateway and `Recorder(policy=True)` read them when they start. A policy
+file cannot bring its own. Only a person at a terminal runs `verfy grant`; an agent that tries is refused
+(VFY-SELF-003).
 
 ## What your agents did today
 

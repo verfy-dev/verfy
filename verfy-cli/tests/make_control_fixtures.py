@@ -84,7 +84,7 @@ def main() -> None:
     for name, action, policy, context in CASES:
         r = check(action, {**POLICY, **policy}, context)
         expect = {"verdict": r["verdict"], "kind": r["kind"], "findings": [{k: f[k] for k in ("rule", "verdict", "message", "waived") if k in f} for f in r["findings"]]}
-        for k in ("would", "breakglass"):
+        for k in ("would", "breakglass", "grant"):
             if k in r:
                 expect[k] = r[k]
         out.append({"name": name, "action": action, "policy": policy, "context": context, "expect": expect})
