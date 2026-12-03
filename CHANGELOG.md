@@ -2,6 +2,20 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.46.0 (2026-12-03)
+
+What a command starts, checked before it runs.
+
+- **`verfy run --watch -- COMMAND`** (Linux 5.5 and later, no administrator). The hooks check the command an agent asks to run, but not the programs that command then starts: a package's install script running `sh -c "curl ... | sh"`, a test that deletes a path it built, a build step that pushes. Now each of those is checked before it runs.
+  - A seccomp filter, kept by everything the command starts, hands every `execve` and `execveat` to Verfy.
+  - Verfy reads the program's real path (not the `argv[0]` it claims), its arguments and its working folder from `/proc`. It checks them with the same rules and script reading as `verfy check`, then lets the program start or fails the start with "operation not permitted".
+  - A start the policy would ask about is refused, because nobody can answer from here, unless `--on-ask allow`.
+  - The command itself, which you started, is let through. A shell that retries a refused program in each folder on its PATH gets one decision, one message and one receipt.
+  - Each program's first start and each refusal are receipts, and a summary is printed at the end.
+  - It works alone or with `--landlock` and `--proxy`, which hold what a program does without starting another one.
+  - If Verfy stops, later starts fail rather than run unchecked. macOS and Windows have no equivalent without an administrator or Apple's entitlement, so there `--watch` is refused with the alternative to use.
+- **Tests** on the Linux CI runners, in the kernel: a `rm -rf ~` inside `sh -c` is refused while the commands around it run, a program started three levels down is checked, a key file read is refused unless `--on-ask allow`, and ordinary work passes with nothing refused. HOME is a temporary folder in these tests, so a check that failed could delete only that.
+
 ## 0.45.0 (2026-12-03)
 
 One reading of PowerShell in every engine, rules that match the same text in Python and JavaScript, and a website held to what the release says.
