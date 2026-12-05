@@ -297,6 +297,16 @@ def tighten(base: dict, project: Any) -> dict:
         w = adaptive.get("warmup")
         if isinstance(w, int) and not isinstance(w, bool) and 0 <= w < mine.get("warmup", 50):
             mine["warmup"] = w
+        # the breaker (0.49.0): a project may switch it on and make it trip sooner, never later
+        if adaptive.get("breaker") == "ask":
+            mine["breaker"] = "ask"
+        for key, default in (("breaker_changes", 30), ("breaker_failures", 3)):
+            v = adaptive.get(key)
+            if isinstance(v, int) and not isinstance(v, bool) and 1 <= v < mine.get(key, default):
+                mine[key] = v
+        v = adaptive.get("breaker_minutes")
+        if isinstance(v, int) and not isinstance(v, bool) and mine.get("breaker_minutes", 10) < v <= 1440:
+            mine["breaker_minutes"] = v
         out["adaptive"] = mine
     if part("scripts").get("read") == "on":
         out["scripts"] = {**(out.get("scripts") or {}), "read": "on"}

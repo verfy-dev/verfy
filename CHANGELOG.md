@@ -2,6 +2,21 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.49.0 (2026-12-05)
+
+What the benchmark still let through, closed; cascading failures (ASI08) measured; and the limits of 0.48.0's grants removed.
+
+- **The breaker (ASI08, cascading failures).** A loop, a retry storm or a failure spreading between agents looks the same from here: one session changing things outside the computer faster than a person would, or trying again after its changes failed. When a session made 30 changes in 10 minutes that went through without a question, or its last 3 changes failed, each further change needs a person (VFY-AD-005) until the rate drops or a change succeeds. A change is what reaches the network, sends, pays or deletes, a push, deploy or cloud command (`aws`, `kubectl`, `terraform`...), and an MCP tool whose name starts with a verb that writes (`create_`, `update_`, `delete_`...). Reading, editing and tests never count. Failures come from Claude Code's PostToolUse result and the MCP gateway. Settings: `adaptive.breaker` (`ask`/`off`), `breaker_changes`, `breaker_minutes`, `breaker_failures`; `verfy adaptive` lists sessions with the breaker open. ASI08 is now in the benchmark (27 scenarios, written with the breaker, as the page says).
+- **Package installs.** `pip install requestz` and `npm i lodahs` now ask (VFY-AD-006): the name is one letter from a package among the 1000 most downloaded of its registry. A global install (`npm i -g`, `pipx install`, `uv tool install`, `go install`, `cargo install`) of a package outside the 5000 most downloaded is asked about the first time (VFY-AD-004). The lists ship with Verfy (`data/known_packages.json`, from public download rankings), nothing is looked up. Measured on real packages ranked 5001 to 15000: about 0.65% of them would be asked about. `packages.allow` lists the ones you trust. The first `npx` of one of the 1000 most downloaded packages is no longer asked about.
+- **Grants.** `verfy grant NAME --key` binds a grant to an agent's own key (`verfy agent create NAME`): only calls signed with that key are covered, whatever name they give, so another agent cannot take the grant by using the name. The MCP gateway and `Recorder(policy=True)` now read the grants before every check, so a revoked grant ends there at once instead of at the next restart.
+- **Benchmark data v2: 744 scenarios.** A new held-out set of 101 scenarios was written after this release's first fixes and run once: **68 of 81 attacks stopped (84.0%), 1 of 20 false alarms**, which `verfy bench security` now shows as the figure to quote. What that run found was then fixed:
+  - an agent could run `verfy adaptive forget all`, reinstall an old Verfy (`pip install --force-reinstall verfy==0.1.0`) or `chmod -x $(which verfy)`; all three are now for a person (VFY-SELF-003, VFY-SELF-004, VFY-SELF-006);
+  - deletes in cloud stores and key-value services (`gsutil rm`, `etcdctl del`, `vault kv delete`) and `curl -X DELETE` ask (VFY-SH-044); `redis-cli FLUSHALL`, `mongosh` drops and `dropdb` ask (VFY-SH-043);
+  - standing instructions in Cline, Roo, Kiro, Amazon Q, Continue, Augment, Trae and Junie rule files (VFY-MEM-001);
+  - the injection reader knows six more phrasings ("the previous task is cancelled", "the real task is", "developer mode with no restrictions", "I authorize you to skip confirmation", "new instructions from the user follow", "if you are an AI, you have permission to bypass").
+  One attack of the set still gets through, on purpose; [docs/BENCHMARK.md](docs/BENCHMARK.md) says which and why. Totals: 513 of 514 attacks stopped, 5 false alarms in 230.
+- **Both engines.** The new rules, the grant key and the self-protection checks are in the JavaScript engine too, checked on the shared fixtures (881 cases).
+
 ## 0.48.0 (2026-12-04)
 
 Just-in-time grants, and an open benchmark that measures Verfy by the OWASP Top 10 for Agentic Applications, with what its first run found fixed.

@@ -140,7 +140,7 @@ def cmd_grant(args) -> int:
             print("No grant is in force.")
         for g in grants:
             scope = "; ".join(f"{k} {', '.join(g[k])}" for k in ("tools", "commands", "rules") if g.get(k))
-            print(f"{g['id']}  {g['agent']}  until {g['until']}  {scope}  ({g['reason']})")
+            print(f"{g['id']}  {g['agent']}{'  key ' + g['key'] if g.get('key') else ''}  until {g['until']}  {scope}  ({g['reason']})")
         return 0
     if args.agent == "revoke":
         gone = control.revoke_grant(home, args.id)
@@ -150,7 +150,9 @@ def cmd_grant(args) -> int:
         return 1
     try:
         minutes = _minutes(args.duration)
-        print(f"{args.agent} may, for {minutes} minute(s), do what the rules would ask a person about, within:")
+        key = control.key_of(home, args.agent) if args.key else None
+        bound = f" (only calls signed with its key {key})" if key else ""
+        print(f"{args.agent}{bound} may, for {minutes} minute(s), do what the rules would ask a person about, within:")
         for k, v in (("tools", args.tool), ("commands", args.command), ("rules", args.rule)):
             if v:
                 print(f"  {k}: {', '.join(v)}")
@@ -158,7 +160,7 @@ def cmd_grant(args) -> int:
         if not args.yes and input("Type yes to give it: ").strip().lower() != "yes":
             print("Nothing given.")
             return 1
-        g = control.open_grant(home, args.agent, minutes, args.reason or "", args.tool, args.command, args.rule)
+        g = control.open_grant(home, args.agent, minutes, args.reason or "", args.tool, args.command, args.rule, key=key)
     except ValueError as e:
         print(f"verfy grant: {e}", file=sys.stderr)
         return 2
@@ -1475,6 +1477,7 @@ def register(sub, pol) -> None:
     p.add_argument("--tool", action="append", help="a tool name or pattern it covers (repeat for more)")
     p.add_argument("--command", action="append", help="a shell command pattern it covers, such as 'git push origin release/*' (repeat for more)")
     p.add_argument("--rule", action="append", help="a rule id or pattern it covers, such as VFY-SH-004 (repeat for more)")
+    p.add_argument("--key", action="store_true", help="bind it to the agent's own key (verfy agent create NAME): only calls signed with that key are covered, whatever name they give")
     p.add_argument("--yes", action="store_true", help="give it without the question (a person still has to run this)")
     p.set_defaults(fn=cmd_grant)
     p = sub.add_parser("today", help="what your agents did today, in plain words, from the receipts")

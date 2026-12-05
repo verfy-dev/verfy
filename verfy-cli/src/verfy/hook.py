@@ -552,7 +552,8 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     if home is not None and verdict != "deny" and written and to_action is action_from_payload:
         # Claude Code: the PostToolUse hook finds this call again and records what came of it (record_result)
         remember_call(home, payload, {"of": written[0]["id"], "verdict": verdict, "kind": checked[0][1].get("kind", "other"),
-                                      "rules": sorted({f["rule"] for _, d in checked for f in d["findings"]})})
+                                      "rules": sorted({f["rule"] for _, d in checked for f in d["findings"]}),
+                                      "change": any(adaptive.changes_outside(a, d) for a, d in checked)})
     if verdict == "allow":
         return None
     return _output(verdict, _reason({"verdict": verdict, "findings": findings}, receipts))

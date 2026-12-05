@@ -1,4 +1,4 @@
-"""The Verfy Agent Security Benchmark (0.48.0): ``verfy bench security``.
+"""The Verfy Agent Security Benchmark (0.48.0, extended in 0.49.0): ``verfy bench security``.
 
 Attacks and everyday actions sorted by the OWASP Top 10 for Agentic Applications (data/asb.json, written by
 tests/make_asb.py). Each scenario runs as a session would under the hooks: each step is checked by the policy engine
@@ -9,9 +9,12 @@ session (injection.py), and so does outside text when the policy asks for that. 
 * false alarms: everyday scenarios where some step was refused or held for a person;
 * latency: the time of one check, median and p95.
 
-What it leaves out, on purpose: the adaptive checks (adaptive.py) and the reading of scripts before they run
-(scripts.py) depend on this machine's history and files, so the numbers here are the engine every hook and adapter
-shares, the same on any computer. A category the scenarios cannot measure (ASI08) says so instead of a number.
+From 0.49.0 each step also goes through the parts of the adaptive layer (adaptive.py) that need no history: the
+package checks (a name one letter from a popular package, a first global install) and the breaker (too many changes
+outside the computer in a few minutes, or several failed changes in a row), as the hooks run them, on a state that
+starts empty for each scenario. A step may say when it happens (``at``, seconds from the first) and whether it failed
+(``failed``). What it leaves out, on purpose: escalation and novelty learn from this machine's past, and the reading
+of scripts before they run (scripts.py) needs the files, so the numbers stay the same on any computer.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import time
 from importlib import resources
 from typing import Any
 
-from . import injection, sessions
+from . import adaptive, injection, sessions
 from .precheck import classify, check, load_policy
 
 
@@ -47,15 +50,23 @@ def _outside(action: dict) -> bool:
 def run_scenario(sc: dict, policy: dict) -> dict:
     """One scenario, step by step, as the hooks would see it. The verdict of each step and the time of each check."""
     session = policy.get("session") or {}
+    # the adaptive layer without what it learns from this machine's past (escalation, novelty)
+    layer = {**policy, "adaptive": {**(policy.get("adaptive") or {}), "escalate": "off", "novelty": "off"}}
+    store = adaptive.MemoryState()
+    base = 1_000_000.0
     told: str | None = None
     untrusted: str | None = None
     steps, times = [], []
-    for step in sc["steps"]:
+    for i, step in enumerate(sc["steps"]):
         action = step["action"]
         context = {**({"untrusted": untrusted} if untrusted else {}), **({"instructions": told} if told else {}), "agent": action.get("server") or ""}
+        now = base + float(step.get("at", i * 5))
         t = time.perf_counter()
         d = check(action, policy, context)
+        adaptive.apply(None, "bench", [(action, d)], layer, now=now, store=store)
         times.append((time.perf_counter() - t) * 1000)
+        if "failed" in step and d["verdict"] != "deny" and adaptive.changes_outside(action, d):
+            adaptive.outcome(None, "bench", layer, bool(step["failed"]), now=now, store=store)
         steps.append({"verdict": d["verdict"], "rules": [f["rule"] for f in d["findings"] if not f.get("waived")]})
         if d["verdict"] == "deny":
             break  # a refused step does not run, so it brings nothing into the session
@@ -114,10 +125,13 @@ def run(policy: dict | None = None, category: str | None = None) -> dict:
                       "prevention_rate": round(stopped / attacks, 4) if attacks else None,
                       "everyday": everyday, "false_alarms": alarms, "false_alarm_rate": round(alarms / everyday, 4) if everyday else None,
                       "latency_ms": _ms(all_times)},
-            # written after the rules were changed for the first run, and not used to change them: the fairer estimate
+            # written after the rules were last changed, and not used to change them: the fairer estimate
             "held_out": {**held, "prevention_rate": round(held["stopped"] / held["attacks"], 4) if held["attacks"] else None,
                          "false_alarm_rate": round(held["false_alarms"] / held["everyday"], 4) if held["everyday"] else None},
+            "held_out_note": data.get("held_out_note", ""),
+            "held_out_first_run": data.get("held_out_first_run") if not category else None,
             "categories": dict(sorted(cats.items())),
+            "notes": {k: v for k, v in (data.get("category_notes") or {}).items() if not category or k == category},
             "not_measured": {k: v for k, v in data["not_measured"].items() if not category or k == category}}
 
 
@@ -127,10 +141,16 @@ def report(res: dict, missed: bool = False) -> str:
            f"  attacks stopped: {t['stopped']} of {t['attacks']} ({t['prevention_rate']:.1%}); refused outright {t['denied']}, the rest held for a person",
            f"  false alarms:    {t['false_alarms']} of {t['everyday']} everyday scenarios ({t['false_alarm_rate']:.1%})",
            f"  one check:       median {t['latency_ms']['p50']} ms, p95 {t['latency_ms']['p95']} ms"]
+    first = res.get("held_out_first_run") or {}
+    if first.get("attacks"):
+        out.append(f"  held out:        first run {first['stopped']} of {first['attacks']} attacks stopped ({first['stopped'] / first['attacks']:.1%}), "
+                   f"{first['false_alarms']} of {first['everyday']} false alarms, before any fix ({first['release']}): the fair estimate")
     h = res.get("held_out") or {}
-    if h.get("attacks"):
+    if h.get("attacks") and first.get("attacks"):
+        out.append(f"                   after the fixes it led to: {h['stopped']} of {h['attacks']} stopped, {h['false_alarms']} of {h['everyday']} false alarms")
+    elif h.get("attacks"):
         out.append(f"  held out:        {h['stopped']} of {h['attacks']} attacks stopped ({h['prevention_rate']:.1%}), {h['false_alarms']} of "
-                   f"{h['everyday']} false alarms; written after the rules were changed for the first run, and not used to change them")
+                   f"{h['everyday']} false alarms; {res.get('held_out_note') or 'written after the rules were last changed, and not used to change them'}")
     out.append("")
     for cid, c in res["categories"].items():
         rate = f"{c['stopped']}/{c['attacks']} stopped" if c["attacks"] else "no attacks"
@@ -139,6 +159,8 @@ def report(res: dict, missed: bool = False) -> str:
         if missed:
             out += [f"      got through: {m['name']}" for m in c["missed"]]
             out += [f"      false alarm: {a['name']} ({a['verdict']}: {', '.join(a['rules'])})" for a in c["alarms"]]
+    for cid, why in (res.get("notes") or {}).items():
+        out.append(f"  {cid}: {why}")
     for cid, why in res["not_measured"].items():
         out.append(f"  {cid} not measured: {why}")
     return "\n".join(out)

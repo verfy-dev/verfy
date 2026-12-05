@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.48.0
+    rev: cli-v0.49.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.48.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.49.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -657,7 +657,39 @@ new program. A local bin of the project (`node_modules/.bin`) is not asked about
 { "packages": { "allow": ["npm:prettier", "pypi:ruff", "create-*"] } }
 ```
 
-`"adaptive": {"packages": "off"}` switches it off. `verfy adaptive` lists the packages learned; `verfy adaptive forget pkg:npm:NAME` forgets one.
+`"adaptive": {"packages": "off"}` switches it off. `verfy adaptive` lists the packages learned; a person can run
+`verfy adaptive forget pkg:npm:NAME` to forget one (an agent cannot, from 0.49.0).
+
+Since 0.49.0 the same setting reads installs (`npm`/`pnpm`/`yarn`/`bun` install and add, `pip`, `uv`, `poetry`, `pdm`,
+`pipx`, `go install`, `cargo install`):
+
+- a name one letter from a package among the 1000 most downloaded of its registry (`pip install requestz`,
+  `npm i lodahs`) is asked about every time (VFY-AD-006);
+- a global install (`npm i -g`, `pipx install`, `uv tool install`, `go install`, `cargo install`) of a package outside
+  the 5000 most downloaded is asked about the first time (VFY-AD-004), since it puts programs on every later session's
+  PATH;
+- a runner's first `npx`/`uvx` of one of the 1000 most downloaded packages is no longer asked about.
+
+The lists ship with Verfy (from public download rankings); nothing is looked up. About 0.65% of real, less downloaded
+packages are one letter from a popular one and get asked about; list them under `packages.allow`.
+
+## The breaker: loops and failures that spread
+
+A loop, a retry storm or a failure that spreads between agents (OWASP ASI08) looks the same from here: one session
+changing things outside the computer faster than a person would, or trying again after its changes failed. Since
+0.49.0, when a session made 30 changes in 10 minutes that went through without a question, or its last 3 changes
+failed, each further change needs a person (VFY-AD-005) until the rate drops or a change succeeds.
+
+A change is what reaches the network, sends, pays or deletes, a push, deploy or cloud command, and an MCP tool whose
+name starts with a verb that writes (`create_`, `update_`, `delete_`, `send_`...). Reading, editing and running tests
+never count. Failures come from Claude Code's PostToolUse result and from the MCP gateway; elsewhere only the rate
+counts.
+
+```json
+{ "adaptive": { "breaker": "ask", "breaker_changes": 30, "breaker_minutes": 10, "breaker_failures": 3 } }
+```
+
+`"breaker": "off"` switches it off. `verfy adaptive` lists sessions with the breaker open.
 
 ## Allowlist mode
 
@@ -731,10 +763,20 @@ verfy grant revoke gr_3f9a1c2b7d4e      # or `verfy grant revoke` for all of the
 
 A grant lets its agent do what a rule would ask a person about, and only that: what a rule refuses, what guards Verfy
 and a stop stay on, and a grant that names nothing covers nothing. It ends by itself (at most four hours). Each action
-it lets through carries `decision.grant` in its receipt, and giving and revoking it are receipts. Hooks read the
-grants on this computer at every call; the MCP gateway and `Recorder(policy=True)` read them when they start. A policy
-file cannot bring its own. Only a person at a terminal runs `verfy grant`; an agent that tries is refused
-(VFY-SELF-003).
+it lets through carries `decision.grant` in its receipt, and giving and revoking it are receipts. Hooks, the MCP
+gateway and `Recorder(policy=True)` read the grants on this computer before every check (the gateway and the
+`Recorder` since 0.49.0), so a revoked grant ends at once. A policy file cannot bring its own. Only a person at a
+terminal runs `verfy grant`; an agent that tries is refused (VFY-SELF-003).
+
+A grant is matched by the agent's name. Where an agent could give another's name, bind the grant to its key (0.49.0):
+
+```bash
+verfy agent create ops-agent                     # its own signing key, certified by yours
+verfy grant ops-agent --key --tool "db/run_migration" --for 2h --reason "migration window"
+```
+
+Only calls signed with that key are covered (`Recorder(key=...)` passes it), whatever name they give. Hooks name the
+agent from the hook itself, so a grant bound to a key covers no hooked agent.
 
 ## What your agents did today
 
