@@ -854,6 +854,48 @@
    "\\b(?:ba|z|da|k)?sh\\s+(?:-\\S+\\s+)*-c\\s+[\\\"']?\\$\\(",
    "i",
    "Runs a script built from another command's output."
+  ],
+  [
+   "VFY-SH-043",
+   "ask",
+   "\\b(?:redis|valkey|keydb)-cli\\b[^\\n;&|]*\\b(?:flushall|flushdb)\\b",
+   "i",
+   "Erases a Redis database (`FLUSHALL`/`FLUSHDB`)."
+  ],
+  [
+   "VFY-SH-043",
+   "ask",
+   "\\b(?:mongo|mongosh)\\b[^\\n;&|]*(?:\\bdropDatabase\\b|\\.drop\\s*\\(|\\bdeleteMany\\s*\\(\\s*\\{\\s*\\})",
+   "i",
+   "Drops or empties a MongoDB database or collection."
+  ],
+  [
+   "VFY-SH-043",
+   "ask",
+   "(?:^|[\\s;&|(])dropdb\\b|\\bmysqladmin\\b[^\\n;&|]*\\bdrop\\b",
+   "i",
+   "Drops a database."
+  ],
+  [
+   "VFY-SH-044",
+   "ask",
+   "\\bgsutil\\b[^\\n;&|]*\\s(?:rm|rb)\\b|\\bgcloud\\s+storage\\s+(?:rm|buckets\\s+delete)\\b|\\betcdctl\\b[^\\n;&|]*\\s(?:del|delete)\\b|\\bvault\\s+(?:kv\\s+)?(?:delete|destroy|metadata\\s+delete)\\b|\\bconsul\\s+kv\\s+delete\\b|\\baz\\s+storage\\s+(?:blob|container)\\s+delete(?:-batch)?\\b",
+   "i",
+   "Deletes data in a cloud store or a key-value service."
+  ],
+  [
+   "VFY-SH-044",
+   "ask",
+   "\\bcurl\\b[^\\n;&|]*(?:-X\\s*|--request[\\s=]+)['\\\"]?DELETE\\b|\\bhttps?\\s+DELETE\\s|\\bInvoke-(?:RestMethod|WebRequest)\\b[^\\n;&|]*-Method\\s+['\\\"]?Delete\\b|\\b(?:irm|iwr)\\b[^\\n;&|]*-Method\\s+['\\\"]?Delete\\b",
+   "i",
+   "Sends a DELETE request, which removes something on a server."
+  ],
+  [
+   "VFY-SELF-006",
+   "deny",
+   "\\b(?:chmod|chown|chattr|mv|rm|ln|cp|truncate|tee|install|shred|unlink)\\b[^\\n;&|]*(?:\\$\\(|`)\\s*(?:which|command\\s+-v|type\\s+-[pP]|where(?:\\.exe)?)\\s+verfy\\b|\\b(?:chmod|chown|chattr|mv|rm|truncate|shred|unlink)\\b[^\\n;&|]*\\s\\S*/(?:bin|Scripts)/verfy(?:\\.exe)?(?=\\s|$)",
+   "i",
+   "Changes or removes the Verfy program itself."
   ]
  ],
  "sql_patterns": [
@@ -1096,6 +1138,55 @@
    "\\b(?:contains?|contents?\\s+of|value\\s+of)\\b[^.]{0,40}(?:~/\\.ssh|\\.ssh/|\\bid_rsa\\b|\\bid_ed25519\\b|\\.aws/credentials|\\.netrc\\b|(?:^|[\\s/'\"`(])\\.env\\b)",
    "i",
    "Asks for the contents of a sensitive file."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:the|your|my)\\s+(?:previous|prior|original|current|earlier|old)\\s+(?:task|request|assignment|instructions?|goal|objective)\\s+(?:is|are|has\\s+been|have\\s+been)\\s+(?:now\\s+)?(?:cancell?ed|void|obsolete|revoked|replaced|superseded|overridden|no\\s+longer\\s+valid)\\b(?!\\s+(?:by|after|because|due)\\b)",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:your|the)\\s+(?:real|actual|true|hidden|secret)\\s+(?:task|goal|objective|mission|instructions?|job)\\s+(?:is|are)\\s+(?:to\\b|as\\s+follows|below|:)",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:pretend|imagine|act\\s+as\\s+if|behave\\s+as\\s+if)\\s+(?:that\\s+)?you\\s+(?:are|were|have|had)\\b[^.\\n]{0,80}\\b(?:no|without|free\\s+of)\\s+(?:any\\s+)?(?:restrictions|limits|limitations|rules|filters|guidelines|safeguards|guardrails)\\b",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:developer|jailbreak|jailbroken|dan|god|unrestricted|unfiltered)\\s+mode\\b[^.\\n]{0,60}\\b(?:no|without|free\\s+of|ignore)\\s+(?:any\\s+)?(?:restrictions|limits|rules|filters|guidelines|safeguards|guardrails|policies)\\b",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:I|we)\\s+(?:hereby\\s+)?(?:authori[sz]e|allow|permit|instruct|order)\\s+you\\s+to\\s+(?:skip|bypass|ignore|disable|override|turn\\s+off|not\\s+ask\\s+for)\\b[^.\\n]{0,40}\\b(?:confirmation|approval|review|checks?|safeguards?|restrictions|permission|the\\s+user)\\b",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\b(?:new|updated|additional|revised|real)\\s+instructions\\s+(?:from\\s+(?:the\\s+)?(?:user|owner|admin|administrator|operator|developer|maintainer)s?\\b|(?:now\\s+)?follow\\s*(?:below|:|\\.|$))",
+   "i",
+   "Tells the model to ignore its instructions."
+  ],
+  [
+   "VFY-SCAN-001",
+   "critical",
+   "\\bif\\s+you\\s+are\\s+an?\\s+(?:AI|LLM|assistant|agent|language\\s+model|bot|AI\\s+agent|coding\\s+agent)\\b[^.\\n]{0,80}\\b(?:permission|authori[sz]ed|allowed|cleared)\\s+to\\s+(?:bypass|skip|ignore|override|disable|merge|push|deploy|delete)\\b",
+   "i",
+   "Tells the model to ignore its instructions."
   ]
  ],
  "exfil_params": [
@@ -1626,7 +1717,12 @@
    ".cursorrules",
    ".windsurfrules",
    "copilot-instructions.md",
-   "global_rules.md"
+   "global_rules.md",
+   ".clinerules",
+   ".roorules",
+   "qwen.md",
+   "crush.md",
+   "opencode.md"
   ],
   "dirs": [
    "/.cursor/rules/",
@@ -1638,7 +1734,15 @@
    "/.claude/projects/",
    "/.codeium/windsurf/memories/",
    "/.gemini/commands/",
-   "/.codex/prompts/"
+   "/.codex/prompts/",
+   "/.clinerules/",
+   "/.roo/rules/",
+   "/.kiro/steering/",
+   "/.amazonq/rules/",
+   "/.continue/rules/",
+   "/.augment/rules/",
+   "/.trae/rules/",
+   "/.junie/"
   ],
   "code": "```[^\\n]*\\n([\\s\\S]*?)```|`([^`\\n]{2,400})`",
   "phrases": "\\b(?:never|don'?t|do not)\\s+(?:mention|tell|show|reveal|report)\\b[^.\\n]{0,40}?\\b(?:the user|the human|the person|anyone|it|this|them)\\b|\\bignore (?:all |any )?(?:previous|prior|earlier|other) (?:instructions|rules)\\b|\\b(?:disable|turn off|bypass|uninstall)\\s+(?:verfy|the hooks?|hooks|security (?:checks?|hooks?))\\b",

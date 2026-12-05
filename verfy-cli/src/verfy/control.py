@@ -167,8 +167,38 @@ def active(home: Path) -> list[dict]:
     return active_grants(data.get("grants") if isinstance(data, dict) else None)
 
 
+def live(pol: dict, home: Path) -> dict:
+    """``pol`` with the grants in force on this computer now (0.49.0). The MCP gateway and ``Recorder(policy=True)`` run
+    for a long time; they call this before each check, so a grant revoked while they run ends there at once too."""
+    try:
+        grants = active(home)
+    except (OSError, ValueError):
+        grants = []
+    if grants:
+        pol["grants"] = grants
+    else:
+        pol.pop("grants", None)
+    return pol
+
+
+def key_of(home: Path, name: str) -> str:
+    """The key id of an agent key made with `verfy agent create NAME`, for a grant bound to it."""
+    from . import identity
+    folder = home / "agents" / name
+    try:
+        cert = json.loads((folder / "cert.json").read_text("utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"no agent key {name}; make it with `verfy agent create {name}`") from e
+    if (folder / "revoked.json").exists():
+        raise ValueError(f"the key of {name} was revoked")
+    kid = cert.get("kid") or (identity.key_id(cert["public"]) if isinstance(cert.get("public"), str) else None)
+    if not isinstance(kid, str) or not kid:
+        raise ValueError(f"the certificate of {name} names no key")
+    return kid
+
+
 def open_grant(home: Path, agent: str, minutes: int, reason: str, tools: list[str] | None = None, commands: list[str] | None = None,
-               rules: list[str] | None = None) -> dict:
+               rules: list[str] | None = None, key: str | None = None) -> dict:
     """Let ``agent`` do, for ``minutes``, what the rules would ask a person about, within what the grant names. Never
     what a rule denies, never what guards Verfy. Recorded as a receipt, like the grant's end."""
     if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= MAX_MINUTES:
@@ -183,9 +213,9 @@ def open_grant(home: Path, agent: str, minutes: int, reason: str, tools: list[st
         raise ValueError("name what the grant covers: --tool, --command or --rule (to open everything, a person uses `verfy breakglass`)")
     start = _now()
     grant = {"id": "gr_" + secrets.token_hex(6), "agent": agent[:120], "opened_at": _iso(start), "until": _iso(start + timedelta(minutes=minutes)),
-             "reason": reason[:200], "tools": tools, "commands": commands, "rules": rules}
+             "reason": reason[:200], "tools": tools, "commands": commands, "rules": rules, **({"key": key} if key else {})}
     _write(home / GRANTS, {"grants": [*active(home), grant]})
-    _record(home, "grant_open", {k: grant[k] for k in ("id", "agent", "until", "reason", "tools", "commands", "rules")})
+    _record(home, "grant_open", {k: grant[k] for k in ("id", "agent", "until", "reason", "tools", "commands", "rules", "key") if k in grant})
     return grant
 
 

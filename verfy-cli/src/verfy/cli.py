@@ -1086,6 +1086,12 @@ def cmd_adaptive(args) -> int:
         print("Sessions under escalation (last hour):")
         for sid, score in st["escalated"].items():
             print(f"  {sid}  {score} point(s)  -> {'blocks' if score >= adaptive.DENY_AT else 'asks'} before anything risky")
+    if st["breaker"] == "off":
+        print("Breaker     off")
+    else:
+        print(f"Breaker     asks after {st['breaker_changes']} changes in {st['breaker_minutes']} min or {st['breaker_failures']} failed changes in a row")
+        for sid in st["breaker_open"]:
+            print(f"  open      {sid}  -> a person approves each change outside this computer")
     return 0
 
 def cmd_rules(args) -> int:

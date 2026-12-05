@@ -279,6 +279,7 @@ class Recorder:
             raise RecordError(str(e)) from None
         self.rules_sha = limitslib.rules_digest(self.rules)
         self.policy = self._load_policy(policy)
+        self._policy_live = policy is True  # this computer's policy: its grants are read again before each check
         self.instructions: str | None = None  # what brought text written as instructions into this recorder's work
         self.on_ask = on_ask
         self.approval_timeout = approval_timeout
@@ -378,7 +379,11 @@ class Recorder:
         from .precheck import check
         try:
             call = {"server": system or "app", "tool": action, "arguments": args if isinstance(args, dict) else {"input": args}}
-            context = {"agent": self.agent, **({"instructions": self.instructions} if self.instructions else {})}
+            context = {"agent": self.agent, "agent_key": self.key.kid, **({"instructions": self.instructions} if self.instructions else {})}
+            if self._policy_live:
+                from ._util import verfy_home
+                from .control import live
+                live(self.policy, verfy_home())  # a grant revoked while this runs ends here at once (0.49.0)
             decision = check(call, self.policy, context)
             return [f for f in decision["findings"] if f.get("verdict") in ("ask", "deny") and not f.get("waived")]
         except Exception as e:  # noqa: BLE001 - fail closed

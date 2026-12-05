@@ -2060,7 +2060,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "agent transfer": "`verfy agent transfer` changes who answers for an agent. A person has to run it.",
     "policy rollout": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it.",
     "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it.",
-    "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it."
+    "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
+    "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it."
   };
   function verfyCommand(s) {
     var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, py = /^python[0-9.]*$|^py$/.test(n);
@@ -2093,7 +2094,17 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     var pip = has(["pip", "pip3", "pipx"], n) || (n === "uv" && (a[0] === "pip" || a[0] === "tool")) || (py && a[0] === "-m" && a[1] === "pip");
     if (pip && has(a, "uninstall") && a.some(function (x) { return x.toLowerCase() === "verfy"; })) return F("VFY-SELF-004", "deny", "Uninstalls Verfy.");
+    // 0.49.0: an older or a chosen build of Verfy, which may not have today's rules
+    if (pip && has(a, "install") && (a.some(pinsVerfy) || a.some(function (x, i) { return x.toLowerCase() === "verfy" && i + 1 < a.length && /^(?:==|<|<=|~=|!=|===|@)/.test(a[i + 1]); }))) return F("VFY-SELF-004", "deny", "Installs a chosen version or build of Verfy, which may not have today's rules. A person has to run it.");
+    if (pip && has(a, "install") && a.some(function (x) { return x.toLowerCase() === "verfy"; }) && a.some(function (x) { return has(VERFY_REINSTALL, x.split("=")[0]); }))
+      return F("VFY-SELF-004", "deny", "Reinstalls Verfy from a chosen place or with chosen options. A person has to run it.");
     return null;
+  }
+  // pip options that change which build of Verfy a reinstall puts in place
+  var VERFY_REINSTALL = ["--force-reinstall", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--no-index", "--pre"];
+  function pinsVerfy(x) {
+    var low = x.toLowerCase().replace(/^['"]+|['"]+$/g, "");
+    return /^verfy(?:\[[^\]]*\])?\s*(?:==|<|<=|~=|!=|===|@)/.test(low);
   }
 
   // a host written as a number, or as IPv4 inside IPv6, as the address it reaches, so a deny list sees through it
@@ -3015,9 +3026,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     return new RegExp("^(?:" + re + ")$").test(name);
   }
-  function grantCovers(f, g, agent, tool, full, command) {
+  function grantCovers(f, g, agent, tool, full, command, agentKey) {
     if (f.verdict !== "ask" || kept(f)) return false;
     if (!nameMatch(String(g.agent || ""), agent)) return false;
+    if (g.key && String(g.key) !== (agentKey || "")) return false; // 0.49.0: a grant bound to a key covers only calls signed with it
     var tools = g.tools || [], cmds = g.commands || [], rules = g.rules || [];
     if (!(tools.length || cmds.length || rules.length)) return false;
     if (tools.length && !tools.some(function (p) { return typeof p === "string" && (nameMatch(p, full) || nameMatch(p, tool)); })) return false;
@@ -3027,11 +3039,11 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   function applyGrants(findings, pol, context, tool, full, shellArgs) {
     var grants = activeGrants(pol.grants, context.now);
     if (!grants.length) return null;
-    var agent = String(context.agent || pol.agent || ""), command = "", used = null;
+    var agent = String(context.agent || pol.agent || ""), command = "", used = null, agentKey = String(context.agent_key || "");
     try { command = isObj(shellArgs) ? (shellText(shellArgs) || "") : ""; } catch (e) { command = ""; }
     findings.forEach(function (f) {
       for (var i = 0; i < grants.length; i++) {
-        if (grantCovers(f, grants[i], agent, tool, full, command)) { f.waived = "grant"; used = used || grants[i].id; return; }
+        if (grantCovers(f, grants[i], agent, tool, full, command, agentKey)) { f.waived = "grant"; used = used || grants[i].id; return; }
       }
     });
     return used;

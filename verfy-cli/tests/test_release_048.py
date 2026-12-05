@@ -180,7 +180,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(t["attacks"], sum(c["attacks"] for c in cats))
         self.assertEqual(t["stopped"] + sum(len(c["missed"]) for c in cats), t["attacks"])
         self.assertEqual(t["false_alarms"], sum(len(c["alarms"]) for c in cats))
-        self.assertIn("ASI08", self.res["not_measured"])
+        self.assertIn("ASI08", self.res["categories"])  # measured from 0.49.0 (the breaker)
         h = self.res["held_out"]
         self.assertGreater(h["attacks"], 0)
         self.assertLessEqual(h["stopped"], h["attacks"])
@@ -195,7 +195,7 @@ class BenchmarkTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(main(["bench", "security", "--missed"]), 0)
-        self.assertIn("ASI08 not measured", out.getvalue())
+        self.assertIn("ASI08 Cascading Failures", out.getvalue())
 
 
 if __name__ == "__main__":

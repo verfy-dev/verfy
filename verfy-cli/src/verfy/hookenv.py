@@ -143,6 +143,12 @@ def record_result(payload: Any, home: Path | None = None) -> dict | None:
                "of": pre["of"], "duration_ms": max(0, min(86_400_000, int((time.time() - float(pre.get("t", time.time()))) * 1000)))}
     decision = {"verdict": pre.get("verdict", "allow"), "kind": pre.get("kind", "other"),
                 "findings": [{"rule": r} for r in pre.get("rules") or [] if isinstance(r, str)]}
+    if pre.get("change") is True:  # the breaker (adaptive.py, 0.49.0): a failed change counts, a good one closes it
+        try:
+            from . import adaptive
+            adaptive.outcome(home, str(payload.get("session_id") or ""), policy, outcome["status"] == "error")
+        except Exception:  # noqa: BLE001 - counting never stops the receipt
+            pass
     return _hook_record(action=action, decision=decision, session=str(payload.get("session_id") or ""), policy=policy, outcome=outcome)
 
 

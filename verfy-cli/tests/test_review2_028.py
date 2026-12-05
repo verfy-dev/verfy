@@ -100,7 +100,7 @@ class Packages(unittest.TestCase):
         (proj / "node_modules" / ".bin").mkdir(parents=True)
         (proj / "node_modules" / ".bin" / "tsc").write_text("")
         pol = load_policy({**BASE, "packages": {"allow": ["pypi:ruff", "create-*"]}})
-        self.assertEqual(self.run_all(["npx tsc --noEmit", "uvx ruff check", "npx create-vite app", "uvx black ."], pol, str(proj)),
+        self.assertEqual(self.run_all(["npx tsc --noEmit", "uvx ruff check", "npx create-vite app", "uvx black-but-not-popular ."], pol, str(proj)),
                          ["allow", "allow", "allow", "ask"])
 
     def test_it_can_be_switched_off_but_a_project_cannot_switch_it_off(self):
