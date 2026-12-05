@@ -1567,14 +1567,7 @@ def register(sub, pol) -> None:
     p.add_argument("--site", default="https://verfy.dev")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_facts)
-    p = sub.add_parser("mandate", help="check a payment against an AP2 mandate or x402 payment requirements")
-    p.add_argument("action", choices=["check"])
-    p.add_argument("file")
-    p.add_argument("--amount", required=True)
-    p.add_argument("--currency")
-    p.add_argument("--payee")
-    p.add_argument("--key", help="the signer's public JWK (JSON file): also check the merchant's or user's signature inside")
-    p.set_defaults(fn=cmd_mandate)
+    # `verfy mandate` (check, and from 0.50.0 issue, list, verify, revoke) is registered by cli050
 
     p = sub.add_parser("acs", help="be a Guardian for the OWASP Agent Control Standard (ACS 0.1.0): frameworks with an ACS adapter ask Verfy before each tool call")
     p.add_argument("action", choices=["init", "serve", "try"], help="init: make the HMAC secret; serve: answer ACS requests; try: send one command to a running Guardian")

@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.49.0
+    rev: cli-v0.50.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.49.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.50.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -777,6 +777,44 @@ verfy grant ops-agent --key --tool "db/run_migration" --for 2h --reason "migrati
 
 Only calls signed with that key are covered (`Recorder(key=...)` passes it), whatever name they give. Hooks name the
 agent from the hook itself, so a grant bound to a key covers no hooked agent.
+
+## Passports: who an agent is, checked without Verfy
+
+```bash
+verfy agent create ops-agent                       # its own key, certified by yours
+verfy passport issue ops-agent --model claude-opus-5-5 --framework langgraph --tool "db/*" --kind sql --days 90
+verfy passport verify ~/.verfy/passports/ops-agent.json --issuer did:key:z6Mk...   # anyone, offline
+verfy passport verify ops-agent.json --ledger ~/.verfy/agents/ops-agent/ledger.jsonl
+verfy passport revoke ops-agent
+```
+
+A passport (0.50.0) is a W3C Verifiable Credential you sign for one agent: its `did:key`, yours, the model, the
+framework, the tools and kinds of action it may use, and what this computer saw when you made it (Verfy's version, the
+policy's hash, the agent's state, the benchmark, `verfy.lock`). The proof uses the `eddsa-jcs-2022` cryptosuite of the
+W3C Data Integrity standard, checked against the W3C test vector, so other VC tools can check it. `--ledger` shows a
+receipt written under the agent's name by another key. It is your statement, not Verfy's: nothing ties your key to
+your company yet.
+
+## Task mandates: authority for one task
+
+```bash
+verfy mandate issue buyer --task "Rent one server for the demo" --budget 500 --currency USD \
+  --ask-over 300 --deny-kind file_delete --for 2h
+verfy mandate verify ~/.verfy/mandates/mnd_....json --owner did:key:z6Mk...
+verfy mandate revoke mnd_...
+```
+
+```python
+import json
+from verfy.recorder import Recorder
+rec = Recorder("buyer", key="~/.verfy/agents/buyer/key.json", delegation=json.load(open("mnd_....json")))
+rec.guard("rent_server", kind="payment", args={"amount": 120})   # within the budget: runs
+```
+
+A mandate (0.50.0) is your signed hand-over to one agent key. Only that key can work under it; the budget is held in
+all (not per day) for every agent under the mandate on this machine; a payment above `--ask-over` asks a person; a
+hand-over the agent makes under it (`rec.delegate(...)`) keeps the task and can only lower the budget, shorten the time
+and forbid more. `verfy mandate verify` checks the whole chain. A revoked mandate stops the agent at its next action.
 
 ## What your agents did today
 

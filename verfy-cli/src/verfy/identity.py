@@ -10,6 +10,15 @@ revocation, so a certificate can be withdrawn before it ends.
 (``verfy.delegation/1``) naming the other agent's key, what it may do (rules that can only be stricter than its own)
 and until when, and it records the hand-over as a receipt. The other agent's receipts name the delegation, so the
 chain of permission and of receipts runs from the first agent to the last. ``verify_chain`` checks each link.
+
+**Task mandates** (``verfy mandate issue``, 0.50.0): the first hand-over of a chain, signed by the owner's own key: one
+task, for one agent key, with a budget, an amount above which a person is asked, kinds of action it may not take,
+tools it may use, and an end. The budget is a rule with a ``total`` (limits.py), kept by the mandate's id on the machine
+where the agent runs, so every agent working under the mandate there spends from the same budget. A hand-over made
+under a mandate keeps its task, can only lower its budget and add to what it may not do; ``verify_chain`` checks that,
+that the first link was signed by the owner's key when it is given, and that no link was revoked. Only the agent whose
+key a mandate names can work under it: ``Recorder(delegation=...)`` refuses a mandate for another key, so one agent
+cannot take another's authority by copying its file.
 """
 
 from __future__ import annotations
@@ -24,6 +33,8 @@ from .canonical import canonical_bytes, digest
 from .receipts import Key, b64u, key_id, unb64u
 
 CERT = "verfy.agentcert/1"
+MANDATE_KINDS = ("shell", "sql", "payment", "file_read", "file_write", "file_delete", "delete", "network", "message", "browser", "other")
+REVOKED = "verfy.mandaterevoke/1"
 REVOCATION = "verfy.agentrevoke/1"
 DELEGATION = "verfy.delegation/1"
 
@@ -126,6 +137,7 @@ def delegate(parent: Key, *, to_public: bytes, to_agent: str, rules: list[dict] 
     start = _now()
     end = start + timedelta(minutes=minutes)
     chain_rules = list(rules or [])
+    task = None
     if parent_delegation is not None:
         pend = _time(parent_delegation.get("expires_at"))
         if pend is not None and end > pend:
@@ -134,11 +146,71 @@ def delegate(parent: Key, *, to_public: bytes, to_agent: str, rules: list[dict] 
         ptools = parent_delegation.get("tools")
         if ptools is not None:
             tools = [t for t in (tools or ptools) if any(_glob(p, t) for p in ptools)]
+        if isinstance(parent_delegation.get("mandate"), dict):  # the task and its limits go down the chain, never wider
+            task = dict(parent_delegation["mandate"])
     return _sign({"v": DELEGATION, "id": "dlg_" + secrets.token_hex(8), "from_kid": parent.kid, "from_public": b64u(parent.public),
                   "to_agent": to_agent, "to_kid": key_id(to_public), "issued_at": _iso(start), "expires_at": _iso(end),
-                  "rules": chain_rules, **({"tools": tools} if tools is not None else {}),
+                  "rules": chain_rules, **({"tools": tools} if tools is not None else {}), **({"mandate": task} if task else {}),
                   **({"parent_receipt": parent_receipt} if parent_receipt else {}),
                   **({"parent": digest(parent_delegation)} if parent_delegation is not None else {})}, parent)
+
+
+def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: float | None = None, currency: str = "",
+            ask_over: float | None = None, deny_kinds: list[str] | None = None, tools: list[str] | None = None,
+            minutes: int = 480) -> dict:
+    """A task mandate: the owner's own hand-over to one agent key, with the task, its budget and its limits as rules."""
+    import math
+    task = (task or "").strip()
+    if not 5 <= len(task) <= 500:
+        raise ValueError("--task says what the agent is to do, in 5 to 500 characters")
+    if not 1 <= minutes <= 7 * 24 * 60:
+        raise ValueError("a mandate lasts from 1 minute to 7 days")
+    for name, v in (("budget", budget), ("ask over", ask_over)):
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0):
+            raise ValueError(f"{name} must be a number of at least 0")
+    kinds = list(dict.fromkeys(deny_kinds or []))
+    bad = [k for k in kinds if k not in MANDATE_KINDS]
+    if bad:
+        raise ValueError(f"unknown kind(s) {', '.join(bad)}; kinds are {', '.join(MANDATE_KINDS)}")
+    mid = "mnd_" + secrets.token_hex(8)
+    unit = f" {currency}" if currency else ""
+    rules: list[dict] = []
+    if ask_over is not None:
+        rules.append({"id": f"{mid}-ask", "kind": "payment", "amount": "amount", "over": ask_over, "then": "ask",
+                      "message": f"Over {ask_over:g}{unit}: the mandate for this task asks a person."})
+    if budget is not None:
+        rules.append({"id": f"{mid}-budget", "kind": "payment", "amount": "amount", "total": budget, "then": "deny",
+                      "message": f"The mandate's budget for this task is {budget:g}{unit} in all."})
+    for k in kinds:
+        rules.append({"id": f"{mid}-no-{k}", "kind": k, "then": "deny", "message": f"The mandate for this task does not allow {k}."})
+    start = _now()
+    terms = {"task": task, "root": mid, "owner": owner.kid, **({"budget": budget} if budget is not None else {}), **({"currency": currency} if currency else {}),
+             **({"ask_over": ask_over} if ask_over is not None else {}), **({"deny_kinds": kinds} if kinds else {})}
+    return _sign({"v": DELEGATION, "id": mid, "from_kid": owner.kid, "from_public": b64u(owner.public), "to_agent": to_agent,
+                  "to_kid": key_id(to_public), "issued_at": _iso(start), "expires_at": _iso(start + timedelta(minutes=minutes)),
+                  "rules": rules, **({"tools": tools} if tools is not None else {}), "mandate": terms}, owner)
+
+
+def revoke_mandates(owner: Key, ids: list[str], previous: dict | None = None, reason: str = "") -> dict:
+    """The owner's signed list of withdrawn mandates (and hand-overs), newest added to the old ones."""
+    old = [x for x in ((previous or {}).get("revoked") or []) if isinstance(x, dict)]
+    have = {x.get("id") for x in old}
+    new = [{"id": i, "at": _iso(_now()), **({"reason": reason[:200]} if reason else {})} for i in ids if i not in have]
+    return _sign({"v": REVOKED, "owner_kid": owner.kid, "owner_public": b64u(owner.public), "revoked": [*old, *new]}, owner)
+
+
+def revoked_ids(doc: Any, owner_kid: str | None = None) -> set[str]:
+    """The ids a revocation list withdraws, when its signature checks out (and, with ``owner_kid``, the owner of the
+    mandate signed it: nobody else can withdraw it); an empty set otherwise."""
+    if not isinstance(doc, dict) or doc.get("v") != REVOKED or (owner_kid is not None and doc.get("owner_kid") != owner_kid):
+        return set()
+    try:
+        pub = unb64u(doc["owner_public"])
+    except (KeyError, ValueError):
+        return set()
+    if key_id(pub) != doc.get("owner_kid") or not _verify(doc, pub):
+        return set()
+    return {x["id"] for x in doc.get("revoked") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)}
 
 
 def _glob(pat: str, name: str) -> bool:
@@ -158,12 +230,18 @@ def allows(delegation: dict, action: str, at: str | None = None) -> str | None:
     return None
 
 
-def verify_chain(delegations: list[dict], receipts_by_kid: dict[str, list[dict]] | None = None) -> dict:
+def verify_chain(delegations: list[dict], receipts_by_kid: dict[str, list[dict]] | None = None, owner_public: bytes | None = None,
+                 revoked: set[str] | None = None) -> dict:
     """Each hand-over is signed by the key the one before it handed to, narrows it, and (when ledgers are given)
-    each receipt that names a hand-over was signed by its receiving key within its time and tools."""
+    each receipt that names a hand-over was signed by its receiving key within its time and tools. With
+    ``owner_public``, the first link must be signed by that key; with ``revoked``, no link may be withdrawn."""
     problems = []
     prev = None
+    if owner_public is not None and delegations and delegations[0].get("from_kid") != key_id(owner_public):
+        problems.append(f"#0: signed by {delegations[0].get('from_kid')}, not by the owner's key {key_id(owner_public)}")
     for i, d in enumerate(delegations):
+        if revoked and (d.get("id") in revoked or (d.get("mandate") or {}).get("root") in revoked):
+            problems.append(f"#{i}: {d.get('id')} was revoked")
         try:
             pub = unb64u(d["from_public"])
         except (KeyError, ValueError):
@@ -183,6 +261,14 @@ def verify_chain(delegations: list[dict], receipts_by_kid: dict[str, list[dict]]
                 problems.append(f"#{i}: allows actions the hand-over before it did not")
             if d.get("rules", [])[:len(prev.get("rules", []))] != prev.get("rules", []):
                 problems.append(f"#{i}: drops rules the hand-over before it set")
+            pm, dm = prev.get("mandate"), d.get("mandate")
+            if isinstance(pm, dict):
+                if not isinstance(dm, dict) or dm.get("task") != pm.get("task") or dm.get("root") != pm.get("root"):
+                    problems.append(f"#{i}: does not keep the task of the mandate before it")
+                elif pm.get("budget") is not None and (dm.get("budget") is None or dm["budget"] > pm["budget"]):
+                    problems.append(f"#{i}: has a larger budget than the mandate before it")
+                elif not set(pm.get("deny_kinds") or []) <= set(dm.get("deny_kinds") or []):
+                    problems.append(f"#{i}: allows kinds of action the mandate before it did not")
         for r in (receipts_by_kid or {}).get(d.get("to_kid", ""), []):
             if r.get("delegation") != d.get("id") or (r.get("decision") or {}).get("verdict") == "deny"                     or (r.get("outcome") or {}).get("status") in ("blocked", "declined"):
                 continue  # a refusal is the hand-over working, not a breach of it

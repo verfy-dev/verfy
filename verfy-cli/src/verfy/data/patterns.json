@@ -891,7 +891,7 @@
    "Sends a DELETE request, which removes something on a server."
   ],
   [
-   "VFY-SELF-006",
+   "VFY-SELF-008",
    "deny",
    "\\b(?:chmod|chown|chattr|mv|rm|ln|cp|truncate|tee|install|shred|unlink)\\b[^\\n;&|]*(?:\\$\\(|`)\\s*(?:which|command\\s+-v|type\\s+-[pP]|where(?:\\.exe)?)\\s+verfy\\b|\\b(?:chmod|chown|chattr|mv|rm|truncate|shred|unlink)\\b[^\\n;&|]*\\s\\S*/(?:bin|Scripts)/verfy(?:\\.exe)?(?=\\s|$)",
    "i",

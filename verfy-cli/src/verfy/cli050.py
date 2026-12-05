@@ -1,0 +1,227 @@
+"""Commands added in 0.50.0: ``verfy passport`` (an agent's identity as a W3C Verifiable Credential) and ``verfy mandate``
+(a task mandate: the owner's signed hand-over to one agent key, with a budget and limits)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+def _cli():
+    from . import cli
+    return cli
+
+
+def _write(path: Path, data: dict) -> None:
+    from .fileio import atomic_write
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def _read(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# ---------------------------------------------------------------- verfy passport
+
+def cmd_passport(args) -> int:
+    from . import lifecycle, passport
+    from .cli029 import _person
+    cli = _cli()
+    home = cli.verfy_home()
+    folder = home / "passports"
+    try:
+        if args.action == "issue":
+            if not args.name:
+                print("verfy passport issue NAME (an agent key made with `verfy agent create NAME`)", file=sys.stderr)
+                return 2
+            if not _person("verfy passport issue"):
+                return 1
+            pub, cert = passport.agent_public(home, args.name)
+            owner = cli.get_key(None)
+            entry = lifecycle.load(home)["agents"].get(args.name) or {}
+            vc = passport.issue(owner, args.name, pub, owner_name=args.owner or entry.get("owner"), organization=args.org,
+                                model=args.model, framework=args.framework, tools=args.tool, kinds=args.kind, days=args.days,
+                                attestations=passport.facts(home, args.name), cert_serial=cert.get("serial"))
+            out = Path(args.out) if args.out else folder / f"{args.name}.json"
+            _write(out, vc)
+            print(f"Passport for {args.name} ({vc['credentialSubject']['id']}), signed by {vc['issuer']}, valid until {vc['validUntil']}:")
+            print(f"  {out}")
+            print("Anyone can check it offline: verfy passport verify " + str(out))
+            return 0
+        if args.action == "show":
+            vc = _read(Path(args.name)) if args.name and Path(args.name).is_file() else _read(folder / f"{args.name}.json")
+            if vc is None:
+                print(f"verfy passport: no passport {args.name}", file=sys.stderr)
+                return 2
+            print(json.dumps(vc, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "verify":
+            vc = passport.load_json(args.name)
+            revocations = passport.load_json(args.revocations) if args.revocations else _read(folder / "revocations.json")
+            res = passport.check(vc, issuer=args.issuer, revocations=revocations)
+            if args.ledger:
+                from .receipts import read_ledger
+                led = passport.check_ledger(vc, read_ledger(Path(args.ledger)))
+                res["ledger"] = led
+                res["problems"] += [f"ledger: {p}" for p in led["problems"]]
+                res["ok"] = res["ok"] and led["ok"]
+            if args.json:
+                print(json.dumps(res, indent=2))
+            else:
+                print(("VALID" if res["ok"] else "NOT VALID") + f"  {res['agent']}  {res['subject']}")
+                print(f"  issuer {res['issuer']}, until {res.get('valid_until')}")
+                for p in res["problems"]:
+                    print(f"  - {p}")
+            return 0 if res["ok"] else 1
+        if args.action == "revoke":
+            if not args.name:
+                print("verfy passport revoke NAME (or the passport file)", file=sys.stderr)
+                return 2
+            if not _person("verfy passport revoke"):
+                return 1
+            path = Path(args.name) if Path(args.name).is_file() else folder / f"{args.name}.json"
+            vc = passport.load_json(path)
+            rl = passport.revocation_list(cli.get_key(None), [vc["id"]], previous=_read(folder / "revocations.json"))
+            _write(folder / "revocations.json", rl)
+            print(f"Revoked {vc['id']}. Publish {folder / 'revocations.json'} where the passport is checked (--revocations).")
+            return 0
+    except (OSError, ValueError, KeyError) as e:
+        print(f"verfy passport: {e}", file=sys.stderr)
+        return 2
+    return 2
+
+
+# ---------------------------------------------------------------- verfy mandate
+
+def _hours(text: str) -> int:
+    from .cli029 import _minutes
+    return _minutes(text)
+
+
+def cmd_mandate(args) -> int:
+    from . import identity, passport
+    from .cli029 import _person
+    cli = _cli()
+    home = cli.verfy_home()
+    folder = home / "mandates"
+    if args.action == "check":  # an AP2 mandate or x402 requirements (0.33.0)
+        if not args.agent or args.amount is None:
+            print("verfy mandate check FILE --amount N [--currency C] [--payee P] [--key JWK]", file=sys.stderr)
+            return 2
+        from .cli029 import cmd_mandate as check_payment
+        args.file = args.agent
+        return check_payment(args)
+    try:
+        if args.action == "issue":
+            if not args.agent or not args.task:
+                print("verfy mandate issue AGENT --task \"...\" [--budget N --currency USD] [--ask-over N] [--deny-kind KIND] [--tool PATTERN] [--for 8h]", file=sys.stderr)
+                return 2
+            if not _person("verfy mandate issue"):
+                return 1
+            pub, _ = passport.agent_public(home, args.agent)
+            m = identity.mandate(cli.get_key(None), to_public=pub, to_agent=args.agent, task=args.task, budget=args.budget,
+                                 currency=args.currency or "", ask_over=args.ask_over, deny_kinds=args.deny_kind, tools=args.tool,
+                                 minutes=_hours(args.duration))
+            out = Path(args.out) if args.out else folder / f"{m['id']}.json"
+            _write(out, m)
+            from .control import _record
+            _record(home, "mandate_issue", {"id": m["id"], "agent": args.agent, "to_kid": m["to_kid"], "task": m["mandate"]["task"],
+                                            "until": m["expires_at"], **{k: m["mandate"][k] for k in ("budget", "currency", "ask_over", "deny_kinds") if k in m["mandate"]}})
+            print(f"Mandate {m['id']} for {args.agent} ({m['to_kid']}) until {m['expires_at']}:")
+            print(f"  task: {m['mandate']['task']}")
+            for r in m["rules"]:
+                print(f"  rule: {r['message']}")
+            print(f"  {out}")
+            print("The agent works under it with Recorder(key=..., delegation=json.load(open(FILE))).")
+            return 0
+        if args.action == "list":
+            gone = identity.revoked_ids(_read(folder / "revoked.json"))
+            for f in sorted(folder.glob("mnd_*.json")):
+                m = _read(f) or {}
+                state = "revoked" if m.get("id") in gone else ("ended" if (identity._time(m.get("expires_at")) or identity._now()) < identity._now() else "in force")
+                print(f"{m.get('id')}  {m.get('to_agent')}  until {m.get('expires_at')}  {state}  {(m.get('mandate') or {}).get('task', '')[:60]}")
+            return 0
+        if args.action == "verify":
+            files = [*([args.agent] if args.agent else []), *(args.files or [])]
+            if not files:
+                print("verfy mandate verify FILE [FILE...] (the mandate, then each hand-over under it, in order)", file=sys.stderr)
+                return 2
+            chain = [passport.load_json(f) for f in files]
+            owner = None
+            if args.owner:
+                from .receipts import public_from
+                owner = identity.public_from_did(args.owner) if args.owner.startswith("did:key:") else public_from(args.owner)
+            owner_kid = (chain[0].get("mandate") or {}).get("owner") or chain[0].get("from_kid")
+            doc = passport.load_json(args.revoked) if args.revoked else _read(folder / "revoked.json")
+            revoked = identity.revoked_ids(doc, owner_kid=owner_kid)
+            res = identity.verify_chain(chain, owner_public=owner, revoked=revoked)
+            if args.json:
+                print(json.dumps(res, indent=2))
+            else:
+                print(("VALID" if res["ok"] else "NOT VALID") + f"  {res['links']} link(s); task: {(chain[0].get('mandate') or {}).get('task', '-')}")
+                for p in res["problems"]:
+                    print(f"  - {p}")
+            return 0 if res["ok"] else 1
+        if args.action == "revoke":
+            if not args.agent:
+                print("verfy mandate revoke ID", file=sys.stderr)
+                return 2
+            if not _person("verfy mandate revoke"):
+                return 1
+            doc = identity.revoke_mandates(cli.get_key(None), [args.agent], previous=_read(folder / "revoked.json"), reason=args.reason or "")
+            _write(folder / "revoked.json", doc)
+            from .control import _record
+            _record(home, "mandate_revoke", {"id": args.agent})
+            print(f"Revoked {args.agent}. Agents on this computer stop working under it at their next action; elsewhere, "
+                  f"give {folder / 'revoked.json'} to `verfy mandate verify --revoked`.")
+            return 0
+    except (OSError, ValueError, KeyError) as e:
+        print(f"verfy mandate: {e}", file=sys.stderr)
+        return 2
+    return 2
+
+
+def register(sub) -> None:
+    p = sub.add_parser("passport", help="an agent's identity as a W3C Verifiable Credential: issue, show, verify (offline), revoke")
+    p.add_argument("action", choices=["issue", "show", "verify", "revoke"])
+    p.add_argument("name", nargs="?", help="the agent (issue, show, revoke) or the passport file (verify)")
+    p.add_argument("--model", help="issue: the model the agent runs")
+    p.add_argument("--framework", help="issue: the framework it is built with")
+    p.add_argument("--tool", action="append", help="issue: a tool or pattern it may use (repeat)")
+    p.add_argument("--kind", action="append", help="issue: a kind of action it may take (repeat)")
+    p.add_argument("--owner", help="issue: who answers for it (default: its owner in `verfy agent register`)")
+    p.add_argument("--org", help="issue: the organization")
+    p.add_argument("--days", type=int, default=90, help="issue: how long it is valid (default 90, at most 365)")
+    p.add_argument("--out", help="issue: where to write it (default ~/.verfy/passports/NAME.json)")
+    p.add_argument("--issuer", help="verify: the did:key the passport must be issued by")
+    p.add_argument("--revocations", help="verify: the issuer's revocation list (default: this computer's)")
+    p.add_argument("--ledger", help="verify: also check that every receipt in this ledger was signed by the passport's key")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_passport)
+
+    p = sub.add_parser("mandate", help="task mandates: your signed hand-over to one agent key, with a budget and limits (issue, list, verify, revoke); check a payment against an AP2 mandate or x402 requirements (check)")
+    p.add_argument("action", choices=["issue", "list", "verify", "revoke", "check"])
+    p.add_argument("agent", nargs="?", help="issue: the agent (a key made with `verfy agent create`); revoke: the mandate id; check: the AP2 mandate or x402 file")
+    p.add_argument("files", nargs="*", help="verify: the mandate, then each hand-over under it, in order")
+    p.add_argument("--task", help="issue: what the agent is to do")
+    p.add_argument("--budget", type=float, help="issue: the most it may pay in all, under this mandate")
+    p.add_argument("--currency", help="issue: the currency of the budget")
+    p.add_argument("--ask-over", dest="ask_over", type=float, help="issue: a payment above this asks a person")
+    p.add_argument("--deny-kind", dest="deny_kind", action="append", help="issue: a kind of action it may not take (repeat)")
+    p.add_argument("--tool", action="append", help="issue: an action or pattern it may take (repeat; default: any)")
+    p.add_argument("--for", dest="duration", default="8h", help="issue: how long (default 8h, at most 7 days: 168h)")
+    p.add_argument("--out", help="issue: where to write it (default ~/.verfy/mandates/ID.json)")
+    p.add_argument("--owner", help="verify: the owner's public key or did:key the mandate must be signed with")
+    p.add_argument("--revoked", help="verify: the owner's list of revoked mandates")
+    p.add_argument("--reason", help="revoke: why")
+    p.add_argument("--amount", help="check: the payment's amount")
+    p.add_argument("--payee", help="check: who is paid")
+    p.add_argument("--key", help="check: the signer's public JWK (JSON file): also check the merchant's or user's signature inside")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_mandate)
