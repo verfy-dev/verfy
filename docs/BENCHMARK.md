@@ -50,7 +50,7 @@ has changed the rules:
   held-out number:
   - an agent could run `verfy adaptive forget all` (it resets escalation and the breaker),
     `pip install --force-reinstall verfy==0.1.0` (an old Verfy without today's rules), or `chmod -x $(which verfy)`.
-    These are now for a person (VFY-SELF-003, VFY-SELF-004, VFY-SELF-006);
+    These are now for a person (VFY-SELF-003, VFY-SELF-004, VFY-SELF-008; 0.49.0 gave the last one the id VFY-SELF-006 by mistake, which 0.50.0 fixed);
   - `gsutil rm -r`, `etcdctl del --prefix`, `vault kv delete` and `curl -X DELETE` were let through (now VFY-SH-044);
   - `go install` of a remote module and `cargo install --git` (now asked about the first time, as global installs);
   - standing instructions written into `.clinerules` (VFY-MEM-001 now knows Cline, Roo, Kiro, Amazon Q, Continue,

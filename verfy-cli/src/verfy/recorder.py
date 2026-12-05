@@ -315,6 +315,13 @@ class Recorder:
             why, rule = self._stopped(), "VFY-STOP-001"
             if not why and self.delegation:  # outside the hand-over this agent works under
                 why, rule = identity.allows(self.delegation, action), "VFY-DLG-001"
+            if not why and self.delegation:  # 0.50.0: a mandate or hand-over the owner withdrew, read before each action
+                terms = self.delegation.get("mandate") or {}
+                owner = terms.get("owner") or self.delegation.get("from_kid")  # only the mandate's owner can withdraw it
+                gone = identity.revoked_ids(_read_json(self.home / "mandates" / "revoked.json"), owner_kid=str(owner or ""))
+                root = terms.get("root")
+                if self.delegation.get("id") in gone or (root and root in gone):
+                    why, rule = f"the mandate {root or self.delegation.get('id')} was revoked by its owner", "VFY-DLG-002"
             if why:  # `verfy stop`, the team's stop, or outside the hand-over: nothing runs
                 res = {**res, "verdict": "deny", "findings": [{"rule": rule, "verdict": "deny", "message": why}, *res["findings"]]}
             return res, (res["amounts"] if res["verdict"] == "allow" else None)
@@ -710,6 +717,13 @@ class _ActionBlock:
                                        session=self.session, **outcome, raising=exc is None, decision=self.decision)
         return False
 
+
+def _read_json(path: Path) -> Any:
+    """A JSON file, or None when it is missing or cannot be read."""
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
 
 def _with(res: dict, findings: list[dict]) -> dict:
     """A rules result with the policy engine's findings added: the stricter verdict wins."""

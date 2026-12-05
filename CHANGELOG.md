@@ -2,6 +2,23 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.50.0 (2026-12-05)
+
+An agent's identity others can check without Verfy, and authority given for one task that only narrows as it is handed on.
+
+- **Verfy Passport (`verfy passport`).** A passport is a W3C Verifiable Credential (VC Data Model 2.0) the owner signs for one agent: its `did:key`, the owner's `did:key` and name, the model and framework, the tools and kinds of action it may use, and what this computer saw when it was made (Verfy's version, the hash of the policy in force, the agent's state in the registry, the benchmark's held-out figure, the hash of `verfy.lock`). The proof is a Data Integrity proof with the `eddsa-jcs-2022` cryptosuite (W3C Recommendation, May 2025); Verfy's signing reproduces the W3C test vector byte for byte, so any VC library that knows the suite can check a passport, and Verfy can check theirs.
+  - `verfy passport issue NAME` for an agent key made with `verfy agent create` (a person, at a terminal; agents are refused, VFY-SELF-003);
+  - `verfy passport verify FILE` checks the proof, the dates, that the issuer signed it, `--issuer DID`, and the owner's revocation list (`--revocations`); `--ledger` checks that every receipt in the agent's ledger was signed by the passport's key, so a receipt written under the agent's name by another key shows;
+  - `verfy passport revoke NAME` adds it to the owner's revocation list, itself a signed credential to publish next to the passports.
+- **Task mandates (`verfy mandate issue|list|verify|revoke`).** The owner's own signed hand-over to one agent key: the task, a budget in all, an amount above which a person is asked, kinds of action it may not take, the tools it may use, and an end (at most 7 days): `verfy mandate issue buyer --task "Rent one server for the demo" --budget 500 --currency USD --ask-over 300 --deny-kind file_delete --for 2h`. The agent works under it with `Recorder(key=..., delegation=mandate)`:
+  - only the agent whose key the mandate names can use it: the `Recorder` refuses a mandate for another key, so copying another agent's file gets nothing;
+  - the budget is a new kind of limit, `total` (limits.py), kept by the mandate's id on the machine, so every agent working under it there spends from the same budget; daily limits still start over each day, a budget does not;
+  - a hand-over under a mandate (`Recorder.delegate`) keeps its task and budget and can only narrow them; `verfy mandate verify` checks every link: signatures, that the first was signed by the owner's key (`--owner`), that no link lasts longer, allows more tools, raises the budget, drops a forbidden kind or changes the task, and that none was revoked;
+  - `verfy mandate revoke ID` writes the owner's signed list of withdrawn mandates; agents on this computer stop at their next action (VFY-DLG-002), and the list can be given to `verfy mandate verify --revoked` elsewhere. Only a list signed by the mandate's owner counts;
+  - issuing and revoking are receipts, and both are for a person (VFY-SELF-003). `verfy mandate check` (AP2 and x402 payments) is unchanged.
+- **Fixed:** 0.49.0 gave its new rule for changing or removing the Verfy program (`chmod -x $(which verfy)`) the id VFY-SELF-006, which already named reading Verfy's signing key. It is now VFY-SELF-008, in both engines.
+- **Not in this release:** binding an owner's key to an organization (a domain or a company's identity provider such as Entra ID or Okta), a registry of passports, and budgets shared across machines. A budget is held where the agent runs; agents under one mandate on different machines each spend from their own count.
+
 ## 0.49.0 (2026-12-05)
 
 What the benchmark still let through, closed; cascading failures (ASI08) measured; and the limits of 0.48.0's grants removed.

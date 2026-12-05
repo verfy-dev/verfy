@@ -865,6 +865,10 @@ PERSON_ONLY = {
     "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it.",
     "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
     "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it.",
+    "passport issue": "`verfy passport issue` signs, with your key, who an agent is and what it may do. A person has to run it.",
+    "passport revoke": "`verfy passport revoke` withdraws an agent's passport. A person has to run it.",
+    "mandate issue": "`verfy mandate issue` gives an agent a task, a budget and authority signed with your key. A person has to run it.",
+    "mandate revoke": "`verfy mandate revoke` withdraws a task mandate. A person has to run it.",
 }
 
 

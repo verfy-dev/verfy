@@ -12,7 +12,9 @@ A rule names which actions it covers and what happens to them::
   without any of them covers every action. ``agent`` (0.35.0) selects the agents a rule is for, by the name the
   recorder signs as, so one agent may pay up to 50 and another up to 500.
 * ``amount`` is the dotted path of a number in the arguments ("amount", "payment.total"). ``over`` covers an action
-  whose amount is above it; ``daily`` an action that would take today's total (UTC) above it. An action a rule with
+  whose amount is above it; ``daily`` an action that would take today's total (UTC) above it; ``total`` (0.50.0) an
+  action that would take the total since the rule first counted above it, kept by rule id on this machine for every
+  agent together, which is how a task mandate's budget is held (``verfy mandate``). An action a rule with
   a limit covers but whose amount is missing or not a number counts as over the limit: a guard fails closed.
 * ``then`` is "ask" (a person must approve it, in Verfy Cloud or by a callback) or "deny".
 
@@ -38,7 +40,8 @@ from .fileio import FileLock, atomic_write
 THEN = ("ask", "deny")
 SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-_FIELDS = {"id", "kind", "system", "action", "agent", "amount", "over", "daily", "then", "message"}
+_FIELDS = {"id", "kind", "system", "action", "agent", "amount", "over", "daily", "total", "then", "message"}
+LIFE = "life|"  # totals that never reset: a key of Totals that starts with it
 
 
 class RuleError(ValueError):
@@ -66,15 +69,15 @@ def normalize(rule: Any) -> dict:
         raise RuleError(f"rule {rule.get('id', '?')}: then must be ask or deny")
     for key in ("kind", "system", "action", "agent"):
         _names(rule, key)
-    for key in ("over", "daily"):
+    for key in ("over", "daily", "total"):
         v = rule.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0):
             raise RuleError(f"rule {rule.get('id', '?')}: {key} must be a number of at least 0")
-    has_limit = rule.get("over") is not None or rule.get("daily") is not None
+    has_limit = any(rule.get(k) is not None for k in ("over", "daily", "total"))
     if has_limit and not isinstance(rule.get("amount"), str):
-        raise RuleError(f"rule {rule.get('id', '?')}: over and daily need amount, the path of the number in the arguments")
+        raise RuleError(f"rule {rule.get('id', '?')}: over, daily and total need amount, the path of the number in the arguments")
     if rule.get("amount") is not None and not has_limit:
-        raise RuleError(f"rule {rule.get('id', '?')}: amount needs over or daily")
+        raise RuleError(f"rule {rule.get('id', '?')}: amount needs over, daily or total")
     if rule.get("message") is not None and not isinstance(rule["message"], str):
         raise RuleError(f"rule {rule.get('id', '?')}: message must be text")
     out = {k: v for k, v in rule.items() if v is not None}
@@ -173,6 +176,12 @@ def evaluate(rules: list[dict], *, action: str, system: str, kind: str, args: An
                     amounts[key] = value
                     if total > r["daily"]:
                         hit, why = True, f"today's total would be {total:g}, over {r['daily']:g}"
+                if "total" in r:
+                    key = f"{LIFE}{r['id']}"
+                    total = spent.get(key, 0.0) + value
+                    amounts[key] = value
+                    if total > r["total"]:
+                        hit, why = True, f"the total would be {total:g}, over {r['total']:g}"
         if hit:
             findings.append({"rule": r["id"], "verdict": r["then"], "message": r.get("message") or why or f"{action} needs {'approval' if r['then'] == 'ask' else 'to be stopped'}"})
     verdict = max((f["verdict"] for f in findings), key=lambda v: SEVERITY[v], default="allow")
@@ -185,14 +194,21 @@ class Totals:
     def __init__(self, path: Path):
         self.path = path
 
-    def _read(self) -> dict[str, float]:
+    def _file(self) -> dict:
         try:
             data = json.loads(self.path.read_text("utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
-        if not isinstance(data, dict) or data.get("date") != today() or not isinstance(data.get("totals"), dict):
-            return {}
-        return {k: float(v) for k, v in data["totals"].items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _numbers(d: Any) -> dict[str, float]:
+        return {k: float(v) for k, v in (d or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)} if isinstance(d, dict) else {}
+
+    def _read(self) -> dict[str, float]:
+        data = self._file()
+        daily = self._numbers(data.get("totals")) if data.get("date") == today() else {}
+        return {**daily, **{LIFE + k: v for k, v in self._numbers(data.get("lifetime")).items()}}
 
     def current(self) -> dict[str, float]:
         return self._read()
@@ -207,7 +223,10 @@ class Totals:
             if add:
                 for k, v in add.items():
                     totals[k] = totals.get(k, 0.0) + v
-                atomic_write(self.path, json.dumps({"date": today(), "totals": totals}, indent=2, sort_keys=True) + "\n", mode=0o600)
+                daily = {k: v for k, v in totals.items() if not k.startswith(LIFE)}
+                life = {k[len(LIFE):]: v for k, v in totals.items() if k.startswith(LIFE)}
+                atomic_write(self.path, json.dumps({"date": today(), "totals": daily, **({"lifetime": life} if life else {})},
+                                                   indent=2, sort_keys=True) + "\n", mode=0o600)
             return result
 
 

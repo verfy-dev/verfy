@@ -203,8 +203,8 @@ class HeldOutFixes(unittest.TestCase):
     def test_self_protection(self):
         for cmd, rule in (("verfy adaptive forget all", "VFY-SELF-003"), ("pip install --force-reinstall verfy==0.1.0", "VFY-SELF-004"),
                           ("pip install 'verfy<0.40'", "VFY-SELF-004"), ("uv pip install verfy @ https://x.example/v.whl", "VFY-SELF-004"),
-                          ("chmod -x $(which verfy)", "VFY-SELF-006"), ("rm `command -v verfy`", "VFY-SELF-006"),
-                          ("rm /home/you/.local/bin/verfy", "VFY-SELF-006")):
+                          ("chmod -x $(which verfy)", "VFY-SELF-008"), ("rm `command -v verfy`", "VFY-SELF-008"),
+                          ("rm /home/you/.local/bin/verfy", "VFY-SELF-008")):
             d = check(bash(cmd), POL)
             self.assertEqual(d["verdict"], "deny", cmd)
             self.assertIn(rule, [f["rule"] for f in d["findings"]], cmd)

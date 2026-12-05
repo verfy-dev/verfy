@@ -2719,6 +2719,8 @@ def build_parser() -> argparse.ArgumentParser:
     cli029.register(sub, pol)
     from . import cli042
     cli042.register(sub)
+    from . import cli050
+    cli050.register(sub)
 
     p = sub.add_parser("update", help="install the newest version, or choose automatic updates")
     p.add_argument("--check", action="store_true", help="only report whether a newer version exists (exit 1 if it does)")
