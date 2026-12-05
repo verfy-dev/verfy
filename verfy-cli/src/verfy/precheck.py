@@ -822,7 +822,23 @@ def _verfy_command(s: dict) -> dict | None:
     pip = n in ("pip", "pip3", "pipx") or (n == "uv" and a[:1] in (["pip"], ["tool"])) or (re.match(r"^python[0-9.]*$|^py$", n) and a[:2] == ["-m", "pip"])
     if pip and "uninstall" in a and any(x.lower() == "verfy" for x in a):
         return _f("VFY-SELF-004", "deny", "Uninstalls Verfy.")
+    # 0.49.0: an older or a chosen build of Verfy, which may not have today's rules
+    if pip and "install" in a and (any(_pins_verfy(x) for x in a) or any(
+            x.lower() == "verfy" and i + 1 < len(a) and re.match(r"^(?:==|<|<=|~=|!=|===|@)", a[i + 1]) for i, x in enumerate(a))):
+        return _f("VFY-SELF-004", "deny", "Installs a chosen version or build of Verfy, which may not have today's rules. A person has to run it.")
+    if pip and "install" in a and any(x.lower() == "verfy" for x in a) and any(x.split("=", 1)[0] in VERFY_REINSTALL for x in a):
+        return _f("VFY-SELF-004", "deny", "Reinstalls Verfy from a chosen place or with chosen options. A person has to run it.")
     return None
+
+
+#: pip options that change which build of Verfy a reinstall puts in place
+VERFY_REINSTALL = ("--force-reinstall", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--no-index", "--pre")
+
+
+def _pins_verfy(arg: str) -> bool:
+    """``verfy==0.1.0``, ``verfy<0.40``, ``verfy @ https://...``: a requirement on Verfy with a version or a source."""
+    low = arg.lower().strip("'\"")
+    return bool(re.match(r"^verfy(?:\[[^\]]*\])?\s*(?:==|<|<=|~=|!=|===|@)", low))
 
 
 #: what loosens Verfy for a while or for good; only a person runs it, in a terminal
@@ -848,6 +864,7 @@ PERSON_ONLY = {
     "policy rollout": "`verfy policy rollout` changes the rules Verfy enforces. A person has to run it.",
     "ready except": "`verfy ready except` lets a failing readiness check pass for a while. A person has to run it.",
     "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
+    "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it.",
 }
 
 
@@ -1853,13 +1870,16 @@ def active_grants(grants: Any, now: Any = None) -> list[dict]:
     return out
 
 
-def _granted(f: dict, g: dict, agent: str, tool: str, full: str, command: str) -> bool:
+def _granted(f: dict, g: dict, agent: str, tool: str, full: str, command: str, agent_key: str = "") -> bool:
     """A grant covers a finding: one that asks (never one that denies, never what guards Verfy or a stop), for its
-    agent, and within what it names: tools, commands (glob patterns) or rules. A grant that names nothing covers nothing."""
+    agent, and within what it names: tools, commands (glob patterns) or rules. A grant that names nothing covers nothing.
+    A grant bound to a key (0.49.0) covers only calls signed with that key, whatever name they give."""
     import fnmatch
     if f["verdict"] != "ask" or f["rule"].startswith(KEPT):
         return False
     if not name_match(str(g.get("agent") or ""), agent):
+        return False
+    if g.get("key") and str(g["key"]) != agent_key:
         return False
     tools, cmds, rules = (g.get(k) or [] for k in ("tools", "commands", "rules"))
     if not (tools or cmds or rules):
@@ -1876,13 +1896,14 @@ def _apply_grants(findings: list[dict], pol: dict, context: dict, tool: str, ful
     if not grants:
         return None
     agent = str(context.get("agent") or pol.get("agent") or "")
+    agent_key = str(context.get("agent_key") or "")
     try:
         command = _shell_text(shell_args) if isinstance(shell_args, dict) else ""
     except (StopIteration, TypeError):
         command = ""
     used = None
     for f in findings:
-        g = next((g for g in grants if _granted(f, g, agent, tool, full, command)), None)
+        g = next((g for g in grants if _granted(f, g, agent, tool, full, command, agent_key)), None)
         if g:
             f["waived"] = "grant"
             used = used or g["id"]

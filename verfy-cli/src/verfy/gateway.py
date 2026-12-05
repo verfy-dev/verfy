@@ -224,6 +224,9 @@ class Gateway:
         from . import spend
         totals = spend.context(self.home, action.get("arguments") or {})
         totals["spent_today"] = max(totals.get("spent_today", 0.0), self.spent)
+        from . import control
+        from ._util import verfy_home
+        control.live(self.policy, verfy_home())  # a grant revoked while the gateway runs ends here at once (0.49.0)
         decision = check(action, self.policy, {**totals, "tool": meta, "known_tools": list(self.tool_meta), "untrusted": self.outside,
                                                "instructions": self.instructions, "agent": "mcp:" + self.server})
         if name in self.imported:
@@ -350,6 +353,11 @@ class Gateway:
                 _, action, decision = p
                 result = msg.get("result")
                 failed = "error" in msg or (isinstance(result, dict) and result.get("isError") is True)
+                if adaptive.changes_outside(action, decision):  # the breaker: a failed change counts, a good one closes it
+                    try:
+                        adaptive.outcome(self.ledger.path.parent, self.session, self.policy, failed)
+                    except Exception:  # noqa: BLE001 - counting never stops the answer
+                        pass
                 r = self._receipt(action, decision, {"status": "error" if failed else "ok", "result_sha256": self.ledger.hash(result if result is not None else msg.get("error"))})
                 if decision["kind"] == "payment" and not failed:
                     self.spent += payment_amount(action["arguments"]) or 0

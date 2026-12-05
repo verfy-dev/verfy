@@ -1765,6 +1765,11 @@
       "rule": "VFY-NET-002",
       "verdict": "deny",
       "message": "`DELETE /repos/a/b` on `api.github.com` is not one of the endpoints the policy allows (GET /repos/*, POST /repos/*/issues)."
+     },
+     {
+      "rule": "VFY-SH-044",
+      "verdict": "ask",
+      "message": "Sends a DELETE request, which removes something on a server."
      }
     ]
    }

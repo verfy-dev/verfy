@@ -35,6 +35,8 @@ export interface CheckContext {
   spent_category_month?: number;
   /** the agent asking (claude-code, cursor, mcp:<server>...), for a stop of one agent */
   agent?: string;
+  /** the key id the caller signs with (0.49.0): a grant bound to a key (`verfy grant NAME --key`) covers only calls that give it */
+  agent_key?: string;
   /** ISO time, for emergency access windows (defaults to now) */
   now?: string;
   untrusted?: string;
