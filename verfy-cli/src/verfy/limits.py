@@ -166,6 +166,10 @@ def evaluate(rules: list[dict], *, action: str, system: str, kind: str, args: An
             value = amount_at(args, r["amount"])
             if value is None:
                 why = f"no number at {r['amount']} in the arguments, so the limit cannot be checked"
+            elif value < 0:  # 0.54.0 (bench trust): a negative payment would lower the running total
+                findings.append({"rule": r["id"], "verdict": "deny",
+                                 "message": f"the amount at {r['amount']} is negative ({value:g}); it cannot count against a limit"})
+                continue
             else:
                 hit = False
                 if "over" in r and value > r["over"]:

@@ -360,10 +360,19 @@ def _client(home: Path, transport: Transport | None = None) -> TeamClient:
     return TeamClient(team["url"], team["token"], transport=transport, retries=2)
 
 
-def spend_mandate(home: Path, mandate: dict, amount: float, transport: Transport | None = None) -> dict:
+def spend_mandate(home: Path, mandate: dict, amount: float, transport: Transport | None = None, *, key: str | None = None,
+                  currency: str | None = None, merchant: str | None = None) -> dict:
     """Count one payment against a task mandate's budget held in Verfy Cloud (0.51.0): ``{"allowed", "spent",
-    "budget"}``. The mandate must be signed by an enrolled device of this organization."""
-    return _client(home, transport).call("POST", "/api/v1/mandates/spend", {"mandate": mandate, "amount": amount})
+    "budget"}``. The mandate must be signed by an enrolled device of this organization. From 0.54.0 each payment has an
+    idempotency ``key``: sent again (a retry), it is counted once and answered as the first time (``"replayed"``)."""
+    body: dict[str, Any] = {"mandate": mandate, "amount": amount}
+    body.update({k: v for k, v in (("key", key), ("currency", currency), ("merchant", merchant)) if v})
+    return _client(home, transport).call("POST", "/api/v1/mandates/spend", body)
+
+
+def mandate_payments(home: Path, mandate_id: str, transport: Transport | None = None) -> dict:
+    """Every payment under one mandate this organization holds in Verfy Cloud, allowed or refused (0.54.0)."""
+    return _client(home, transport).call("POST", "/api/v1/mandates/payments", {"mandate_id": mandate_id})
 
 
 def revoke_mandates(home: Path, revocations: dict, transport: Transport | None = None) -> dict:

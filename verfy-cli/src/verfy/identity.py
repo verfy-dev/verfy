@@ -23,6 +23,7 @@ cannot take another's authority by copying its file.
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -157,7 +158,7 @@ def delegate(parent: Key, *, to_public: bytes, to_agent: str, rules: list[dict] 
 
 def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: float | None = None, currency: str = "",
             ask_over: float | None = None, deny_kinds: list[str] | None = None, tools: list[str] | None = None,
-            minutes: int = 480) -> dict:
+            minutes: int = 480, merchants: list[str] | None = None) -> dict:
     """A task mandate: the owner's own hand-over to one agent key, with the task, its budget and its limits as rules."""
     import math
     task = (task or "").strip()
@@ -168,6 +169,12 @@ def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: f
     for name, v in (("budget", budget), ("ask over", ask_over)):
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0):
             raise ValueError(f"{name} must be a number of at least 0")
+    currency = (currency or "").strip().upper()
+    if currency and not re.fullmatch(r"[A-Z]{3}", currency):
+        raise ValueError("--currency is a three-letter code such as USD or EUR")
+    shops = list(dict.fromkeys(m.strip() for m in (merchants or []) if m and m.strip()))
+    if len(shops) > 50 or any(len(m) > 200 for m in shops):
+        raise ValueError("at most 50 merchants, each at most 200 characters")
     kinds = list(dict.fromkeys(deny_kinds or []))
     bad = [k for k in kinds if k not in MANDATE_KINDS]
     if bad:
@@ -185,10 +192,35 @@ def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: f
         rules.append({"id": f"{mid}-no-{k}", "kind": k, "then": "deny", "message": f"The mandate for this task does not allow {k}."})
     start = _now()
     terms = {"task": task, "root": mid, "owner": owner.kid, **({"budget": budget} if budget is not None else {}), **({"currency": currency} if currency else {}),
-             **({"ask_over": ask_over} if ask_over is not None else {}), **({"deny_kinds": kinds} if kinds else {})}
+             **({"ask_over": ask_over} if ask_over is not None else {}), **({"deny_kinds": kinds} if kinds else {}),
+             **({"merchants": shops} if shops else {})}
     return _sign({"v": DELEGATION, "id": mid, "from_kid": owner.kid, "from_public": b64u(owner.public), "to_agent": to_agent,
                   "to_kid": key_id(to_public), "issued_at": _iso(start), "expires_at": _iso(start + timedelta(minutes=minutes)),
                   "rules": rules, **({"tools": tools} if tools is not None else {}), "mandate": terms}, owner)
+
+
+MERCHANT_KEYS = ("merchant", "payee", "vendor", "recipient", "to")
+
+
+def payment_terms(args: Any) -> tuple[str | None, str | None]:
+    """The merchant and currency a payment's arguments name (0.54.0), or None for each it does not."""
+    if not isinstance(args, dict):
+        return None, None
+    merchant = next((str(args[k]).strip() for k in MERCHANT_KEYS if isinstance(args.get(k), (str, int)) and str(args[k]).strip()), None)
+    cur = args.get("currency")
+    return (merchant[:200] if merchant else None), (cur.strip().upper() if isinstance(cur, str) and cur.strip() else None)
+
+
+def outside_mandate(terms: dict, args: Any) -> str | None:
+    """Why a payment is outside the mandate's merchants or currency (0.54.0), or None."""
+    merchant, cur = payment_terms(args)
+    want = str(terms.get("currency") or "").upper()
+    if want and cur and cur != want:
+        return f"paid in {cur}, but the mandate's budget is in {want}"
+    shops = [str(m).lower() for m in (terms.get("merchants") or []) if isinstance(m, str)]
+    if shops and (not merchant or merchant.lower() not in shops):
+        return f"{merchant or 'a payment with no merchant'} is not one of the merchants the mandate names ({', '.join(terms['merchants'][:5])})"
+    return None
 
 
 def revoke_mandates(owner: Key, ids: list[str], previous: dict | None = None, reason: str = "") -> dict:

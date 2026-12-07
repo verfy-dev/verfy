@@ -1,0 +1,112 @@
+"""Writes verfy-cli/src/verfy/data/coverage_matrix.json: what Verfy sees and stops, per agent, framework and runtime."""
+import json
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parents[1] / "src" / "verfy" / "data" / "coverage_matrix.json"
+
+P, D, R, N = "prevent", "detect-stop", "record", "none"
+
+
+def cell(level, how="", receipt=None, scope=None):
+    return {"level": level, "receipt": (level != N) if receipt is None else receipt, **({"scope": scope} if scope else {}),
+            **({"how": how} if how else {})}
+
+
+HOOK_NET = "the URL or query a fetch or search tool gets is checked before it runs (cloud metadata, plain HTTP, keys in it); connections a program makes are not seen without `verfy run --proxy`"
+HOOK_PROC = "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+HOOK_A2A = "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+
+
+def hooked(id_, name, how_hook, *, browser="a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls",
+           delegation="a subagent's own tool calls go through the same hook; the hand-over itself carries no limits", tested=True, note="",
+           delegation_level=P):
+    return {"id": id_, "name": name, "group": "agent", "how": how_hook, "tested_in_ci": tested, **({"note": note} if note else {}), "actions": {
+        "shell": cell(P, "every shell command, read the way the shell reads it, scripts it starts read first"),
+        "file": cell(P, "every read and write the agent's file tools make"),
+        "network": cell(P, HOOK_NET),
+        "browser": cell(P, browser),
+        "mcp": cell(P, "every MCP tool call, with its arguments"),
+        "process": cell(N, HOOK_PROC),
+        "payment": cell(P, "a payment tool (MCP or built in) is checked against the amount rules; AP2 and x402 mandates can be checked"),
+        "delegation": cell(delegation_level, delegation),
+        "a2a": cell(N, HOOK_A2A),
+    }}
+
+
+def framework(id_, name, how, tested):
+    t = "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    return {"id": id_, "name": name, "group": "framework", "how": how, "tested_in_ci": tested, "actions": {
+        "shell": cell(P, t, scope="tool"), "file": cell(P, t, scope="tool"), "network": cell(P, t, scope="tool"),
+        "browser": cell(P, t, scope="tool"), "mcp": cell(P, t, scope="tool"),
+        "process": cell(N, "programs a tool function starts are not seen; run the agent under `verfy run --watch` for that"),
+        "payment": cell(P, "amount rules, lifetime limits and task mandates with merchants, currency and a budget shared in Verfy Cloud"),
+        "delegation": cell(P, "signed hand-overs (`Recorder.delegate`): the agent it hands work to may only do less (VFY-DLG-001)"),
+        "a2a": cell(P, "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"),
+    }}
+
+
+def runtime(id_, name, how, acts, tested=True, note=""):
+    base = {a: cell(N, "") for a in ("shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a")}
+    base.update(acts)
+    for a, c in base.items():
+        if c["level"] == N and not c.get("how"):
+            c["how"] = "not limited by this layer"
+    return {"id": id_, "name": name, "group": "runtime", "how": how, "tested_in_ci": tested, **({"note": note} if note else {}), "actions": base}
+
+
+rows = [
+    hooked("claude-code", "Claude Code", "PreToolUse hook on every tool (`verfy install`), PostToolUse reads results",
+           delegation="each subagent's tool calls go through the same hook; the Task call itself carries no limits"),
+    hooked("codex", "Codex CLI", "PreToolUse hook in ~/.codex/hooks.json (Codex runs it once the person trusts it in /hooks)"),
+    hooked("gemini", "Gemini CLI", "BeforeTool hook on every tool in ~/.gemini/settings.json"),
+    hooked("cursor", "Cursor", "beforeShellExecution, beforeMCPExecution, beforeReadFile and preToolUse hooks",
+           browser="Cursor's built-in browser is not reported to hooks; a browser through MCP is checked as MCP tool calls"),
+    hooked("copilot", "GitHub Copilot (CLI and VS Code agent)", "preToolUse hook file (~/.copilot/hooks or .github/hooks)",
+           note="Copilot names MCP tools its own way, so `tools.deny` rules with a server name do not match there"),
+    hooked("devin", "Devin Desktop", "pre_run_command, pre_read_code, pre_write_code and pre_mcp_tool_use hooks",
+           delegation="Devin's own hand-overs are not reported to hooks", delegation_level=N),
+    {"id": "mcp-gateway", "name": "Any MCP client, through the Verfy gateway", "group": "agent", "how": "`verfy gateway` in front of each MCP server",
+     "tested_in_ci": True, "actions": {
+        "shell": cell(N, "only MCP tools pass the gateway"), "file": cell(N, "only MCP tools pass the gateway"),
+        "network": cell(P, "URLs in a tool's arguments"), "browser": cell(P, "a browser MCP server's tool calls"),
+        "mcp": cell(P, "every tool call and every tool list (a tool that changes in secret is stopped)"),
+        "process": cell(N, "what the MCP server itself runs is not seen"), "payment": cell(P, "payment tools and their amounts"),
+        "delegation": cell(N, "not seen"), "a2a": cell(R, "an A2A call made as an MCP tool is recorded and checked like any tool")}},
+    framework("langgraph", "LangGraph / LangChain", "callback handler: `on_tool_start` (verfy.integrations.langchain)", True),
+    framework("llamaindex", "LlamaIndex", "tool wrapper (verfy.integrations.llamaindex)", True),
+    framework("crewai", "CrewAI", "tool-call hooks (verfy.integrations.crewai)", False),
+    framework("openai-agents", "OpenAI Agents SDK", "run hooks: `on_tool_start` (verfy.integrations.openai_agents)", False),
+    framework("autogen", "AutoGen", "tool wrapper (verfy.integrations.autogen)", True),
+    framework("semantic-kernel", "Semantic Kernel", "function invocation filter (verfy.integrations.semantic_kernel)", True),
+    framework("agent-framework", "Microsoft Agent Framework", "function middleware (verfy.integrations.agent_framework)", True),
+    framework("python", "Any Python agent (Google ADK, PydanticAI and others)", "`@rec.track` on each tool function, or `rec.guard` before it", True),
+    runtime("run-watch-linux", "`verfy run --watch` on Linux", "seccomp user notification: each program start is checked before it runs", {
+        "shell": cell(P, "every program the command starts, at any depth"), "process": cell(P, "each execve waits for Verfy's answer")}),
+    runtime("run-watch-windows-macos", "`verfy run --watch` on Windows and macOS", "reads the command's process tree every 50 ms (0.52.0)", {
+        "shell": cell(D, "a refused program is stopped after it has started"), "process": cell(D, "seen within about 50 ms and stopped; it may already have done something")}),
+    runtime("sandbox-linux", "`verfy run --native-sandbox` / `--landlock --proxy` on Linux", "Landlock and seccomp from the kernel", {
+        "file": cell(P, "writes outside the project refused by the kernel"), "network": cell(P, "TCP only to Verfy's proxy, which checks each host; UDP and raw sockets closed"),
+        "process": cell(P, "with --watch")}, ),
+    runtime("sandbox-windows", "`verfy run --native-sandbox` on Windows", "low integrity in a job object (0.44.0)", {
+        "file": cell(P, "writes outside the project and a temporary folder refused by Windows"), "network": cell(P, "with --proxy: through the proxy, host by host")}),
+    runtime("sandbox-macos", "`verfy run --native-sandbox` on macOS", "Seatbelt (0.53.0)", {
+        "file": cell(P, "writes outside the project and the temporary folders refused by the kernel")}),
+    runtime("proxy", "`verfy run --proxy`", "an HTTP(S) proxy that checks each host and port", {
+        "network": cell(P, "host and port of every connection; HTTPS passes as a tunnel, so paths and bodies are not read")}),
+]
+
+ACTIONS = ["shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a"]
+for r in rows:
+    assert list(r["actions"]) == ACTIONS or set(r["actions"]) == set(ACTIONS), r["id"]
+    r["actions"] = {a: r["actions"][a] for a in ACTIONS}
+
+doc = {
+    "v": "verfy.coverage/1",
+    "note": "What Verfy sees and stops, per agent, framework and runtime. prevent: checked before it happens and refused when the policy says so; "
+            "detect-stop: seen after it starts and stopped; record: a receipt only; none: not seen. Generated by tests/make_coverage_matrix.py.",
+    "actions": ACTIONS,
+    "levels": ["prevent", "detect-stop", "record", "none"],
+    "rows": rows,
+}
+OUT.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", "utf-8", newline="\n")
+print(len(rows), "rows")

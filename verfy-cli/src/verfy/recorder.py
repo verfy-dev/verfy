@@ -330,6 +330,9 @@ class Recorder:
                 root = terms.get("root")
                 if self.delegation.get("id") in gone or (root and root in gone):
                     why, rule = f"the mandate {root or self.delegation.get('id')} was revoked by its owner", "VFY-DLG-002"
+            if not why and self.delegation and kind == "payment":  # 0.54.0: the mandate's merchants and currency
+                top = (getattr(self, "_mandate_root", None) or self.delegation).get("mandate") or {}
+                why, rule = identity.outside_mandate(top, args), "VFY-DLG-004"
             if why:  # `verfy stop`, the team's stop, or outside the hand-over: nothing runs
                 res = {**res, "verdict": "deny", "findings": [{"rule": rule, "verdict": "deny", "message": why}, *res["findings"]]}
             return res, (res["amounts"] if res["verdict"] == "allow" else None)
@@ -507,11 +510,16 @@ class Recorder:
             return "no number at amount in the arguments, so the mandate's budget cannot be checked"
         root = self._mandate_root or self.delegation
         try:
-            r = teamlib.spend_mandate(self.home, root, amount)
+            merchant, cur = identity.payment_terms(args)
+            key = args.get("idempotency_key") if isinstance(args, dict) else None
+            key = key if isinstance(key, str) and 8 <= len(key) <= 128 else "vfy_" + secrets.token_hex(12)
+            r = teamlib.spend_mandate(self.home, root, amount, key=key, currency=cur, merchant=merchant)
         except Exception as e:  # noqa: BLE001 - a budget that cannot be checked is not spent
             return f"Verfy Cloud could not count this payment against the mandate's budget ({type(e).__name__}), so it did not run"
         if r.get("allowed") is True:
             return None
+        if r.get("replayed") and r.get("allowed") is not True and r.get("reason") is None:
+            return "Verfy Cloud refused it the first time it was sent"
         return f"Verfy Cloud refused it: {r.get('reason') or 'over the budget'} (spent {r.get('spent')} of {r.get('budget')})"
 
     def _ask(self, action: str, *, system: str, kind: str, args: Any, findings: list[dict]) -> tuple[str | None, str, dict | None]:

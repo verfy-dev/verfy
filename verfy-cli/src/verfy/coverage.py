@@ -102,3 +102,34 @@ def report(sessions: dict[str, dict], receipts: Iterable[dict]) -> dict:
     missed = sum(x["calls"] - min(x["receipts"], x["calls"]) for x in rows)
     return {"sessions": rows, "calls": calls, "missed": missed, "before_verfy": before,
             "states": dict(Counter(x["state"] for x in rows)), "receipts_seen": first_receipt is not None}
+
+
+# ---------------------------------------------------------------- the coverage matrix (0.54.0)
+
+ACTIONS = ("shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a")
+LEVELS = ("prevent", "detect-stop", "record", "none")
+_MARK = {"prevent": "stops", "detect-stop": "after", "record": "record", "none": "-"}
+
+
+def load() -> dict:
+    """What Verfy sees and stops, per agent, framework and runtime (data/coverage_matrix.json, made by
+    tests/make_coverage_matrix.py from what the hooks and integrations do)."""
+    from importlib import resources
+    return json.loads(resources.files("verfy").joinpath("data/coverage_matrix.json").read_text("utf-8"))
+
+
+def matrix_text(m: dict) -> str:
+    width = max(len(r["name"]) for r in m["rows"]) if m["rows"] else 10
+    width = min(width, 44)
+    head = "".join(f"{a[:8]:>9}" for a in ACTIONS)
+    out = ["What Verfy sees and stops. stops: checked before it happens. tool: the same, when it is one of the agent's tools.",
+           "after: seen once started, then stopped. record: a receipt only. -: not seen.", "",
+           f"{'':{width}} {head}"]
+    for group in ("agent", "framework", "runtime"):
+        out.append(f"{group}s:")
+        for r in (r for r in m["rows"] if r["group"] == group):
+            name = r["name"] if len(r["name"]) <= width else r["name"][: width - 3] + "..."
+            cells = [r["actions"][a] for a in ACTIONS]
+            out.append(f"{name:{width}} " + "".join(f"{('tool' if c.get('scope') == 'tool' else _MARK[c['level']]):>9}" for c in cells))
+    out += ["", "Each cell says how in `verfy coverage --matrix --json`; the same table is at https://verfy.dev/coverage."]
+    return "\n".join(out)

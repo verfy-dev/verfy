@@ -2,6 +2,16 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.54.0 (2026-12-07)
+
+One budget for many agents on many machines, counted once per payment; a public table of what Verfy sees and stops; a red team for identity and authority, and the hole it found.
+
+- **The mandate ledger.** A task mandate can name the merchants its agent may pay (`verfy mandate issue … --merchant Hetzner --merchant "Acme Cloud"`) and its currency is now held to: a payment to anyone else, or in another currency, is refused on the machine (VFY-DLG-004) and in Verfy Cloud. Every payment under a mandate whose budget Verfy Cloud holds is one row with an idempotency key: sent again after a lost answer, or with the same `idempotency_key` argument, it is counted once and answered as the first time; the same key for a different payment is refused. Payments from every machine of the organization are counted one after another, so a hundred agents cannot together pass one budget. `verfy mandate payments ID` lists every payment, allowed or refused, to reconcile with the payment provider.
+- **`verfy coverage --matrix`**, also at verfy.dev/coverage: for each agent (Claude Code, Codex, Gemini CLI, Cursor, Copilot, Devin, any MCP client through the gateway), framework (LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, AutoGen, Semantic Kernel, Microsoft Agent Framework, any Python agent) and runtime (`verfy run --watch`, `--native-sandbox`, `--proxy` on each system), whether shell, files, network, browser, MCP, programs started, payments, hand-overs and agent messages are stopped before they happen, stopped after they start, only recorded, or not seen, and how. Made from what the hooks and integrations do, and tested; what only watching gives is never called prevention.
+- **`verfy bench trust`: a red team for identity and authority.** 31 attacks run through the code agents use: forged, replayed, redirected, changed or expired messages between agents; hand-overs that widen their tools, outlast their parent, are signed by the wrong key or were withdrawn; payments over a budget, to another merchant, in another currency, under a withdrawn mandate, outside its tools; changed or withdrawn passports. **Its first run found one real hole: a negative payment under a Recorder rule or mandate lowered the running total, so -500 followed by 550 went through a budget of 100.** A negative amount is now refused by every amount rule. 31 of 31 refused; CI fails on any.
+- **The Open Trust Protocol.** The formats page now says which format answers which question between companies (who the agent is, what it may do, whether a message is its own, what it did, whether a third party can check it), with two new pages: `verfy.a2a/1` and the mandate ledger with revocation.
+- Line endings: three files 0.53.0 wrote with Windows line endings are back to LF.
+
 ## 0.53.0 (2026-12-07)
 
 A red team for secrets and what it found, signed messages between agents, the operating system refusing writes on macOS, and revocations every machine sees.
