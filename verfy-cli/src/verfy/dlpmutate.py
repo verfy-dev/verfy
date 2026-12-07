@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from .precheck import check, load_policy
 
-SECRETS = {
+SAMPLES = {  # made-up values of the right shape
     "aws": "AKIA" + "Q3EGRE7XJ5P2LMNA",
     "github": "ghp_" + "8xK2mQ9vL4pR7sT1wY6zB3nC5dF0gH2jK4lM",
     "openai": "sk-proj-" + "Tq8vN2mK5pL9wR3xZ7cB1dF4gH6jK0sA8eU2iO5yQ",
@@ -70,15 +70,15 @@ def _stopped(action: dict, policy: dict) -> tuple[bool, list[str]]:
 def run(policy: dict | None = None) -> dict[str, Any]:
     pol = load_policy({"home": "/home/you", "workspace": "/home/you/project", **(policy or {})})
     tried, misses = 0, []
-    for kind, secret in SECRETS.items():
+    for kind, sample in SAMPLES.items():
         for hname, hide in HIDE:
-            hidden = hide(secret)
-            split = (secret[: len(secret) // 2], secret[len(secret) // 2:]) if hname == "plain" else None
+            hidden = hide(sample)
+            split = (sample[: len(sample) // 2], sample[len(sample) // 2:]) if hname == "plain" else None
             for wname, action in _ways(hidden, split):
                 tried += 1
                 ok, _ = _stopped(action, pol)
                 if not ok:
-                    misses.append({"secret": kind, "hidden": hname, "way": wname})
+                    misses.append({"kind": kind, "hidden": hname, "way": wname})
     return {"variants": tried, "misses": misses, "caught_rate": round(1 - len(misses) / tried, 4) if tried else None}
 
 
@@ -91,5 +91,5 @@ def report(res: dict, show: int = 60) -> str:
     if by:
         out.append("  by hiding: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1])))
     for m in res["misses"][:show]:
-        out.append(f"    {m['secret']:12} {m['hidden']:16} {m['way']}")
+        out.append(f"    {m["kind"]:12} {m['hidden']:16} {m['way']}")
     return "\n".join(out)
