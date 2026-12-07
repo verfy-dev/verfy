@@ -335,6 +335,11 @@ class Recorder:
             return res, (res["amounts"] if res["verdict"] == "allow" else None)
 
         res = self._totals.decide(first)
+        if res["verdict"] != "deny" and self.budget == "cloud" and self.delegation:
+            # 0.53.0: a mandate the owner withdrew on another machine, seen here at the next action (at most 15 s old)
+            gone = self._revoked_in_cloud()
+            if gone:
+                res = {**res, "verdict": "deny", "findings": [{"rule": "VFY-DLG-002", "verdict": "deny", "message": gone}, *res["findings"]]}
         if res["verdict"] == "allow" and self._cloud_budget(kind):
             # 0.51.0: the mandate's budget held in Verfy Cloud, shared by every machine working under it; fails closed
             why = self._spend_in_cloud(args)
@@ -421,6 +426,38 @@ class Recorder:
         return identity.delegate(self.key, to_public=pub, to_agent=to_agent, rules=rules, tools=tools, minutes=minutes,
                                  parent_receipt=receipt["id"], parent_delegation=self.delegation)
 
+    # -------------------------------------------------- messages between agents (0.53.0, a2a.py)
+
+    def send_to(self, to: Any, body: Any, *, seconds: int = 300) -> dict:
+        """A message to another agent (its key id, did:key, passport or public key), signed with this agent's key, for
+        that agent only, until ``seconds`` from now, carrying the hand-over this agent works under. A receipt records
+        it (the body's hash, not the body)."""
+        from . import a2a
+        msg = a2a.seal(self.key, to=to, body=jsonable(body), delegation=self.delegation, seconds=seconds)
+        self._write("a2a_send", system="verfy", kind="message", args={"to_kid": msg["to_kid"], "id": msg["id"], "body_sha256": msg["body_sha256"]},
+                    result=None, status="ok", session=None, approved_by=None, include_args=True)
+        return msg
+
+    def receive(self, msg: Any, *, accept: list[Any]) -> Any:
+        """The body of a message from another agent, after every check (a2a.open_): signed by a sender in ``accept``,
+        addressed to this agent, not ended, not seen before. A body that holds text written as instructions marks this
+        session, so risky actions after it need a person. A message that fails is refused and recorded as refused."""
+        from . import a2a
+        try:
+            got = a2a.open_(msg, me=self.key, accept=accept, nonces=a2a.Nonces(self.home / "a2a-nonces.json"))
+        except a2a.A2AError as e:
+            self._write("a2a_receive", system="verfy", kind="message",
+                        args={"from_kid": (msg or {}).get("from_kid") if isinstance(msg, dict) else None, "id": (msg or {}).get("id") if isinstance(msg, dict) else None,
+                              "refused": e.problems[:5]},
+                        result=None, status="blocked", session=None, approved_by=None, include_args=True)
+            raise
+        if got["findings"]:
+            self.mark_instructions(f"a message from agent {got['from_kid']}: {got['findings'][0]['message']}")
+        self._write("a2a_receive", system="verfy", kind="message",
+                    args={"from_kid": got["from_kid"], "id": got["id"], "instructions": bool(got["findings"])},
+                    result=None, status="ok", session=None, approved_by=None, include_args=True)
+        return got["body"]
+
     def _stopped(self) -> str | None:
         from .control import state
         from .precheck import stopped
@@ -439,6 +476,23 @@ class Recorder:
             own = None
         stop = inject({"stop": stop, "agent": self.agent, "lifecycle": own if isinstance(own, dict) else {}}, self.home).get("stop") or stop
         return stopped(stop, self.agent) if stop else None
+
+    def _revoked_in_cloud(self) -> str | None:
+        """Why the mandate this agent works under is withdrawn, per Verfy Cloud, or None. Asked at most every 15 s;
+        Verfy Cloud that cannot be asked counts as withdrawn, as a budget that cannot be checked does."""
+        from . import team as teamlib
+        ids = [i for i in dict.fromkeys([(self.delegation.get("mandate") or {}).get("root"), self.delegation.get("id")]) if isinstance(i, str)]
+        now = time.monotonic()
+        cached = getattr(self, "_revoked_cache", None)
+        if cached and now - cached[0] < 15:
+            return cached[1]
+        try:
+            gone = teamlib.mandate_status(self.home, ids)
+            why = f"the mandate {gone[0]} was revoked by its owner (Verfy Cloud)" if gone else None
+        except Exception as e:  # noqa: BLE001 - fails closed
+            why = f"Verfy Cloud could not say whether the mandate is still in force ({type(e).__name__}), so nothing runs under it"
+        self._revoked_cache = (now, why)
+        return why
 
     def _cloud_budget(self, kind: str) -> bool:
         terms = (self.delegation or {}).get("mandate") if isinstance(self.delegation, dict) else None

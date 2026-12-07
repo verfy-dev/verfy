@@ -70,6 +70,10 @@ def cmd_passport(args) -> int:
         if args.action == "verify":
             vc = passport.load_json(args.name)
             revocations = passport.load_json(args.revocations) if args.revocations else _read(folder / "revocations.json")
+            if args.online:  # 0.53.0: the issuer's own list, as published in Verfy Cloud
+                from . import team as teamlib
+                url = teamlib.team_url(home) or "https://verfy.dev"
+                revocations = teamlib.passport_revocations(url, str(vc.get("issuer"))) or passport.revocation_list_empty(str(vc.get("issuer")))
             res = passport.check(vc, issuer=args.issuer, revocations=revocations)
             if args.check_domain:
                 dom = passport.check_domain(vc)
@@ -103,7 +107,9 @@ def cmd_passport(args) -> int:
             vc = passport.load_json(path)
             rl = passport.revocation_list(cli.get_key(None), [vc["id"]], previous=_read(folder / "revocations.json"))
             _write(folder / "revocations.json", rl)
-            print(f"Revoked {vc['id']}. Publish {folder / 'revocations.json'} where the passport is checked (--revocations).")
+            print(f"Revoked {vc['id']}.")
+            _push(lambda t: t.publish_passport_revocations(home, rl), "published in Verfy Cloud: `verfy passport verify --online` and Verfy Exchange see it",
+                  f"publish {folder / 'revocations.json'} where the passport is checked (--revocations)")
             return 0
     except (OSError, ValueError, KeyError) as e:
         print(f"verfy passport: {e}", file=sys.stderr)
@@ -165,6 +171,19 @@ def cmd_exchange(args) -> int:
 
 
 # ---------------------------------------------------------------- verfy mandate
+
+def _push(call, done: str, otherwise: str) -> None:
+    """Send something to Verfy Cloud when this machine is enrolled; say what happened either way."""
+    from . import team as teamlib
+    if teamlib.load_team(_cli().verfy_home()) is None:
+        print(f"  Not enrolled in Verfy Cloud: {otherwise}.")
+        return
+    try:
+        call(teamlib)
+        print(f"  {done[:1].upper() + done[1:]}.")
+    except (OSError, ValueError, teamlib.TeamError) as e:
+        print(f"  Verfy Cloud did not take it ({e}); {otherwise}.", file=sys.stderr)
+
 
 def _hours(text: str) -> int:
     from .cli029 import _minutes
@@ -245,8 +264,9 @@ def cmd_mandate(args) -> int:
             _write(folder / "revoked.json", doc)
             from .control import _record
             _record(home, "mandate_revoke", {"id": args.agent})
-            print(f"Revoked {args.agent}. Agents on this computer stop working under it at their next action; elsewhere, "
-                  f"give {folder / 'revoked.json'} to `verfy mandate verify --revoked`.")
+            print(f"Revoked {args.agent}. Agents on this computer stop working under it at their next action.")
+            _push(lambda t: t.revoke_mandates(home, doc), "sent to Verfy Cloud: agents on your organization's other machines (Recorder(budget=\"cloud\")) stop at their next action",
+                  f"elsewhere, give {folder / 'revoked.json'} to `verfy mandate verify --revoked`")
             return 0
     except (OSError, ValueError, KeyError) as e:
         print(f"verfy mandate: {e}", file=sys.stderr)
@@ -311,6 +331,7 @@ def register(sub) -> None:
     p.add_argument("--issuer", help="verify: the did:key the passport must be issued by")
     p.add_argument("--revocations", help="verify: the issuer's revocation list (default: this computer's)")
     p.add_argument("--ledger", help="verify: also check that every receipt in this ledger was signed by the passport's key")
+    p.add_argument("--online", action="store_true", help="verify: check the issuer's revocation list as published in Verfy Cloud")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_passport)
 

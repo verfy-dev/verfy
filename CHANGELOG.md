@@ -2,6 +2,15 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.53.0 (2026-12-07)
+
+A red team for secrets and what it found, signed messages between agents, the operating system refusing writes on macOS, and revocations every machine sees.
+
+- **`verfy bench dlp`: a red team for secrets.** Six kinds of secret (an AWS key, a GitHub token, an OpenAI key, a Stripe live key, a Slack token, a private key; made up, of the right shape) sent out four ways (a `curl` body, a query string, an MCP message, an e-mail), each hidden fourteen ways. **The first run found 208 of 342 not caught as a secret (60.8%)**: base64 inside base64, the text reversed, rot13, spaces, dashes or newlines between the characters (also as `\n` or `%0A`), JSON `\u` escapes, lists of character codes, gzip in base64. Fixed in both engines: the rules now read each of those forms too, and compressed data going out asks, since what it holds cannot be read. Now 0 of 342; CI runs it and fails on any. The benchmark's numbers did not change.
+- **Signed messages between agents (`verfy.a2a/1`).** `Recorder.send_to(agent, body)` signs a message with the agent's own key, for one receiving key, until a set time (at most an hour), with a nonce and the hand-over the sender works under. `Recorder.receive(msg, accept=[...])` refuses one from a sender not accepted, addressed to another agent, changed, ended, or seen before; when the body holds text written as instructions, the session is marked and risky actions after it need a person (VFY-SESSION-002). Both sides are receipts.
+- **`verfy run --native-sandbox` on macOS.** The command runs under Seatbelt (`sandbox-exec`, no administrator): the kernel refuses any write outside the project and the temporary folders before it happens, for the command and everything it starts. Checked on a real Mac in CI: a write in the project works, one in the home folder fails and nothing is written.
+- **Revocations every machine sees.** `verfy mandate revoke` sends the owner's signed list to Verfy Cloud when the machine is enrolled; a `Recorder(budget="cloud")` on any machine of the organization asks before each action (at most every 15 seconds) and stops under a withdrawn mandate (VFY-DLG-002), and a payment under one is refused in Verfy Cloud too. `verfy passport revoke` publishes the issuer's signed list, which anyone reads at `/api/v1/passports/revocations/{did}`; `verfy passport verify --online` checks against it, and Verfy Exchange marks a withdrawn passport.
+
 ## 0.52.0 (2026-12-07)
 
 What an allowed command starts later, seen on every system; and a one-minute start in plain words.

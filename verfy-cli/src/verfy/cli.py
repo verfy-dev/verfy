@@ -1855,8 +1855,20 @@ def cmd_run(args) -> int:
             raise SystemExit("verfy run: --native-sandbox is the operating system's own limits; use it without --sandbox or --landlock")
         if os.name == "nt":
             return _run_windows_native(args)
+        if sys.platform == "darwin":  # 0.53.0: Seatbelt refuses writes outside the project (seatbelt.py)
+            from . import seatbelt
+            if args.agent or getattr(args, "proxy", False) or getattr(args, "watch", False):
+                raise SystemExit("verfy run: on macOS --native-sandbox goes alone (with --allow-write)")
+            if args.print:
+                print(seatbelt.profile(str(Path.cwd()), args.allow_write), end="")
+                return 0
+            try:
+                return seatbelt.run(args.cmd, str(Path.cwd()), args.allow_write)
+            except OSError as e:
+                print(f"verfy run: {e}", file=sys.stderr)
+                return 3
         if not sys.platform.startswith("linux"):
-            raise SystemExit("verfy run: --native-sandbox is for Linux (Landlock) and Windows (low integrity); on macOS use --sandbox")
+            raise SystemExit("verfy run: --native-sandbox is for Linux (Landlock), Windows (low integrity) and macOS (Seatbelt)")
         args.landlock = True
     if getattr(args, "watch", False):
         if not sys.platform.startswith("linux"):

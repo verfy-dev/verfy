@@ -366,6 +366,29 @@ def spend_mandate(home: Path, mandate: dict, amount: float, transport: Transport
     return _client(home, transport).call("POST", "/api/v1/mandates/spend", {"mandate": mandate, "amount": amount})
 
 
+def revoke_mandates(home: Path, revocations: dict, transport: Transport | None = None) -> dict:
+    """Send the owner's signed list of withdrawn mandates to Verfy Cloud (0.53.0), so every machine of the
+    organization sees it at its next action."""
+    return _client(home, transport).call("POST", "/api/v1/mandates/revoke", {"list": revocations})
+
+
+def mandate_status(home: Path, ids: list[str], transport: Transport | None = None) -> list[str]:
+    """Which of these mandate ids the organization's owner withdrew, as Verfy Cloud knows it now."""
+    return list(_client(home, transport).call("POST", "/api/v1/mandates/status", {"ids": ids}).get("revoked") or [])
+
+
+def publish_passport_revocations(home: Path, revocations: dict, transport: Transport | None = None) -> dict:
+    """Publish an issuer's signed passport revocation list in Verfy Cloud, where anyone can read it."""
+    return _client(home, transport).call("POST", "/api/v1/passports/revocations", {"list": revocations})
+
+
+def passport_revocations(url: str, issuer: str, transport: Transport | None = None) -> dict | None:
+    """The newest list of passports ``issuer`` withdrew, as published in Verfy Cloud at ``url`` (no account needed)."""
+    import urllib.parse
+    data = TeamClient(url, None, transport=transport, retries=2).call("GET", "/api/v1/passports/revocations/" + urllib.parse.quote(issuer, safe=":"))
+    return data.get("list") if isinstance(data, dict) else None
+
+
 def send_dispute(home: Path, record: dict, transport: Transport | None = None) -> dict:
     """Put a record from `verfy dispute open` on the team's Disputes page in Verfy Cloud, where an owner or admin can
     name an arbitrator. The record is sent whole: its claim, its findings and the one receipt it is about."""

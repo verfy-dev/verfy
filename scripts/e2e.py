@@ -191,6 +191,27 @@ def main() -> int:
         check("plugins" in user_lock, "lock files --user did not pin the installed plugin")
         run(["verfy", "lock", "files", "--user"], 0, **kw)
 
+    # 0.52.0: --watch on Windows and macOS stops a refused program the command starts (procwatch.py)
+    if sys.platform in ("darwin", "win32"):
+        import time as _time
+        pol_file = tmp / "watch-policy.json"
+        pol_file.write_text(json.dumps({"shell": {"allow": ["python", "python3", "py"]}}), "utf-8")
+        slow = ["ping", "-n", "8", "127.0.0.1"] if sys.platform == "win32" else ["sleep", "8"]
+        started = _time.time()
+        res = run(["verfy", "run", "--watch", "--policy", str(pol_file), "--", sys.executable, "-c",
+                   f"import subprocess; subprocess.call({slow!r})"], None, **kw)
+        check(_time.time() - started < 6, "--watch did not stop the refused program in time", res)
+        check("stopped" in res.stderr, "--watch did not say it stopped the program", res)
+
+    # 0.53.0: --native-sandbox on macOS: the kernel refuses a write outside the project (seatbelt.py)
+    if sys.platform == "darwin":
+        outside = Path(os.path.expanduser("~")) / f"verfy-e2e-outside-{os.getpid()}.txt"
+        res = run(["verfy", "run", "--native-sandbox", "--", "sh", "-c", f"touch {project / 'inside.txt'} && touch {outside}"], None, **kw)
+        check((project / "inside.txt").exists(), "--native-sandbox refused a write inside the project", res)
+        check(not outside.exists(), "--native-sandbox let a write outside the project through", res)
+        check(res.returncode != 0, "the refused write did not fail", res)
+        outside.unlink(missing_ok=True)
+
     if not args.keep:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"\nAll {passed} checks passed (verfy {VERSION}, {sys.platform}, Python {sys.version.split()[0]}).")

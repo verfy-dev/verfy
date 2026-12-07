@@ -233,6 +233,11 @@ def revocation_list(owner: Key, revoked: list[str], previous: dict | None = None
     return sign(vc, owner)
 
 
+def revocation_list_empty(issuer: str) -> dict:
+    """No list published: a stand-in that ``check`` reads as "nothing revoked" without a proof to check."""
+    return {"type": ["VerifiableCredential", REVOCATIONS_TYPE], "issuer": issuer, "credentialSubject": {"revoked": []}, "_none": True}
+
+
 def check(vc: Any, *, issuer: str | None = None, revocations: dict | None = None, at: str | None = None) -> dict:
     """Everything about one passport: ``{"ok", "agent", "subject", "issuer", "problems"}``."""
     res = verify(vc)
@@ -259,6 +264,8 @@ def check(vc: Any, *, issuer: str | None = None, revocations: dict | None = None
         public_from_did(str(subject.get("id")))
     except ValueError:
         problems.append("the subject is not an Ed25519 did:key")
+    if revocations is not None and revocations.get("_none") is True:
+        revocations = None
     if revocations is not None:
         r = verify(revocations)
         rtypes = revocations.get("type") if isinstance(revocations, dict) else None

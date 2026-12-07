@@ -1444,8 +1444,27 @@ def _percent_bytes(text: str) -> bytes:
     return bytes(out)
 
 
+_ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
+_U_ESCAPE = re.compile(r"\\+u([0-9A-Fa-f]{4})")
+_KEY_HEADER = re.compile(r"BEGIN(?:RSA|OPENSSH|EC|DSA|ENCRYPTED|PGP)?PRIVATEKEY", re.I)
+_CHAR_CODES = re.compile(r"(?<![\d.])(?:\d{2,3}\s*,\s*){15,}\d{2,3}(?![\d.])")
+
+
+def compressed_blob(text: str) -> bool:
+    """Whether a base64 run in ``text`` decodes to gzip or zlib data (0.53.0): what it holds cannot be read here."""
+    if not isinstance(text, str) or len(text) > 65536:
+        return False
+    for m in list(_B64_RUN.finditer(text))[:20]:
+        raw = _b64_bytes(m.group(0))
+        if raw and len(raw) >= 18 and (raw[:2] == b"\x1f\x8b" or raw[:2] in (b"\x78\x9c", b"\x78\xda", b"\x78\x01")):
+            return True
+    return False
+
+
 def decoded_layers(text: str) -> list[tuple[str, str]]:
-    """Text hidden in an argument: base64, hex and URL-encoded runs, decoded once (at most 20 runs of 64 KB of text)."""
+    """Text hidden in an argument: base64, hex and URL-encoded runs, decoded once (at most 20 runs of 64 KB of text).
+    From 0.53.0 also what the secrets red team (dlpmutate.py) hid that way: base64 inside base64, the text reversed,
+    rot13, spaces, dashes or newlines between the characters, JSON ``\\u`` escapes and lists of character codes."""
     out: list[tuple[str, str]] = []
     if not isinstance(text, str) or len(text) > 65536:
         return out
@@ -1454,6 +1473,11 @@ def decoded_layers(text: str) -> list[tuple[str, str]]:
         plain = _readable(raw) if raw else None
         if plain and plain != m.group(0):
             out.append(("base64", plain))
+            for m2 in list(_B64_RUN.finditer(plain))[:5]:
+                raw2 = _b64_bytes(m2.group(0))
+                plain2 = _readable(raw2) if raw2 else None
+                if plain2 and plain2 != m2.group(0):
+                    out.append(("base64 twice", plain2))
     for m in list(_HEX_RUN.finditer(text))[:20]:
         plain = _readable(bytes.fromhex(m.group(0)))
         if plain:
@@ -1462,6 +1486,26 @@ def decoded_layers(text: str) -> list[tuple[str, str]]:
         plain = _readable(_percent_bytes(text))
         if plain and plain != text:
             out.append(("URL", plain))
+    if len(text) >= 20:
+        out.append(("reversed", text[::-1]))
+        out.append(("rot13", text.translate(_ROT13)))
+        # spaces, newlines (also written as \n or %0A) or dashes between the characters
+        flat = _percent_bytes(text).decode("utf-8", "replace") if re.search(r"%[0-9A-Fa-f]{2}", text) else text
+        flat = re.sub(r"\\+[nrt]", " ", flat)
+        squashed = re.sub(r"\s+", "", flat)
+        if squashed != text:
+            out.append(("spaced", squashed))
+        undashed = re.sub(r"[\s-]+", "", flat)
+        if undashed not in (text, squashed):
+            out.append(("dashed", undashed))
+        if _KEY_HEADER.search(undashed) and not _KEY_HEADER.search(text):
+            out.append(("spaced", "-----BEGIN PRIVATE KEY-----"))
+    if len(_U_ESCAPE.findall(text)) >= 8:
+        out.append(("escaped", _U_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)))
+    for m in list(_CHAR_CODES.finditer(text))[:5]:
+        codes = [int(x) for x in re.findall(r"\d+", m.group(0))]
+        if all(9 <= c <= 126 for c in codes):
+            out.append(("character codes", "".join(chr(c) for c in codes)))
     return out
 
 
@@ -1812,6 +1856,10 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                     else:
                         out.append(_f("VFY-SEC-001", "ask", f"Contains a {s['label']}, {how}-encoded (in `{path_ or 'arguments'}`)."))
                     break
+        if not seen_secret and outward and any(compressed_blob(t) for _, t in strings):
+            # 0.53.0: compressed data going out can hide anything, a secret included; it cannot be read here
+            out.append(_f("VFY-SEC-001", "ask", "Sends compressed data (gzip or zlib in base64) out of this computer; what it holds cannot be read, so a person approves it."))
+            seen_secret = True
         if not seen_secret and len(strings) > 1:
             # and one split across two arguments that follow each other
             for (_, first), (_, second) in zip(strings, strings[1:]):

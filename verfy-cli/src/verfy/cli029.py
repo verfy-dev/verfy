@@ -991,6 +991,11 @@ def cmd_bench(args) -> int:
         res = {"version": __version__, **asb.run(pol if args.policy else None, args.category)}
         print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + asb.report(res, missed=args.missed))
         return 0
+    if args.what == "dlp":  # the secrets red team (0.53.0)
+        from . import dlpmutate
+        res = {"version": __version__, **dlpmutate.run(pol if args.policy else None)}
+        print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + dlpmutate.report(res))
+        return 1 if res["misses"] else 0
     if args.what == "mutate":  # the red team: the stopped attacks rewritten, run again (0.51.0)
         from . import mutate
         res = {"version": __version__, **mutate.run(pol if args.policy else None)}
@@ -1647,7 +1652,7 @@ def register(sub, pol) -> None:
     p.set_defaults(fn=cmd_slo)
 
     p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks; `bench security` runs the Verfy Agent Security Benchmark")
-    p.add_argument("what", nargs="?", choices=["security", "mutate"], help="security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
+    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp"], help="dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
     p.add_argument("--category", help="with security: only this category, such as ASI01")
     p.add_argument("--missed", action="store_true", help="with security: list each attack that got through and each false alarm")
     p.add_argument("--policy")
