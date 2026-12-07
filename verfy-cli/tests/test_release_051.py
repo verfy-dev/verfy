@@ -130,8 +130,12 @@ class CloudBudget(unittest.TestCase):
         self.owner, self.agent = Key.generate(), Key.generate()
         self.agent.save(self.home / "agent.json")
         self.m = identity.mandate(self.owner, to_public=self.agent.public, to_agent="buyer", task="Rent one server for the demo", budget=500)
+        from verfy import team
+        self.status = mock.patch.object(team, "mandate_status", return_value=[])  # 0.53.0: nothing withdrawn in Verfy Cloud
+        self.status.start()
 
     def tearDown(self):
+        self.status.stop()
         self.env.stop()
         self.tmp.cleanup()
 

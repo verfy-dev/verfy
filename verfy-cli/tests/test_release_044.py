@@ -387,7 +387,7 @@ class Cli(unittest.TestCase):
             plan = json.loads(r.stdout)
             self.assertEqual(plan["integrity"], "low")
         elif platform.system() == "Darwin":
-            self.assertIn("on macOS use --sandbox", r.stderr)
+            self.assertIn("(deny file-write*)", r.stdout)  # 0.53.0: Seatbelt on macOS
         else:
             self.assertIn("landlock_abi", r.stdout)
 

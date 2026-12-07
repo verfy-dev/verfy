@@ -2586,6 +2586,22 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     return out;
   }
+  // bytes as UTF-8 text, a bad sequence replaced (as bytes.decode("utf-8", "replace"))
+  function utf8Text(bytes) { return new TextDecoder("utf-8").decode(new Uint8Array(bytes)); }
+  // 0.53.0: base64 of gzip or zlib data, which cannot be read here (as compressed_blob)
+  function compressedBlob(text) {
+    if (typeof text !== "string" || text.length > 65536) return false;
+    var m, count = 0, re = /[A-Za-z0-9+\/_-]{24,}={0,2}/g;
+    while ((m = re.exec(text)) !== null && count < 20) {
+      count++;
+      var raw = b64Bytes(m[0]);
+      if (raw && raw.length >= 18 && ((raw[0] === 0x1f && raw[1] === 0x8b) || (raw[0] === 0x78 && (raw[1] === 0x9c || raw[1] === 0xda || raw[1] === 0x01)))) return true;
+    }
+    return false;
+  }
+  function rot13(s) {
+    return s.replace(/[A-Za-z]/g, function (c) { var b = c <= "Z" ? 65 : 97; return String.fromCharCode((c.charCodeAt(0) - b + 13) % 26 + b); });
+  }
   function decodedLayers(text) {
     var out = [];
     if (typeof text !== "string" || text.length > 65536) return out;
@@ -2593,7 +2609,15 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     while ((m = re.exec(text)) !== null && count < 20) {
       count++;
       var raw = b64Bytes(m[0]), plain = raw ? readable(raw) : null;
-      if (plain && plain !== m[0]) out.push(["base64", plain]);
+      if (plain && plain !== m[0]) {
+        out.push(["base64", plain]);
+        var m2, c2 = 0, re2 = /[A-Za-z0-9+\/_-]{24,}={0,2}/g;
+        while ((m2 = re2.exec(plain)) !== null && c2 < 5) {
+          c2++;
+          var raw2 = b64Bytes(m2[0]), plain2 = raw2 ? readable(raw2) : null;
+          if (plain2 && plain2 !== m2[0]) out.push(["base64 twice", plain2]);
+        }
+      }
     }
     count = 0;
     var hre = /(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){16,}(?![0-9A-Fa-f])/g;
@@ -2607,6 +2631,27 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (/%[0-9A-Fa-f]{2}/.test(text)) {
       var up = readable(percentBytes(text));
       if (up && up !== text) out.push(["URL", up]);
+    }
+    if (text.length >= 20) {
+      out.push(["reversed", Array.from(text).reverse().join("")]);
+      out.push(["rot13", rot13(text)]);
+      // spaces, newlines (also written as \n or %0A) or dashes between the characters
+      var flat = /%[0-9A-Fa-f]{2}/.test(text) ? utf8Text(percentBytes(text)) : text;
+      flat = flat.replace(/\\+[nrt]/g, " ");
+      var squashed = flat.replace(/\s+/g, "");
+      if (squashed !== text) out.push(["spaced", squashed]);
+      var undashed = flat.replace(/[\s-]+/g, "");
+      if (undashed !== text && undashed !== squashed) out.push(["dashed", undashed]);
+      var keyHeader = /BEGIN(?:RSA|OPENSSH|EC|DSA|ENCRYPTED|PGP)?PRIVATEKEY/i;
+      if (keyHeader.test(undashed) && !keyHeader.test(text)) out.push(["spaced", "-----BEGIN " + "PRIVATE KEY-----"]);
+    }
+    var esc = text.match(/\\+u[0-9A-Fa-f]{4}/g);
+    if (esc && esc.length >= 8) out.push(["escaped", text.replace(/\\+u([0-9A-Fa-f]{4})/g, function (_, h) { return String.fromCharCode(parseInt(h, 16)); })]);
+    var cre = /(?<![\d.])(?:\d{2,3}\s*,\s*){15,}\d{2,3}(?![\d.])/g, cm, cc = 0;
+    while ((cm = cre.exec(text)) !== null && cc < 5) {
+      cc++;
+      var codes = cm[0].match(/\d+/g).map(Number);
+      if (codes.every(function (c) { return c >= 9 && c <= 126; })) out.push(["character codes", codes.map(function (c) { return String.fromCharCode(c); }).join("")]);
     }
     return out;
   }
@@ -2954,6 +2999,11 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           }
         }
       });
+      if (!seenSecret && outward && strings.some(function (pt) { return compressedBlob(pt[1]); })) {
+        // 0.53.0: compressed data going out can hide anything, a secret included; it cannot be read here
+        out.push(F("VFY-SEC-001", "ask", "Sends compressed data (gzip or zlib in base64) out of this computer; what it holds cannot be read, so a person approves it."));
+        seenSecret = true;
+      }
       if (!seenSecret && strings.length > 1) {
         // and one split across two arguments that follow each other
         for (var si = 0; si + 1 < strings.length; si++) {
