@@ -91,5 +91,5 @@ def report(res: dict, show: int = 60) -> str:
     if by:
         out.append("  by hiding: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda x: -x[1])))
     for m in res["misses"][:show]:
-        out.append(f"    {m["kind"]:12} {m['hidden']:16} {m['way']}")
+        out.append(f"    {m['kind']:12} {m['hidden']:16} {m['way']}")
     return "\n".join(out)
