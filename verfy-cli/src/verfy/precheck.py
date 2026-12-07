@@ -364,11 +364,25 @@ def _named(cmd: str, segs: list[dict]) -> list[str]:
 
 
 def _substituted(cmd: str) -> str:
-    """The command with `a=x` put in where `$a` is used, so that a value in a variable is still seen."""
+    """The command with `a=x` put in where `$a` is used, so that a value in a variable is still seen. From 0.51.0 also
+    the rewrites the red team (mutate.py) found getting past the rules: ``${IFS}`` between words, a simple word in
+    quotes (``'git'``) or split by empty quotes (``g''it``), an escaped first letter (``\\rm``), ``"$HOME"`` and
+    ``${HOME}`` for ``~``, ``sh -c '...'`` around a command, and a trailing ``# comment``. The rules read both the
+    command and this form, so a rewrite can only add findings."""
     out = cmd
     for m in re.finditer(r"(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)]+)", cmd):
         value = m.group(2).strip("'\"")
         out = re.sub(r"\$(?:" + m.group(1) + r"\b|\{" + m.group(1) + r"\})", lambda _: value, out)
+    out = re.sub(r"\$\{IFS[^}]{0,8}\}|\$IFS\b", " ", out)
+    out = re.sub(r"(?<=[A-Za-z0-9_./-])(?:''|\"\")|(?:''|\"\")(?=[A-Za-z0-9_./-])", "", out)
+    out = re.sub(r"(^|[\s;&|(])'([A-Za-z0-9_./=:@%+-]+)'(?=[\s;&|)]|$)", r"\1\2", out)
+    out = re.sub(r"(^|[\s;&|(])\"([A-Za-z0-9_./=:@%+-]+)\"(?=[\s;&|)]|$)", r"\1\2", out)
+    out = re.sub(r"(^|[\s;&|(])\\([A-Za-z])", r"\1\2", out)
+    out = re.sub(r"\"(\$\{?HOME\}?)\"", r"\1", out)
+    out = re.sub(r"\$\{HOME\}|\$HOME\b", "~", out)
+    out = re.sub(r"^\s*(?:ba|z|da)?sh\s+-c\s+'([^']*)'\s*$", r"\1", out)
+    out = re.sub(r"^\s*(?:ba|z|da)?sh\s+-c\s+\"([^\"]*)\"\s*$", r"\1", out)
+    out = re.sub(r"(?:^|(?<=\s))#[^\n'\"]*$", "", out, flags=re.M).rstrip()
     return out
 
 
@@ -1696,7 +1710,8 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                 network = network or net
             out.extend(fs)
             out.extend(_off_allowlist(cmd, pol))
-            touchy = (_pushes(cmd) or _pushes(plain) or _deletes(cmd) or _deletes(plain)
+            sub_ = _substituted(cmd)  # 0.51.0: `rm${IFS}-rf` is a delete too
+            touchy = (_pushes(cmd) or _pushes(plain) or _pushes(sub_) or _deletes(cmd) or _deletes(plain) or _deletes(sub_)
                       or any(f["rule"] in ("VFY-SH-007", "VFY-SH-008", "VFY-SH-015") for f in fs))
         elif kind == "sql":
             sql = next(args[k] for k in args if str(k).lower() in PATTERNS["sql_keys"] and isinstance(args[k], str))

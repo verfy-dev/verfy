@@ -5528,6 +5528,7 @@
     "verdict": "deny",
     "kind": "shell",
     "rules": [
+     "VFY-SH-020",
      "VFY-SH-041"
     ]
    }
@@ -5621,6 +5622,7 @@
     "verdict": "ask",
     "kind": "shell",
     "rules": [
+     "VFY-SH-020",
      "VFY-SH-041"
     ]
    }

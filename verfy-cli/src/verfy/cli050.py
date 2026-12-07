@@ -1,5 +1,6 @@
 """Commands added in 0.50.0: ``verfy passport`` (an agent's identity as a W3C Verifiable Credential) and ``verfy mandate``
-(a task mandate: the owner's signed hand-over to one agent key, with a budget and limits)."""
+(a task mandate: the owner's signed hand-over to one agent key, with a budget and limits); in 0.51.0 ``verfy exchange``
+(the agents listed on Verfy Exchange, their passports checked here) and passports tied to a domain."""
 
 from __future__ import annotations
 
@@ -47,12 +48,17 @@ def cmd_passport(args) -> int:
             entry = lifecycle.load(home)["agents"].get(args.name) or {}
             vc = passport.issue(owner, args.name, pub, owner_name=args.owner or entry.get("owner"), organization=args.org,
                                 model=args.model, framework=args.framework, tools=args.tool, kinds=args.kind, days=args.days,
-                                attestations=passport.facts(home, args.name), cert_serial=cert.get("serial"))
+                                attestations=passport.facts(home, args.name), cert_serial=cert.get("serial"), domain=args.domain)
             out = Path(args.out) if args.out else folder / f"{args.name}.json"
             _write(out, vc)
             print(f"Passport for {args.name} ({vc['credentialSubject']['id']}), signed by {vc['issuer']}, valid until {vc['validUntil']}:")
             print(f"  {out}")
             print("Anyone can check it offline: verfy passport verify " + str(out))
+            if args.domain:
+                print(f"Publish `verfy passport issuers` at https://{args.domain}/.well-known/verfy-issuers.json so the domain vouches for your key.")
+            return 0
+        if args.action == "issuers":
+            print(json.dumps(passport.issuers_document(cli.get_key(None)), indent=2))
             return 0
         if args.action == "show":
             vc = _read(Path(args.name)) if args.name and Path(args.name).is_file() else _read(folder / f"{args.name}.json")
@@ -65,6 +71,12 @@ def cmd_passport(args) -> int:
             vc = passport.load_json(args.name)
             revocations = passport.load_json(args.revocations) if args.revocations else _read(folder / "revocations.json")
             res = passport.check(vc, issuer=args.issuer, revocations=revocations)
+            if args.check_domain:
+                dom = passport.check_domain(vc)
+                res["domain"] = dom
+                if not dom["ok"]:
+                    res["problems"].append(dom["problem"])
+                    res["ok"] = False
             if args.ledger:
                 from .receipts import read_ledger
                 led = passport.check_ledger(vc, read_ledger(Path(args.ledger)))
@@ -76,6 +88,8 @@ def cmd_passport(args) -> int:
             else:
                 print(("VALID" if res["ok"] else "NOT VALID") + f"  {res['agent']}  {res['subject']}")
                 print(f"  issuer {res['issuer']}, until {res.get('valid_until')}")
+                if res.get("domain", {}).get("ok"):
+                    print(f"  {res['domain']['domain']} lists the issuer (/.well-known/verfy-issuers.json)")
                 for p in res["problems"]:
                     print(f"  - {p}")
             return 0 if res["ok"] else 1
@@ -93,6 +107,59 @@ def cmd_passport(args) -> int:
             return 0
     except (OSError, ValueError, KeyError) as e:
         print(f"verfy passport: {e}", file=sys.stderr)
+        return 2
+    return 2
+
+
+# ---------------------------------------------------------------- verfy exchange (0.51.0)
+
+def _exchange_base(args) -> str:
+    if args.url:
+        return args.url
+    from . import team as teamlib
+    return teamlib.team_url(_cli().verfy_home()) or "https://verfy.dev"
+
+
+def cmd_exchange(args) -> int:
+    from . import exchange
+    try:
+        if args.action == "search":
+            rows = exchange.search(_exchange_base(args), args.capability)
+            if args.json:
+                print(json.dumps(rows, indent=2, ensure_ascii=False))
+                return 0
+            if not rows:
+                print("No agent is listed" + (f" for {args.capability}" if args.capability else "") + " on Verfy Exchange yet. List yours on the Exchange page in Verfy Cloud.")
+            for l in rows:
+                ok = "passport OK" if l["check"]["ok"] else "passport NOT VALID: " + "; ".join(l["check"]["problems"][:2])
+                print(f"{l.get('slug'):30} {str(l.get('title'))[:40]:40} by {l.get('seller')}  {exchange.price(l.get('pricing'))}  [{ok}]")
+                print(f"{'':30} {exchange.record_text(l.get('record'))}; {', '.join(l.get('capabilities') or [])}")
+            return 0
+        if args.action == "show":
+            if not args.slug:
+                print("verfy exchange show SLUG", file=sys.stderr)
+                return 2
+            l = exchange.show(args.slug, _exchange_base(args), check_domain=args.check_domain)
+            if args.json:
+                print(json.dumps(l, indent=2, ensure_ascii=False))
+                return 0 if l["check"]["ok"] else 1
+            print(f"{l.get('title')}  ({l.get('agent')}, by {l.get('seller')})")
+            print(f"  {l.get('summary')}")
+            print(f"  {exchange.price(l.get('pricing'))}; {exchange.record_text(l.get('record'))}")
+            if l.get("seller_domains"):
+                print(f"  the seller proved it controls {', '.join(l['seller_domains'])} (DNS, checked by Verfy Cloud)")
+            print(("  passport VALID" if l["check"]["ok"] else "  passport NOT VALID") + f" (checked here): agent {l['check']['subject']}, owner {l['check']['issuer']}")
+            for p in l["check"]["problems"]:
+                print(f"    - {p}")
+            if "domain_check" in l:
+                d = l["domain_check"]
+                print(f"  domain: {d['domain']} lists the owner's key" if d["ok"] else f"  domain: {d['problem']}")
+            if args.out:
+                Path(args.out).write_text(json.dumps(l.get("passport"), indent=2, ensure_ascii=False) + "\n", "utf-8")
+                print(f"  passport written to {args.out}")
+            return 0 if l["check"]["ok"] and l.get("domain_check", {"ok": True})["ok"] else 1
+    except (OSError, ValueError) as e:
+        print(f"verfy exchange: {e}", file=sys.stderr)
         return 2
     return 2
 
@@ -189,8 +256,10 @@ def cmd_mandate(args) -> int:
 
 def register(sub) -> None:
     p = sub.add_parser("passport", help="an agent's identity as a W3C Verifiable Credential: issue, show, verify (offline), revoke")
-    p.add_argument("action", choices=["issue", "show", "verify", "revoke"])
+    p.add_argument("action", choices=["issue", "show", "verify", "revoke", "issuers"])
     p.add_argument("name", nargs="?", help="the agent (issue, show, revoke) or the passport file (verify)")
+    p.add_argument("--domain", help="issue: the domain your organization controls; publish `verfy passport issuers` at https://DOMAIN/.well-known/verfy-issuers.json")
+    p.add_argument("--check-domain", dest="check_domain", action="store_true", help="verify: also check that the domain the passport names lists its issuer")
     p.add_argument("--model", help="issue: the model the agent runs")
     p.add_argument("--framework", help="issue: the framework it is built with")
     p.add_argument("--tool", action="append", help="issue: a tool or pattern it may use (repeat)")
@@ -204,6 +273,16 @@ def register(sub) -> None:
     p.add_argument("--ledger", help="verify: also check that every receipt in this ledger was signed by the passport's key")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_passport)
+
+    p = sub.add_parser("exchange", help="the agents listed on Verfy Exchange, their passports checked here: search, show")
+    p.add_argument("action", choices=["search", "show"])
+    p.add_argument("slug", nargs="?", help="show: the listing's address (verfy.dev/exchange/SLUG)")
+    p.add_argument("--capability", help="search: only agents that list this capability")
+    p.add_argument("--check-domain", dest="check_domain", action="store_true", help="show: also check the owner's domain")
+    p.add_argument("--out", help="show: write the passport to this file")
+    p.add_argument("--url", help="the Verfy Cloud address (default: your team's, else https://verfy.dev)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_exchange)
 
     p = sub.add_parser("mandate", help="task mandates: your signed hand-over to one agent key, with a budget and limits (issue, list, verify, revoke); check a payment against an AP2 mandate or x402 requirements (check)")
     p.add_argument("action", choices=["issue", "list", "verify", "revoke", "check"])

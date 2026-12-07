@@ -3124,7 +3124,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("demo", help="see the gateway block a poisoned tool and risky calls")
     p.set_defaults(fn=cmd_demo)
+    _no_abbreviations(ap)
     return ap
+
+
+def _no_abbreviations(parser: argparse.ArgumentParser) -> None:
+    """0.51.0: no command takes a long option shortened (`--fo` for `--force`). The guard reads a command as written;
+    an option it does not know by its full name must not run as another one."""
+    parser.allow_abbrev = False
+    for action in parser._actions:  # noqa: SLF001 - argparse keeps its subcommands here
+        if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
+            for sub in action.choices.values():
+                _no_abbreviations(sub)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -360,6 +360,12 @@ def _client(home: Path, transport: Transport | None = None) -> TeamClient:
     return TeamClient(team["url"], team["token"], transport=transport, retries=2)
 
 
+def spend_mandate(home: Path, mandate: dict, amount: float, transport: Transport | None = None) -> dict:
+    """Count one payment against a task mandate's budget held in Verfy Cloud (0.51.0): ``{"allowed", "spent",
+    "budget"}``. The mandate must be signed by an enrolled device of this organization."""
+    return _client(home, transport).call("POST", "/api/v1/mandates/spend", {"mandate": mandate, "amount": amount})
+
+
 def send_dispute(home: Path, record: dict, transport: Transport | None = None) -> dict:
     """Put a record from `verfy dispute open` on the team's Disputes page in Verfy Cloud, where an owner or admin can
     name an arbitrator. The record is sent whole: its claim, its findings and the one receipt it is about."""
