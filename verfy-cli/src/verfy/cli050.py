@@ -213,18 +213,36 @@ def cmd_mandate(args) -> int:
             pub, _ = passport.agent_public(home, args.agent)
             m = identity.mandate(cli.get_key(None), to_public=pub, to_agent=args.agent, task=args.task, budget=args.budget,
                                  currency=args.currency or "", ask_over=args.ask_over, deny_kinds=args.deny_kind, tools=args.tool,
-                                 minutes=_hours(args.duration))
+                                 minutes=_hours(args.duration), merchants=args.merchant)
             out = Path(args.out) if args.out else folder / f"{m['id']}.json"
             _write(out, m)
             from .control import _record
             _record(home, "mandate_issue", {"id": m["id"], "agent": args.agent, "to_kid": m["to_kid"], "task": m["mandate"]["task"],
-                                            "until": m["expires_at"], **{k: m["mandate"][k] for k in ("budget", "currency", "ask_over", "deny_kinds") if k in m["mandate"]}})
+                                            "until": m["expires_at"], **{k: m["mandate"][k] for k in ("budget", "currency", "ask_over", "deny_kinds", "merchants") if k in m["mandate"]}})
             print(f"Mandate {m['id']} for {args.agent} ({m['to_kid']}) until {m['expires_at']}:")
             print(f"  task: {m['mandate']['task']}")
             for r in m["rules"]:
                 print(f"  rule: {r['message']}")
+            if m["mandate"].get("merchants"):
+                print(f"  merchants: {', '.join(m['mandate']['merchants'])}")
             print(f"  {out}")
             print("The agent works under it with Recorder(key=..., delegation=json.load(open(FILE))).")
+            return 0
+        if args.action == "payments":  # 0.54.0: the ledger in Verfy Cloud, to reconcile with the payment provider
+            from . import team as teamlib
+            if not args.agent:
+                print("verfy mandate payments MANDATE_ID [--json]", file=sys.stderr)
+                return 2
+            data = teamlib.mandate_payments(home, args.agent)
+            if getattr(args, "json", False):
+                print(json.dumps(data, indent=2))
+                return 0
+            cur = data.get("currency") or ""
+            print(f"{args.agent}: spent {data.get('spent')} of {data.get('budget')} {cur}".rstrip())
+            for p in data.get("payments") or []:
+                state = "paid   " if p.get("allowed") else "refused"
+                print(f"  {p.get('at', '')[:19]}  {state}  {p.get('amount')} {p.get('currency') or ''}  {p.get('merchant') or '-'}  {p.get('key')}"
+                      + (f"  ({p.get('reason')})" if p.get("reason") else ""))
             return 0
         if args.action == "list":
             gone = identity.revoked_ids(_read(folder / "revoked.json"))
@@ -346,12 +364,13 @@ def register(sub) -> None:
     p.set_defaults(fn=cmd_exchange)
 
     p = sub.add_parser("mandate", help="task mandates: your signed hand-over to one agent key, with a budget and limits (issue, list, verify, revoke); check a payment against an AP2 mandate or x402 requirements (check)")
-    p.add_argument("action", choices=["issue", "list", "verify", "revoke", "check"])
+    p.add_argument("action", choices=["issue", "list", "verify", "revoke", "check", "payments"])
     p.add_argument("agent", nargs="?", help="issue: the agent (a key made with `verfy agent create`); revoke: the mandate id; check: the AP2 mandate or x402 file")
     p.add_argument("files", nargs="*", help="verify: the mandate, then each hand-over under it, in order")
     p.add_argument("--task", help="issue: what the agent is to do")
     p.add_argument("--budget", type=float, help="issue: the most it may pay in all, under this mandate")
-    p.add_argument("--currency", help="issue: the currency of the budget")
+    p.add_argument("--currency", help="issue: the currency of the budget (a payment in another one is refused)")
+    p.add_argument("--merchant", action="append", help="issue: a merchant it may pay (repeat; default: any)")
     p.add_argument("--ask-over", dest="ask_over", type=float, help="issue: a payment above this asks a person")
     p.add_argument("--deny-kind", dest="deny_kind", action="append", help="issue: a kind of action it may not take (repeat)")
     p.add_argument("--tool", action="append", help="issue: an action or pattern it may take (repeat; default: any)")

@@ -221,4 +221,6 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **Secrets** (0.53.0): the rules read a secret in fourteen hidden forms (`verfy bench dlp`). Encryption, a secret split over several messages, written in words, or hidden in an image is not read; compressed data going out is asked about because it cannot be read.
 - **Messages between agents** (0.53.0) are checked when both sides use `Recorder.send_to` and `Recorder.receive`; a message passed another way is outside text, read by the injection reader only.
 - **Revocations in Verfy Cloud** (0.53.0) reach a `Recorder` with `budget="cloud"` within 15 seconds; a hooked agent and a Recorder without it use this machine's list only.
+- **The coverage matrix** (0.54.0, `verfy coverage --matrix`) is written from what the hooks and integrations do and checked by tests that it is complete; it is not measured on each agent's newest release, and an agent that changes what it sends to its hook can change a cell before the table does.
+- **The mandate ledger** (0.54.0) holds one budget per mandate in Verfy Cloud. It counts what the agent says it pays: Verfy does not see the payment provider's own records, so reconcile with `verfy mandate payments`. A merchant is matched by the name the payment's arguments give, without case; it is not checked against the provider's merchant id.
 

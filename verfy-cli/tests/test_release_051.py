@@ -148,7 +148,7 @@ class CloudBudget(unittest.TestCase):
         from verfy.recorder import ActionDenied
         rec = self.rec()
         calls = []
-        with mock.patch.object(team, "spend_mandate", side_effect=lambda home, m, amount: calls.append((m["id"], amount)) or {"allowed": True, "spent": amount, "budget": 500}):
+        with mock.patch.object(team, "spend_mandate", side_effect=lambda home, m, amount, **kw: calls.append((m["id"], amount)) or {"allowed": True, "spent": amount, "budget": 500}):
             self.assertEqual(rec.guard("pay", kind="payment", args={"amount": 120})["verdict"], "allow")
         self.assertEqual(calls, [(self.m["id"], 120.0)])
         with mock.patch.object(team, "spend_mandate", return_value={"allowed": False, "reason": "over the mandate's budget", "spent": 450, "budget": 500}):

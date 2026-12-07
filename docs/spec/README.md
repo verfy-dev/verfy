@@ -1,7 +1,21 @@
-# Verfy formats
+# Verfy formats: the Open Trust Protocol
 
 These pages describe every format Verfy writes or checks, precisely enough to build a second implementation that
 interoperates with this one. They are part of the MIT-licensed project: anyone may implement them.
+
+Together they are a trust layer that sits on top of MCP and A2A, not in place of them. They answer, between
+companies as well as inside one, five questions about an agent:
+
+| Question | Formats |
+| --- | --- |
+| Who is this agent, and who answers for it? | Verfy Passport ([passport.md](passport.md)), passport revocation lists ([ledger.md](ledger.md)) |
+| What may it do, and for how much? | Task mandates and hand-overs ([passport.md](passport.md)), action rules ([rules.md](rules.md)), the mandate ledger and revocation ([ledger.md](ledger.md)) |
+| Is this message really from it? | `verfy.a2a/1` ([a2a.md](a2a.md)) |
+| What did it do? | Receipts ([receipt.md](receipt.md)), passkey approvals ([approval.md](approval.md)), deals ([deal.md](deal.md)) |
+| Can a third party check that? | Witness statements ([witness.md](witness.md)), the transparency log ([log.md](log.md)), incidents ([incident.md](incident.md)), claims ([claim.md](claim.md)) |
+
+What Verfy sees and stops for each agent, framework and runtime is published as data, not prose:
+`verfy coverage --matrix --json` (`verfy.coverage/1`) and https://verfy.dev/coverage.
 
 | Format | What it is | Page |
 | --- | --- | --- |
@@ -16,6 +30,8 @@ interoperates with this one. They are part of the MIT-licensed project: anyone m
 | AER-1 outcomes | How `verfy verify` maps onto AER-1's five outcomes, and what its corpus found | [aer1-mapping.md](aer1-mapping.md) |
 | `verfy.claim/1`, `verfy.attribution/1` | One signed file about a disputed action, and the rules for whose side it came from | [claim.md](claim.md) |
 | Verfy Passport, task mandates | An agent's identity as a W3C Verifiable Credential (`eddsa-jcs-2022`); a task, budget and limits the owner signs for one agent key | [passport.md](passport.md) |
+| `verfy.a2a/1` | A message from one agent key to another: signed, for one receiver, until a set time, once | [a2a.md](a2a.md) |
+| `verfy.mandaterevoke/1`, the mandate ledger | Withdrawing mandates on every machine; one budget shared and counted once per payment, with merchants and currency; public passport revocation lists | [ledger.md](ledger.md) |
 
 Four implementations check these formats, tested against each other on shared vectors:
 
