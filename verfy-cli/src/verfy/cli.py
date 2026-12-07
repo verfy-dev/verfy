@@ -1830,6 +1830,23 @@ def _run_watched(args, preexec) -> int:
         return 3
 
 
+def _run_polled(args) -> int:
+    """``verfy run --watch`` on Windows and macOS (0.52.0): the command's process tree read every 50 ms, each program it
+    starts checked and recorded, one the policy refuses stopped (procwatch.py)."""
+    from . import procwatch
+    from .hookenv import _hook_record
+    pol = get_policy(args)
+    if args.print:
+        print(json.dumps({"watch": "every program the command starts, seen within 50 ms and stopped when refused", "on_ask": args.on_ask}, indent=2))
+        return 0
+    name = f"watch:{Path(args.cmd[0]).name}"
+    try:
+        return procwatch.run(args.cmd, pol, on_ask=args.on_ask, record=functools.partial(_hook_record, policy=pol, agent=name), agent=name)
+    except OSError as e:
+        print(f"verfy run: {e}", file=sys.stderr)
+        return 3
+
+
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
@@ -1843,7 +1860,9 @@ def cmd_run(args) -> int:
         args.landlock = True
     if getattr(args, "watch", False):
         if not sys.platform.startswith("linux"):
-            raise SystemExit("verfy run: --watch is for Linux (seccomp); on Windows use --native-sandbox, on macOS --sandbox")
+            if args.sandbox or args.landlock or getattr(args, "proxy", False) or args.agent:
+                raise SystemExit("verfy run: on Windows and macOS --watch goes alone")
+            return _run_polled(args)
         if args.sandbox:
             raise SystemExit("verfy run: --watch goes alone or with --landlock and --proxy, not with --sandbox")
         if args.agent:
@@ -2658,13 +2677,11 @@ def cmd_demo(args) -> int:
     return 0 if res["ok"] else 1
 
 
-START = """Verfy checks what an AI agent does before it runs, stops the risky part and signs a receipt for each action.
+START = """Verfy checks what an AI agent does before it runs, stops the dangerous part and asks you about the risky part.
 
-  1. verfy demo             see it work in a few seconds (a fake server, nothing on your machine is touched)
-  2. verfy init             set up this machine: key, policy and every agent's hook (asks first)
-  3. verfy doctor --live    check that each agent's hook answers, lets `ls` run and stops `rm -rf ~`
+  verfy start      set up and see it work, in about a minute (asks before changing anything)
 
-Then work as usual: a blocked call says which rule stopped it. All commands: verfy --help
+Then work as usual: when Verfy stops something, it says why. All commands: verfy --help
 Docs: https://verfy.dev/docs"""
 
 

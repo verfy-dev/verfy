@@ -2076,7 +2076,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "passport issue": "`verfy passport issue` signs, with your key, who an agent is and what it may do. A person has to run it.",
     "passport revoke": "`verfy passport revoke` withdraws an agent's passport. A person has to run it.",
     "mandate issue": "`verfy mandate issue` gives an agent a task, a budget and authority signed with your key. A person has to run it.",
-    "mandate revoke": "`verfy mandate revoke` withdraws a task mandate. A person has to run it."
+    "mandate revoke": "`verfy mandate revoke` withdraws a task mandate. A person has to run it.",
+    "shell-watch off": "`verfy shell-watch off` stops watching the programs Claude Code's commands start. A person has to run it."
   };
   function verfyCommand(s) {
     var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, py = /^python[0-9.]*$|^py$/.test(n);

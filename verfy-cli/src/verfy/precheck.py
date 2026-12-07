@@ -883,6 +883,7 @@ PERSON_ONLY = {
     "passport revoke": "`verfy passport revoke` withdraws an agent's passport. A person has to run it.",
     "mandate issue": "`verfy mandate issue` gives an agent a task, a budget and authority signed with your key. A person has to run it.",
     "mandate revoke": "`verfy mandate revoke` withdraws a task mandate. A person has to run it.",
+    "shell-watch off": "`verfy shell-watch off` stops watching the programs Claude Code's commands start. A person has to run it.",
 }
 
 

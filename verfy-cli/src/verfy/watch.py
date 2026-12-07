@@ -322,6 +322,7 @@ def run(command: list[str], policy: dict, *, on_ask: str = "deny", record: Calla
         sup.stop()
     if sup.error is not None:
         print(f"verfy watch: the supervisor stopped: {sup.error}", file=out)
-    for line in sup.summary():
-        print(line, file=out)
+    if sup.refused or not os.environ.get("VERFY_WATCH_QUIET"):  # inside an agent's shell, only what was refused is said
+        for line in sup.summary():
+            print(line, file=out)
     return code

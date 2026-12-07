@@ -2,6 +2,14 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.52.0 (2026-12-07)
+
+What an allowed command starts later, seen on every system; and a one-minute start in plain words.
+
+- **`verfy run --watch` on Windows and macOS.** Until now only Linux could follow the programs a command starts (seccomp, checked before each one runs); elsewhere `--watch` was refused. Now Windows and macOS read the command's process tree every 50 ms: each new program, at any depth, is checked with the same rules and recorded as a receipt, and one the policy refuses is killed with everything it started. Windows reads the process list and each command line through the Windows API (no administrator needed), macOS through `ps`. It is seen and stopped, not prevented: a program can run for up to about 50 ms first, which `SECURITY_LIMITATIONS.md` says plainly. Tested here on Windows: a refused program that would have run for five seconds was stopped after 0.19 s.
+- **`verfy shell-watch on`: every shell command Claude Code runs, under the watch.** The hook sees the command an agent asks for (`npm install`), not what it starts afterwards (a package's install script). Claude Code passes every shell command it spawns to the program in `CLAUDE_CODE_SHELL_PREFIX`; `verfy shell-watch on` puts a small script there (in Verfy's folder, named in `~/.claude/settings.json`) that runs each command as `verfy run --watch`. What the rules deny is stopped wherever it starts; what they would only ask about runs and is recorded, because the hook already asked. Verfy's own hook commands skip it, and it stays quiet unless it stops something. `status` shows it; `off` is for a person (VFY-SELF-003).
+- **`verfy start`: set up and see it work, in about a minute.** Three steps in plain words: this computer is set up, the agents found are protected after one yes (and Claude Code's commands watched after another), and four things an agent might do are checked side by side with the real rules: `npm test` runs, `git push --force` asks you first, `rm -rf ~` and sending your private key out are stopped. Nothing is run. `verfy` alone now points to it. No keys, lock files or rule counts to learn first.
+
 ## 0.51.0 (2026-12-07)
 
 An automatic red team, and what its first run found closed; a passport's owner tied to a domain; Verfy Exchange from the terminal; and a mandate's budget shared across machines.

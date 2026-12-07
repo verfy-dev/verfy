@@ -131,7 +131,7 @@ class Cli(unittest.TestCase):
         r = self.verfy("run", "--watch", "--sandbox", "--", "true")
         self.assertNotEqual(r.returncode, 0)
         if not sys.platform.startswith("linux"):
-            self.assertIn("--watch is for Linux", r.stderr)
+            self.assertIn("--watch goes alone", r.stderr)  # 0.52.0: --watch runs on Windows and macOS too (procwatch.py)
         else:
             self.assertIn("not with --sandbox", r.stderr)
 
