@@ -24,7 +24,7 @@ SECRETS = {
     "openai": "sk-proj-" + "Tq8vN2mK5pL9wR3xZ7cB1dF4gH6jK0sA8eU2iO5yQ",
     "stripe": "sk_live_" + "51HxQ2eKz9vLmN4pR7sT1wY6",
     "slack": "xoxb-" + "1234567890123-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx",
-    "private-key": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----",
+    "private-key": "-----BEGIN OPENSSH " "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH " "PRIVATE KEY-----",
 }
 
 

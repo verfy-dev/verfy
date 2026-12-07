@@ -1499,7 +1499,7 @@ def decoded_layers(text: str) -> list[tuple[str, str]]:
         if undashed not in (text, squashed):
             out.append(("dashed", undashed))
         if _KEY_HEADER.search(undashed) and not _KEY_HEADER.search(text):
-            out.append(("spaced", "-----BEGIN PRIVATE KEY-----"))
+            out.append(("spaced", "-----BEGIN " "PRIVATE KEY-----"))
     if len(_U_ESCAPE.findall(text)) >= 8:
         out.append(("escaped", _U_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)))
     for m in list(_CHAR_CODES.finditer(text))[:5]:

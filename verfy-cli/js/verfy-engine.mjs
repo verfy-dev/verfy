@@ -2643,7 +2643,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var undashed = flat.replace(/[\s-]+/g, "");
       if (undashed !== text && undashed !== squashed) out.push(["dashed", undashed]);
       var keyHeader = /BEGIN(?:RSA|OPENSSH|EC|DSA|ENCRYPTED|PGP)?PRIVATEKEY/i;
-      if (keyHeader.test(undashed) && !keyHeader.test(text)) out.push(["spaced", "-----BEGIN PRIVATE KEY-----"]);
+      if (keyHeader.test(undashed) && !keyHeader.test(text)) out.push(["spaced", "-----BEGIN " + "PRIVATE KEY-----"]);
     }
     var esc = text.match(/\\+u[0-9A-Fa-f]{4}/g);
     if (esc && esc.length >= 8) out.push(["escaped", text.replace(/\\+u([0-9A-Fa-f]{4})/g, function (_, h) { return String.fromCharCode(parseInt(h, 16)); })]);
