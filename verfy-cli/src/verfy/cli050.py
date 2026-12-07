@@ -254,7 +254,47 @@ def cmd_mandate(args) -> int:
     return 2
 
 
+def cmd_start(args) -> int:
+    """``verfy start`` (0.52.0): set up and see it work, in about a minute."""
+    from . import start
+    return start.run(_cli().verfy_home(), yes=args.yes)
+
+
+def cmd_shell_watch(args) -> int:
+    """``verfy shell-watch on|off|status`` (0.52.0): every shell command Claude Code runs, under ``verfy run --watch``."""
+    from . import shellwatch
+    from .cli029 import _person
+    home = _cli().verfy_home()
+    try:
+        if args.action == "on":
+            st = shellwatch.turn_on(home)
+            print(f"On. Claude Code runs every shell command through {st['script']} (CLAUDE_CODE_SHELL_PREFIX in ~/.claude/settings.json).")
+            print("Every program those commands start is checked" + (" before it runs (Linux)." if sys.platform.startswith("linux") else
+                                                                       ", seen within 50 ms and stopped when the policy refuses it."))
+            print("Restart Claude Code for it to take effect.")
+            return 0
+        if args.action == "off":
+            if not _person("verfy shell-watch off"):
+                return 1
+            shellwatch.turn_off(home)
+            print("Off. Restart Claude Code for it to take effect.")
+            return 0
+        st = shellwatch.status(home)
+        print(("on: " if st["on"] else "off") + (f"{st['prefix']}" if st["on"] else (f" (CLAUDE_CODE_SHELL_PREFIX is {st['prefix']})" if st["prefix"] else "")))
+        return 0
+    except (OSError, ValueError) as e:
+        print(f"verfy shell-watch: {e}", file=sys.stderr)
+        return 2
+
+
 def register(sub) -> None:
+    p = sub.add_parser("start", help="set up and see it work, in about a minute: this computer, your agents, and four actions checked side by side")
+    p.add_argument("--yes", action="store_true", help="answer yes to each question (protect the agents found, watch Claude Code's commands)")
+    p.set_defaults(fn=cmd_start)
+    p = sub.add_parser("shell-watch", help="Claude Code: run every shell command it spawns under `verfy run --watch`, so programs started later are seen (on, off, status)")
+    p.add_argument("action", choices=["on", "off", "status"])
+    p.set_defaults(fn=cmd_shell_watch)
+
     p = sub.add_parser("passport", help="an agent's identity as a W3C Verifiable Credential: issue, show, verify (offline), revoke")
     p.add_argument("action", choices=["issue", "show", "verify", "revoke", "issuers"])
     p.add_argument("name", nargs="?", help="the agent (issue, show, revoke) or the passport file (verify)")

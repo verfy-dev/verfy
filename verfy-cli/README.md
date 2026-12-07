@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.51.0
+    rev: cli-v0.52.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.51.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.52.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -837,6 +837,23 @@ verfy passport verify ops-agent.json --check-domain
 
 A mandate's budget can be counted in Verfy Cloud, so agents under one mandate on several machines spend from one count
 (the mandate signed by an enrolled device's key): `Recorder(key=..., delegation=mandate, budget="cloud")`.
+
+## Start in a minute
+
+```bash
+pip install verfy
+verfy start
+```
+
+`verfy start` sets up this computer, protects the coding agents it finds (after you say yes), and shows four actions
+checked side by side with the real rules: what runs, what asks you first, what is stopped and why. Nothing is run.
+
+## What allowed commands start later
+
+The hook sees the command an agent asks for. `verfy run --watch -- COMMAND` follows every program that command starts,
+at any depth: on Linux each is checked before it runs; on Windows and macOS each is seen within 50 ms and stopped when
+the policy refuses it. For Claude Code, `verfy shell-watch on` runs every shell command it spawns that way, so a
+package's install script that runs `rm -rf ~` is stopped even though `npm install` was allowed.
 
 ## What your agents did today
 
