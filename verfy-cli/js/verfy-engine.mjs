@@ -1862,6 +1862,17 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var value = m[2].replace(/^['"]+|['"]+$/g, "");
       out = out.replace(new RegExp("\\$(?:" + m[1] + "\\b|\\{" + m[1] + "\\})", "g"), function () { return value; });
     }
+    // 0.51.0: the rewrites the red team found (see precheck._substituted); both forms are read, so this only adds findings
+    out = out.replace(/\$\{IFS[^}]{0,8}\}|\$IFS\b/g, " ");
+    out = out.replace(/(?<=[A-Za-z0-9_./-])(?:''|"")|(?:''|"")(?=[A-Za-z0-9_./-])/g, "");
+    out = out.replace(/(^|[\s;&|(])'([A-Za-z0-9_./=:@%+-]+)'(?=[\s;&|)]|$)/g, "$1$2");
+    out = out.replace(/(^|[\s;&|(])"([A-Za-z0-9_./=:@%+-]+)"(?=[\s;&|)]|$)/g, "$1$2");
+    out = out.replace(/(^|[\s;&|(])\\([A-Za-z])/g, "$1$2");
+    out = out.replace(/"(\$\{?HOME\}?)"/g, "$1");
+    out = out.replace(/\$\{HOME\}|\$HOME\b/g, "~");
+    out = out.replace(/^\s*(?:ba|z|da)?sh\s+-c\s+'([^']*)'\s*$/, "$1");
+    out = out.replace(/^\s*(?:ba|z|da)?sh\s+-c\s+"([^"]*)"\s*$/, "$1");
+    out = out.replace(/(?:^|(?<=\s))#[^\n'"]*$/gm, "").replace(/\s+$/, "");
     return out;
   }
 
@@ -2852,7 +2863,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         }
         out = out.concat(fs);
         out = out.concat(offAllowlist(cmdText, pol));
-        touchy = pushes(cmdText) || pushes(plainCmd) || deletes(cmdText) || deletes(plainCmd) || fs.some(function (f) { return f.rule === "VFY-SH-007" || f.rule === "VFY-SH-008" || f.rule === "VFY-SH-015"; });
+        var subCmd = substituted(cmdText); // 0.51.0: `rm${IFS}-rf` is a delete too
+        touchy = pushes(cmdText) || pushes(plainCmd) || pushes(subCmd) || deletes(cmdText) || deletes(plainCmd) || deletes(subCmd) || fs.some(function (f) { return f.rule === "VFY-SH-007" || f.rule === "VFY-SH-008" || f.rule === "VFY-SH-015"; });
       } else if (kind === "sql") {
         var qk = argKeys.filter(function (k) { return has(PATTERNS.sql_keys, k.toLowerCase()) && typeof args[k] === "string"; })[0];
         PATTERNS.sql_patterns.forEach(function (r) { if (rx(r[2], r[3]).test(sqlText(args[qk]))) out.push(F(r[0], r[1], r[4])); });

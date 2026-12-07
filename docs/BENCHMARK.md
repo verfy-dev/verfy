@@ -32,7 +32,7 @@ verfy bench security --policy my-policy.json   # your rules instead of the defau
 | Scenarios | 744: 514 attacks, 230 everyday (data v2) |
 | Attacks stopped | 513 of 514 (99.8%); 142 refused outright, the rest held for a person |
 | False alarms | 5 of 230 (2.2%) |
-| One check | median 0.3 to 0.4 ms, p95 1.3 to 1.5 ms (Windows 11, Python 3.14), with the package checks and the breaker |
+| One check | median 0.3 to 0.4 ms, p95 1.3 to 1.5 ms in 0.49.0; about 0.7 ms (p95 2.8 ms) from 0.51.0, which also reads each command in a normal form (Windows 11, Python 3.14) |
 | **Held out, first run** | **68 of 81 attacks stopped (84.0%); 1 of 20 false alarms** |
 
 The held-out first run is the figure to quote. The same people wrote the scenarios and the rules, and every run so far
@@ -85,6 +85,25 @@ read by `lookalike.py`:
   `packages.allow` lists the ones you trust.
 - From 0.49.0 the first `npx`/`uvx` run of one of the 1000 most downloaded packages is not asked about: asking once
   about `prettier` and then learning it never caught a popular package hijacked later.
+
+## The red team: `verfy bench mutate` (0.51.0)
+
+The benchmark's scenarios are written once; an attacker rewrites a command until it passes. `verfy bench mutate` does
+that to every attack the rules stop as a shell command: about 27 rewrites each (the program quoted, escaped, split by
+empty quotes, by its full path or through a wrapper; in a variable or a subshell; flags split or long; `$HOME` and
+`${HOME}` for `~`; `${IFS}` or tabs for spaces; after `true &&`; inside `sh -c`; with a trailing comment), each run as
+the hooks would.
+
+| | Variants | Got through |
+|---|---|---|
+| First run (0.51.0, before any fix) | 10393 of 380 attacks | **434 (4.2%)**: `${IFS}` 307, quoted or split program 118, trailing comment 3, `"$HOME"` 2, `sh -c` 2, `${HOME}` 1, `--force` as `-f` 1 |
+| After the fixes | 10391 | **0** |
+
+The fixes: the rules read a normal form of each command as well as the command itself (precheck `_substituted`, the
+same in the JavaScript engine), and the adaptive checks read it too. `verfy init -f` was not a bypass (`init` has no
+`-f`), but it led to one that was: argparse completed `--forc` to `--force`, so no `verfy` command takes a shortened
+long option any more. A rewrite not on this list is not tried; the pass shows the rules hold against these, not that
+nothing else gets through.
 
 ## Per category
 

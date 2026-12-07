@@ -119,7 +119,10 @@ def changes_outside(action: dict, decision: dict) -> bool:
     if kind == "shell":
         if decision.get("reaches_network"):
             return True
-        for s in parse_shell(_shell_text(action)):
+        from .precheck import _substituted
+        text = _shell_text(action)
+        segs = parse_shell(text) + (parse_shell(_substituted(text)) if _substituted(text) != text else [])
+        for s in segs:
             name = str(s.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
             args = [str(x) for x in s.get("args", [])]
             words = [x for x in args if not x.startswith("-")]

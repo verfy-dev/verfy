@@ -94,7 +94,18 @@ def _operands(args: list[str], value_flags: set[str]) -> list[str]:
 
 
 def installs(cmd: str) -> list[tuple[str, str, bool]]:
-    """``(registry, name, global)`` for each package a shell command installs by name."""
+    """``(registry, name, global)`` for each package a shell command installs by name, read from the command and from
+    the form the rules also read (``npm${IFS}i``, ``'pip' install``, see precheck._substituted)."""
+    from .precheck import _substituted
+    seen: list[tuple[str, str, bool]] = []
+    for form in dict.fromkeys([cmd, _substituted(cmd)]):
+        for item in _installs(form):
+            if item not in seen:
+                seen.append(item)
+    return seen
+
+
+def _installs(cmd: str) -> list[tuple[str, str, bool]]:
     out: list[tuple[str, str, bool]] = []
     for s in parse_shell(cmd):
         name = _base(str(s.get("name") or ""))

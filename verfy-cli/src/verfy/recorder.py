@@ -237,6 +237,10 @@ class Recorder:
     ``rules``         rules checked before a guarded action runs (see ``verfy.limits``): limits, "ask", "deny". The
                       "actions" rules in ~/.verfy/policy.json and the team policy are added (``policy_rules=False``
                       leaves them out). With any rule, ``track`` and ``action`` guard by default.
+    ``budget``        "local" (default): a task mandate's budget is counted on this machine; "cloud" (0.51.0): it is
+                      counted in Verfy Cloud, for every machine working under the mandate, and a payment that cannot
+                      be counted there does not run. A hand-over made under a mandate passes the mandate itself as
+                      ``mandate_root``, since the budget is held under the mandate's id.
     ``on_ask``        what happens to an action a rule says to ask about: "deny" (default: nobody is there to ask),
                       "team" (wait for an owner or admin in Verfy Cloud, at most ``approval_timeout`` seconds), or a
                       function ``(request) -> bool | str`` that asks someone and returns who approved, or False.
@@ -246,7 +250,7 @@ class Recorder:
                  include_args: bool = False, upload: str = "auto", on_error: str = "log", rules: list | None = None,
                  policy_rules: bool = True, on_ask: str | Callable[[dict], Any] = "deny", approval_timeout: int = 120,
                  field_hashes: bool = False, key: str | os.PathLike | None = None, delegation: dict | None = None,
-                 policy: bool | dict | str | os.PathLike | None = None):
+                 policy: bool | dict | str | os.PathLike | None = None, budget: str = "local", mandate_root: dict | None = None):
         self.agent = _text("agent", agent if agent is not None else os.environ.get("VERFY_AGENT") or "agent", required=True)
         self.session = _text("session", session if session is not None else "sess_" + secrets.token_hex(8), required=True)
         if upload not in UPLOAD_MODES:
@@ -266,6 +270,7 @@ class Recorder:
             if not isinstance(delegation, dict) or delegation.get("to_kid") != self.key.kid:
                 raise RecordError("the hand-over is for another key")
         self.delegation = delegation
+        self._mandate_root = mandate_root
         self._ledger = Ledger(self.ledger_path, self.key)
         self._sync_lock = threading.Lock()
         self.last: dict | None = None
@@ -280,6 +285,9 @@ class Recorder:
         self.rules_sha = limitslib.rules_digest(self.rules)
         self.policy = self._load_policy(policy)
         self._policy_live = policy is True  # this computer's policy: its grants are read again before each check
+        if budget not in ("local", "cloud"):
+            raise RecordError("budget must be 'local' or 'cloud'")
+        self.budget = budget
         self.instructions: str | None = None  # what brought text written as instructions into this recorder's work
         self.on_ask = on_ask
         self.approval_timeout = approval_timeout
@@ -327,6 +335,11 @@ class Recorder:
             return res, (res["amounts"] if res["verdict"] == "allow" else None)
 
         res = self._totals.decide(first)
+        if res["verdict"] == "allow" and self._cloud_budget(kind):
+            # 0.51.0: the mandate's budget held in Verfy Cloud, shared by every machine working under it; fails closed
+            why = self._spend_in_cloud(args)
+            if why:
+                res = {**res, "verdict": "deny", "findings": [{"rule": "VFY-DLG-003", "verdict": "deny", "message": why}, *res["findings"]]}
         if res["verdict"] == "allow":
             return {"verdict": "allow", "findings": res["findings"], "approved_by": None}
         if res["verdict"] == "deny":
@@ -426,6 +439,26 @@ class Recorder:
             own = None
         stop = inject({"stop": stop, "agent": self.agent, "lifecycle": own if isinstance(own, dict) else {}}, self.home).get("stop") or stop
         return stopped(stop, self.agent) if stop else None
+
+    def _cloud_budget(self, kind: str) -> bool:
+        terms = (self.delegation or {}).get("mandate") if isinstance(self.delegation, dict) else None
+        return self.budget == "cloud" and kind == "payment" and isinstance(terms, dict) and isinstance(terms.get("budget"), (int, float))
+
+    def _spend_in_cloud(self, args: Any) -> str | None:
+        """Why Verfy Cloud refused this payment under the mandate (or could not be asked), or None when it counted it.
+        The mandate sent is the first link of the chain: the owner's own, which holds the budget."""
+        from . import team as teamlib
+        amount = limitslib.amount_at(args, "amount")
+        if amount is None:
+            return "no number at amount in the arguments, so the mandate's budget cannot be checked"
+        root = self._mandate_root or self.delegation
+        try:
+            r = teamlib.spend_mandate(self.home, root, amount)
+        except Exception as e:  # noqa: BLE001 - a budget that cannot be checked is not spent
+            return f"Verfy Cloud could not count this payment against the mandate's budget ({type(e).__name__}), so it did not run"
+        if r.get("allowed") is True:
+            return None
+        return f"Verfy Cloud refused it: {r.get('reason') or 'over the budget'} (spent {r.get('spent')} of {r.get('budget')})"
 
     def _ask(self, action: str, *, system: str, kind: str, args: Any, findings: list[dict]) -> tuple[str | None, str, dict | None]:
         """Who approved the action (or None and why not), and for a team approval its record with any passkey proofs."""

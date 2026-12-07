@@ -17,14 +17,17 @@ one any such library made.
   can be published next to the passports.
 
 What a passport is not: a statement by Verfy. The owner signs it, and the facts in it are what this computer saw when
-it was made. Nobody checks that the owner is who the name says; the ``did:key`` is a key, not a person. Binding a key
-to an organization needs something outside it (a domain, a company's identity provider), which Verfy does not do yet.
+it was made. The ``did:key`` is a key, not a person. From 0.51.0 an owner ties its key to an organization by a domain
+it controls: ``verfy passport issue NAME --domain example.com`` names the domain in the passport, the owner publishes
+``verfy passport issuers`` at https://example.com/.well-known/verfy-issuers.json, and ``verfy passport verify
+--check-domain`` (and Verfy Exchange, when a listing is saved) checks that the domain lists the passport's issuer.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -144,16 +147,60 @@ def facts(home: Path, name: str, cwd: Path | None = None) -> list[dict]:
     return out
 
 
+DOMAIN = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+
+
+def issuers_document(owner: Key) -> dict:
+    """What an owner publishes at https://DOMAIN/.well-known/verfy-issuers.json: the keys it signs passports with."""
+    return {"issuers": [did_key(owner.public)]}
+
+
+def check_domain(vc: dict, fetch: Any = None) -> dict:
+    """Whether the domain a passport names lists its issuer at https://DOMAIN/.well-known/verfy-issuers.json.
+    ``{"ok", "domain", "problem"}``; ``fetch(url) -> bytes`` is for tests."""
+    owner = ((vc.get("credentialSubject") or {}).get("owner") or {}) if isinstance(vc, dict) else {}
+    domain = owner.get("domain") if isinstance(owner, dict) else None
+    if not isinstance(domain, str) or not DOMAIN.match(domain):
+        return {"ok": False, "domain": None, "problem": "the passport names no domain"}
+    url = f"https://{domain}/.well-known/verfy-issuers.json"
+    try:
+        raw = (fetch or _fetch)(url)
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as e:  # noqa: BLE001 - any failure means the domain does not vouch for the key
+        return {"ok": False, "domain": domain, "problem": f"{url} could not be read ({type(e).__name__})"}
+    listed = data.get("issuers") if isinstance(data, dict) else None
+    if not isinstance(listed, list) or vc.get("issuer") not in listed:
+        return {"ok": False, "domain": domain, "problem": f"{url} does not list the passport's issuer"}
+    return {"ok": True, "domain": domain, "problem": None}
+
+
+def _fetch(url: str) -> bytes:
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):  # a domain vouches for itself, not through another address
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(urllib.request.Request(url, headers={"User-Agent": "verfy-cli"}), timeout=10) as resp:  # noqa: S310 - https only
+        data = resp.read(64 * 1024 + 1)
+    if len(data) > 64 * 1024:
+        raise ValueError("larger than 64 KB")
+    return data
+
+
 def issue(owner: Key, agent: str, agent_public: bytes, *, owner_name: str | None = None, organization: str | None = None,
           model: str | None = None, framework: str | None = None, tools: list[str] | None = None, kinds: list[str] | None = None,
-          days: int = 90, attestations: list[dict] | None = None, cert_serial: str | None = None) -> dict:
+          days: int = 90, attestations: list[dict] | None = None, cert_serial: str | None = None, domain: str | None = None) -> dict:
     """A passport for ``agent`` (whose key is ``agent_public``), signed by ``owner``."""
     if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= MAX_DAYS:
         raise ValueError(f"days must be from 1 to {MAX_DAYS}")
     start = _now()
     subject: dict[str, Any] = {"id": did_key(agent_public), "name": agent}
+    if domain is not None and not DOMAIN.match(domain):
+        raise ValueError("the domain is a host name such as example.com")
     owner_obj = {"id": did_key(owner.public), **({"name": owner_name[:200]} if owner_name else {}),
-                 **({"organization": organization[:200]} if organization else {})}
+                 **({"organization": organization[:200]} if organization else {}), **({"domain": domain} if domain else {})}
     subject["owner"] = owner_obj
     if model:
         subject["model"] = model[:200]

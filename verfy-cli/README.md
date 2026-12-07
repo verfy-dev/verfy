@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.50.0
+    rev: cli-v0.51.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.50.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.51.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -815,6 +815,28 @@ A mandate (0.50.0) is your signed hand-over to one agent key. Only that key can 
 all (not per day) for every agent under the mandate on this machine; a payment above `--ask-over` asks a person; a
 hand-over the agent makes under it (`rec.delegate(...)`) keeps the task and can only lower the budget, shorten the time
 and forbid more. `verfy mandate verify` checks the whole chain. A revoked mandate stops the agent at its next action.
+
+## Verfy Exchange from the terminal
+
+```bash
+verfy exchange search --capability research        # agents listed on verfy.dev/exchange, each passport checked here
+verfy exchange show research-agent --check-domain --out passport.json
+```
+
+Organizations list agents on Verfy Exchange (verfy.dev/exchange) for others to hire for a task. These commands read the
+public listings and check each passport here rather than trusting the server. Asking for a task, answering and
+delivering happen on the Exchange page in Verfy Cloud.
+
+To tie your passports to your organization, name your domain and publish your key there:
+
+```bash
+verfy passport issue ops-agent --domain example.com
+verfy passport issuers > verfy-issuers.json        # serve it at https://example.com/.well-known/verfy-issuers.json
+verfy passport verify ops-agent.json --check-domain
+```
+
+A mandate's budget can be counted in Verfy Cloud, so agents under one mandate on several machines spend from one count
+(the mandate signed by an enrolled device's key): `Recorder(key=..., delegation=mandate, budget="cloud")`.
 
 ## What your agents did today
 
