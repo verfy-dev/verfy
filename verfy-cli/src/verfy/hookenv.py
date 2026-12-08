@@ -161,6 +161,29 @@ def instructions_notice(payload: Any, home: Path | None = None) -> str | None:
     return injection.after_result(payload, _hook_policy(cwd), home or verfy_home())
 
 
+def observe_sensitive(payload: Any, home: Path | None = None) -> str | None:
+    """When a call read something sensitive (a sensitive file, a result holding a secret), keep fingerprints of what it
+    returned for the session (lineage.py, 0.55.0). The source named, or None."""
+    from . import hook as hooks
+    from . import lineage
+    if not isinstance(payload, dict) or not payload.get("tool_name") or not payload.get("session_id"):
+        return None
+    home = home or verfy_home()
+    text = "\n".join(lineage.strings_of(payload.get("tool_response")))
+    if not text.strip():
+        return None
+    try:
+        action = hooks.action_from_payload(payload)
+    except Exception:  # noqa: BLE001
+        return None
+    action = action[0] if isinstance(action, list) and action else action
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    source = lineage.sensitive_read(action if isinstance(action, dict) else {}, text, _hook_policy(cwd))
+    if source:
+        lineage.remember(home, str(payload["session_id"]), text, source)
+    return source
+
+
 def run_post_tool_use(stdin: Any = None, stdout: Any = None, home: Path | None = None) -> int:
     """``verfy hook post-tool-use``: never blocks; the call has already run. It records what came of the call and, when
     the result holds instructions for the agent, says so to the agent (Claude Code's ``additionalContext``)."""
@@ -176,6 +199,10 @@ def run_post_tool_use(stdin: Any = None, stdout: Any = None, home: Path | None =
     try:
         record_result(payload, home)
     except Exception:  # noqa: BLE001 - nor one that cannot be recorded
+        pass
+    try:
+        observe_sensitive(payload, home)
+    except Exception:  # noqa: BLE001 - a source that cannot be kept only loses lineage for it
         pass
     try:
         told = instructions_notice(payload, home)

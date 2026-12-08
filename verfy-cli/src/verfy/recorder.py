@@ -316,6 +316,11 @@ class Recorder:
             raise RecordError("kind must be one lowercase word (letters, digits, - or _) of at most 40 characters")
 
         policy_findings = self._policy_findings(action, system=system, args=args)
+        from . import lineage
+        if kind in lineage.OUTWARD_KINDS:  # 0.55.0: data marked sensitive in this session does not leave the computer
+            src = lineage.source_of(self.home, session or self.session, lineage.strings_of(args))
+            if src:
+                policy_findings = [lineage.finding(src), *policy_findings]
 
         def first(totals: dict[str, float]):
             res = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent),
@@ -323,6 +328,8 @@ class Recorder:
             why, rule = self._stopped(), "VFY-STOP-001"
             if not why and self.delegation:  # outside the hand-over this agent works under
                 why, rule = identity.allows(self.delegation, action), "VFY-DLG-001"
+            if not why and self.delegation:  # 0.55.0: outside its scopes (capability and resource)
+                why, rule = identity.in_scope(self.delegation, action, kind, args), "VFY-DLG-005"
             if not why and self.delegation:  # 0.50.0: a mandate or hand-over the owner withdrew, read before each action
                 terms = self.delegation.get("mandate") or {}
                 owner = terms.get("owner") or self.delegation.get("from_kid")  # only the mandate's owner can withdraw it
@@ -394,6 +401,13 @@ class Recorder:
         """Whether calls are checked before they run: there are rules, or a policy."""
         return bool(self.rules) or self.policy is not None
 
+    def mark_sensitive(self, value: Any, source: str) -> None:
+        """Data from ``source`` is sensitive (a customer record, a document, a credential): from now on this session may
+        not send it, or any part of it 40 characters long, out of this computer (VFY-FLOW-001, lineage.py)."""
+        from . import lineage
+        text = value if isinstance(value, str) else json.dumps(jsonable(value), ensure_ascii=False)
+        lineage.remember(self.home, self.session, text, str(source))
+
     def mark_instructions(self, where: str) -> None:
         """Text written as instructions to the agent came in (``where``): from now on, the policy's risky actions need a
         person (VFY-SESSION-002), as in a hooked agent's session."""
@@ -418,7 +432,7 @@ class Recorder:
             return [{"rule": "VFY-ADAPT-001", "verdict": "deny", "message": f"Verfy could not check this call ({type(e).__name__}), so it did not run."}]
 
     def delegate(self, *, to_public: str | bytes, to_agent: str, rules: list | None = None, tools: list[str] | None = None,
-                 minutes: int = 60) -> dict:
+                 minutes: int = 60, scopes: list[str] | None = None) -> dict:
         """Hand work to another agent: a signed hand-over to its key, recorded here as a receipt, that it passes to
         ``Recorder(delegation=...)``. Its receipts then name this hand-over, and it may only do less than this agent."""
         from .receipts import public_from
@@ -427,7 +441,7 @@ class Recorder:
         receipt = self._write("delegate", system="verfy", kind="other", args={"to_agent": to_agent, "to_kid": identity.key_id(pub)},
                               result=None, status="ok", session=None, approved_by=None, include_args=True)
         return identity.delegate(self.key, to_public=pub, to_agent=to_agent, rules=rules, tools=tools, minutes=minutes,
-                                 parent_receipt=receipt["id"], parent_delegation=self.delegation)
+                                 parent_receipt=receipt["id"], parent_delegation=self.delegation, scopes=scopes)
 
     # -------------------------------------------------- messages between agents (0.53.0, a2a.py)
 

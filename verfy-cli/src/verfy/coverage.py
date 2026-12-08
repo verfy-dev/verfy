@@ -106,7 +106,7 @@ def report(sessions: dict[str, dict], receipts: Iterable[dict]) -> dict:
 
 # ---------------------------------------------------------------- the coverage matrix (0.54.0)
 
-ACTIONS = ("shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a")
+ACTIONS = ("shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a", "memory")
 LEVELS = ("prevent", "detect-stop", "record", "none")
 _MARK = {"prevent": "stops", "detect-stop": "after", "record": "record", "none": "-"}
 

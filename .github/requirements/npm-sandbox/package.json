@@ -7,5 +7,9 @@
   },
   "allowScripts": {
     "@anthropic-ai/claude-code@2.1.310": true
+  },
+  "overrides": {
+    "zod": "^4.6.6",
+    "node-forge": "^1.4.4"
   }
 }

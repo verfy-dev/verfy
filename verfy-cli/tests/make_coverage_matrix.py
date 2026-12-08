@@ -30,6 +30,7 @@ def hooked(id_, name, how_hook, *, browser="a browser driven through an MCP serv
         "payment": cell(P, "a payment tool (MCP or built in) is checked against the amount rules; AP2 and x402 mandates can be checked"),
         "delegation": cell(delegation_level, delegation),
         "a2a": cell(N, HOOK_A2A),
+        "memory": cell(N, "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"),
     }}
 
 
@@ -42,11 +43,12 @@ def framework(id_, name, how, tested):
         "payment": cell(P, "amount rules, lifetime limits and task mandates with merchants, currency and a budget shared in Verfy Cloud"),
         "delegation": cell(P, "signed hand-overs (`Recorder.delegate`): the agent it hands work to may only do less (VFY-DLG-001)"),
         "a2a": cell(P, "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"),
+        "memory": cell(P, t, scope="tool"),
     }}
 
 
 def runtime(id_, name, how, acts, tested=True, note=""):
-    base = {a: cell(N, "") for a in ("shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a")}
+    base = {a: cell(N, "") for a in ("shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a", "memory")}
     base.update(acts)
     for a, c in base.items():
         if c["level"] == N and not c.get("how"):
@@ -71,7 +73,21 @@ rows = [
         "network": cell(P, "URLs in a tool's arguments"), "browser": cell(P, "a browser MCP server's tool calls"),
         "mcp": cell(P, "every tool call and every tool list (a tool that changes in secret is stopped)"),
         "process": cell(N, "what the MCP server itself runs is not seen"), "payment": cell(P, "payment tools and their amounts"),
-        "delegation": cell(N, "not seen"), "a2a": cell(R, "an A2A call made as an MCP tool is recorded and checked like any tool")}},
+        "delegation": cell(N, "not seen"), "a2a": cell(R, "an A2A call made as an MCP tool is recorded and checked like any tool"),
+        "memory": cell(P, "a memory server's tool calls; their results are read for instructions and secrets")}},
+    {"id": "acs", "name": "Any framework with an OWASP ACS adapter (`verfy acs serve`)", "group": "agent",
+     "how": "an ACS Guardian: every steps/* hook judged, chained and signed (0.55.0)", "tested_in_ci": True, "actions": {
+        "shell": cell(P, "toolCallRequest and its raw_command, through the same guard as the hooks"),
+        "file": cell(P, "toolCallRequest arguments"),
+        "network": cell(P, "toolCallRequest arguments, with data lineage: data read from a sensitive place may not be sent out"),
+        "browser": cell(P, "browser tools as toolCallRequest"),
+        "mcp": cell(P, "protocols/MCP/tools/call and toolCallRequest"),
+        "process": cell(N, "programs a tool starts are not reported by ACS; run the agent under `verfy run --watch`"),
+        "payment": cell(P, "payment tools against the amount rules"),
+        "delegation": cell(P, "subagentStart: refused while stopped; the child inherits the parent's marks"),
+        "a2a": cell(P, "agentTrigger a2a_inbound marks the session; instructions in what comes in need a person after"),
+        "memory": cell(P, "memoryStore refuses instructions and secrets, and long-lived memory from a session that read instructions; knowledgeRetrieval and memoryContextRetrieval remove instructions (MODIFY)"),
+    }},
     framework("langgraph", "LangGraph / LangChain", "callback handler: `on_tool_start` (verfy.integrations.langchain)", True),
     framework("llamaindex", "LlamaIndex", "tool wrapper (verfy.integrations.llamaindex)", True),
     framework("crewai", "CrewAI", "tool-call hooks (verfy.integrations.crewai)", False),
@@ -95,7 +111,7 @@ rows = [
         "network": cell(P, "host and port of every connection; HTTPS passes as a tunnel, so paths and bodies are not read")}),
 ]
 
-ACTIONS = ["shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a"]
+ACTIONS = ["shell", "file", "network", "browser", "mcp", "process", "payment", "delegation", "a2a", "memory"]
 for r in rows:
     assert list(r["actions"]) == ACTIONS or set(r["actions"]) == set(ACTIONS), r["id"]
     r["actions"] = {a: r["actions"][a] for a in ACTIONS}

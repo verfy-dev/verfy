@@ -48,7 +48,8 @@ def cmd_passport(args) -> int:
             entry = lifecycle.load(home)["agents"].get(args.name) or {}
             vc = passport.issue(owner, args.name, pub, owner_name=args.owner or entry.get("owner"), organization=args.org,
                                 model=args.model, framework=args.framework, tools=args.tool, kinds=args.kind, days=args.days,
-                                attestations=passport.facts(home, args.name), cert_serial=cert.get("serial"), domain=args.domain)
+                                attestations=passport.facts(home, args.name), cert_serial=cert.get("serial"), domain=args.domain,
+                                parent=args.parent, scopes=args.scope, runtime=passport.runtime_facts(args.code))
             out = Path(args.out) if args.out else folder / f"{args.name}.json"
             _write(out, vc)
             print(f"Passport for {args.name} ({vc['credentialSubject']['id']}), signed by {vc['issuer']}, valid until {vc['validUntil']}:")
@@ -213,7 +214,7 @@ def cmd_mandate(args) -> int:
             pub, _ = passport.agent_public(home, args.agent)
             m = identity.mandate(cli.get_key(None), to_public=pub, to_agent=args.agent, task=args.task, budget=args.budget,
                                  currency=args.currency or "", ask_over=args.ask_over, deny_kinds=args.deny_kind, tools=args.tool,
-                                 minutes=_hours(args.duration), merchants=args.merchant)
+                                 minutes=_hours(args.duration), merchants=args.merchant, scopes=args.scope)
             out = Path(args.out) if args.out else folder / f"{m['id']}.json"
             _write(out, m)
             from .control import _record
@@ -344,6 +345,9 @@ def register(sub) -> None:
     p.add_argument("--kind", action="append", help="issue: a kind of action it may take (repeat)")
     p.add_argument("--owner", help="issue: who answers for it (default: its owner in `verfy agent register`)")
     p.add_argument("--org", help="issue: the organization")
+    p.add_argument("--parent", help="issue: the did:key of the agent that starts this one")
+    p.add_argument("--code", help="issue: the agent's code file; its SHA-256 goes into the passport's runtime facts")
+    p.add_argument("--scope", action="append", help="issue: CAPABILITY:RESOURCE it may act on, listed in the passport (repeat)")
     p.add_argument("--days", type=int, default=90, help="issue: how long it is valid (default 90, at most 365)")
     p.add_argument("--out", help="issue: where to write it (default ~/.verfy/passports/NAME.json)")
     p.add_argument("--issuer", help="verify: the did:key the passport must be issued by")
@@ -371,6 +375,7 @@ def register(sub) -> None:
     p.add_argument("--budget", type=float, help="issue: the most it may pay in all, under this mandate")
     p.add_argument("--currency", help="issue: the currency of the budget (a payment in another one is refused)")
     p.add_argument("--merchant", action="append", help="issue: a merchant it may pay (repeat; default: any)")
+    p.add_argument("--scope", action="append", help="issue: CAPABILITY:RESOURCE it may act on, such as fs.read:/srv/app/** or http:https://api.example.com/** (repeat; default: any)")
     p.add_argument("--ask-over", dest="ask_over", type=float, help="issue: a payment above this asks a person")
     p.add_argument("--deny-kind", dest="deny_kind", action="append", help="issue: a kind of action it may not take (repeat)")
     p.add_argument("--tool", action="append", help="issue: an action or pattern it may take (repeat; default: any)")

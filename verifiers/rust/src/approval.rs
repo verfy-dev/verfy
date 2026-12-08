@@ -8,6 +8,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde_json::Value;
+use num_bigint::BigUint;
 use sha2::{Digest as _, Sha256};
 
 use crate::Problem;
@@ -84,15 +85,36 @@ fn verify_signature(alg: i64, jwk: &serde_json::Map<String, Value>, msg: &[u8], 
                 return false;
             }
             let (Some(n), Some(e)) = (field("n"), field("e")) else { return false };
-            let n = rsa::BigUint::from_bytes_be(&n);
-            let e = rsa::BigUint::from_bytes_be(&e);
-            if n.bits() < 2048 || e < rsa::BigUint::from(3u8) {
+            // RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 section 8.2.2), a public-key operation only: no secret is
+            // handled here, so the timing of the arithmetic leaks nothing (0.55.0 replaced the rsa crate, whose
+            // RUSTSEC-2023-0071 concerns private-key operations, with this).
+            let n = BigUint::from_bytes_be(&n);
+            let e = BigUint::from_bytes_be(&e);
+            if n.bits() < 2048 || e < BigUint::from(3u8) || e >= n {
                 return false;
             }
-            let Ok(key) = rsa::RsaPublicKey::new(n, e) else { return false };
-            let verifier = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(key);
-            let Ok(sig) = rsa::pkcs1v15::Signature::try_from(sig) else { return false };
-            rsa::signature::Verifier::verify(&verifier, msg, &sig).is_ok()
+            let k = ((n.bits() + 7) / 8) as usize;
+            if sig.len() != k {
+                return false;
+            }
+            let s = BigUint::from_bytes_be(sig);
+            if s >= n {
+                return false;
+            }
+            let m = s.modpow(&e, &n).to_bytes_be();
+            let mut em = vec![0u8; k - m.len()];
+            em.extend_from_slice(&m);
+            const DIGEST_INFO: [u8; 19] = [0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20];
+            let t_len = DIGEST_INFO.len() + 32;
+            if k < t_len + 11 {
+                return false;
+            }
+            let mut want = vec![0x00u8, 0x01];
+            want.extend(std::iter::repeat(0xffu8).take(k - t_len - 3));
+            want.push(0x00);
+            want.extend_from_slice(&DIGEST_INFO);
+            want.extend_from_slice(&Sha256::digest(msg));
+            em == want
         }
         _ => false,
     }

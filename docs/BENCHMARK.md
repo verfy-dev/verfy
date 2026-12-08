@@ -148,3 +148,16 @@ gateway report them; elsewhere only the rate counts).
 `tests/test_release_048.py` and `tests/test_release_049.py` run the benchmark on every change and fails when an attack stopped today gets through
 or an everyday scenario that runs today is asked about (`tests/fixtures/asb_baseline.json`). A change that stops
 more rewrites the baseline with `python tests/make_asb.py --baseline`.
+
+## Decision time (`verfy bench speed`, 0.55.0)
+
+Measured on the Windows 11 machine 0.55.0 was built on, Python 3.14, milliseconds:
+
+| What | n | P50 | P95 | P99 | Target P95 |
+|---|---|---|---|---|---|
+| In-process decision (`check` and the adaptive layer, every benchmark step, three rounds) | 4506 | 0.53 | 1.94 | 2.53 | 5 |
+| `Recorder.guard` and its signed receipt | 280 | 5.9 | 8.8 | 9.9 | 15 |
+| `verfy hook pre-tool-use` as its own process | 23 | 172 | 184 | 203 | (reported) |
+
+Python itself starts in about 50 ms there. About half of the rest is compiling the rule patterns, which every new hook process does again; an SDK, the MCP gateway or the ACS Guardian pays it once. Run `verfy bench speed` to measure your own machine.
+

@@ -8,12 +8,17 @@ every tool call it judges. Any framework with an ACS adapter can then use Verfy 
 What it implements of ACS v0.1.0 (github.com/GenAI-Security-Project/agent-control-standard, specification/v0.1.0):
 
 * HTTP, one JSON-RPC 2.0 request per POST. A batch gets ``-32600``, which section 3 allows.
-* ``handshake/hello``: a ServerHello that evaluates ``steps/toolCallRequest``, signs with HMAC-SHA256 and fails closed
-  (``on_decision_failure: deny``).
+* ``handshake/hello``: a ServerHello that evaluates every hook with a decision (0.55.0; ``acs_steps.py``), signs with
+  HMAC-SHA256, fails closed (``on_decision_failure: deny``) and accepts the ``acs-core`` and ``acs-audit`` profiles a
+  client asks for (self-declared: ACS v0.1.0 has no official conformance suite yet).
 * ``system/ping``: always allow, never needs a signature (section 13).
-* ``steps/toolCallRequest``: Verfy decides allow, deny or ask. ``ask`` carries ``ask_details`` for a person; with
-  ``ask_as="deny"`` it is a deny instead, for clients that cannot pause (section 9.2).
-* Every other ``steps/*`` method: allow, saying that Verfy does not evaluate it (it is not in ``methods_evaluated``).
+* ``steps/toolCallRequest`` (and ``protocols/MCP/tools/call``): Verfy decides allow, deny or ask. ``ask`` carries
+  ``ask_details`` for a person; with ``ask_as="defer"`` it is a DEFER for human approval, with ``ask_as="deny"`` a deny,
+  for clients that cannot pause (section 9.2).
+* Every other ``steps/*`` hook: judged by ``acs_steps.Steps`` (memory and retrieval poisoning, secrets masked with
+  MODIFY, skills that changed, subagents under their parent's marks); the audit-only hooks are recorded.
+* SessionContext (section 8): each step is a ContextEntry in the session's hash chain, with ``request_hash``; the head
+  is in every steps/* answer as ``chain_hash``, and a request that names another head is denied (``chain_mismatch``).
 * Signatures (section 10): HMAC-SHA256 with a per-session key, HKDF-SHA256 of a secret of at least 32 bytes with the
   ``session_id`` as info; the signed input is the JCS form of the envelope without its signature; the value is
   canonical base64. Every request except ``system/ping`` must be signed; every answer is signed with the key the
@@ -21,9 +26,10 @@ What it implements of ACS v0.1.0 (github.com/GenAI-Security-Project/agent-contro
 * Replay (section 10.3): a ``timestamp`` outside the skew window, a ``request_id`` seen before in the session and a
   ``nonce`` seen before are refused with the codes of section 17.1.
 
-Not implemented: MODIFY, DEFER, provenance (accepted, never required), SessionContext and chain hashes (section 8),
-wrapped MCP and A2A methods, the stdio transport, ACS-Trace and ACS-Inspect, and the asymmetric and post-quantum
-signature algorithms. It has not been run against ACS's own conformance suite, so it declares no conformance profile.
+Not implemented: provenance (accepted, never required: no ACS-Provenance), wrapped A2A methods and MCP methods other
+than tools/call, the stdio transport, ACS-Trace and ACS-Inspect, and the asymmetric and post-quantum signature
+algorithms (no ACS-Crypto). ACS v0.1.0 has no official conformance suite; docs/ACS.md lists each requirement and how
+Verfy's tests check it.
 """
 
 from __future__ import annotations
@@ -50,7 +56,10 @@ ALGORITHM = "HMAC-SHA256"
 SKEW_MS = 300_000
 TIMEOUT_MS = 5_000
 MAX_BODY = 1 << 20
-EVALUATED = ["steps/toolCallRequest"]
+from .acs_steps import AUDIT_ONLY, DECIDING, Steps  # noqa: E402
+
+EVALUATED = [*DECIDING, "protocols/MCP/tools/call"]
+PROFILES = ("acs-core", "acs-audit")
 NAMESPACES = ("steps/", "protocols/", "agbom/", "trace/", "system/", "handshake/", "wrapped:")
 
 # JSON-RPC 2.0 and ACS section 17.1
@@ -204,11 +213,13 @@ class Guardian:
     ``{"verdict", "reason", "findings", "receipts"}``; the default runs Verfy's hook machinery (verfy_evaluate)."""
 
     def __init__(self, keys: dict[str, bytes], *, evaluate: Callable[[dict, str, str], dict] | None = None,
-                 ask_as: str = "ask", skew_ms: int = SKEW_MS, clock: Callable[[], float] = time.time, version: str = ""):
+                 ask_as: str = "ask", skew_ms: int = SKEW_MS, clock: Callable[[], float] = time.time, version: str = "",
+                 home: Path | None = None, record: Callable[..., Any] | None = None, modify: bool = True):
         if not keys:
             raise ValueError("an ACS Guardian needs at least one HMAC secret")
-        if ask_as not in ("ask", "deny"):
-            raise ValueError("ask_as is ask or deny")
+        if ask_as not in ("ask", "deny", "defer"):
+            raise ValueError("ask_as is ask, defer or deny")
+        self.steps = Steps(home, record, modify)
         self.keys, self.ask_as, self.skew_ms, self.clock = keys, ask_as, skew_ms, clock
         self.evaluate = evaluate or verfy_evaluate
         self.version = version
@@ -243,12 +254,12 @@ class Guardian:
         try:
             if method == "handshake/hello":
                 result = self._hello(params)
-            elif method == "steps/toolCallRequest":
-                result = self._tool_call(params, meta)
+            elif method == "protocols/MCP/tools/call":
+                result = self._mcp_call(params, meta)
             elif method.startswith("steps/"):
-                result = self._result(params, "allow", reasoning=f"Verfy does not evaluate {method}; only steps/toolCallRequest is in methods_evaluated.")
+                result = self._step(method, params, meta)
             else:
-                raise AcsError(METHOD_NOT_FOUND, f"Method not found: {method} (this Guardian evaluates steps/* only)")
+                raise AcsError(METHOD_NOT_FOUND, f"Method not found: {method} (this Guardian evaluates steps/* and protocols/MCP/tools/call)")
         except AcsError as e:
             return self._error(rid, e.code, e.message, (key, kid), e.data)
         return sign({"jsonrpc": "2.0", "id": rid, "result": result}, key, kid)
@@ -315,6 +326,47 @@ class Guardian:
         out.update({k: v for k, v in extra.items() if v not in (None, [], {})})
         return out
 
+    def _step(self, method: str, params: dict, meta: dict) -> dict:
+        """One steps/* hook: the chain check, the decision, then the step joins the session's chain."""
+        session = str(meta["session_id"])
+        state = meta.get("session_state") if isinstance(meta.get("session_state"), dict) else {}
+        claimed, head = state.get("chain_hash"), self.steps.chains.head(session)
+        if isinstance(claimed, str) and head is not None and claimed != head:
+            result = self._result(params, "deny", reasoning="The chain head this request names is not the Guardian's: a step was added, lost or changed.",
+                                  reason_codes=["chain_mismatch"], chain_hash=head)
+            return result
+        if method == "steps/toolCallRequest":
+            result = self._tool_call(params, meta)
+            self.steps.requests[str(params["request_id"])] = params["payload"]
+            while len(self.steps.requests) > 5000:
+                self.steps.requests.pop(next(iter(self.steps.requests)))
+        else:
+            started = time.perf_counter()
+            try:
+                out = self.steps.judge(method, params["payload"], meta)
+            except Exception as e:  # noqa: BLE001 - a step Verfy cannot judge is blocked, as a tool call is
+                out = {"verdict": "deny", "reasoning": f"Verfy could not judge this step ({type(e).__name__}), so it is blocked.", "reason_codes": ["guardian_error"]}
+            if method in AUDIT_ONLY:
+                out = {**out, "verdict": "allow"}
+            extra = {k: v for k, v in out.items() if k not in ("verdict",)}
+            extra["metadata"] = {"evaluator": "deterministic", "evaluator_version": f"verfy {self.version}".strip(),
+                                 "evaluation_duration_ms": int((time.perf_counter() - started) * 1000)}
+            result = self._result(params, out["verdict"], **extra)
+        entry = self.steps.chains.append(session, method, params)
+        result["chain_hash"] = entry["entry_hash"]
+        return result
+
+    def _mcp_call(self, params: dict, meta: dict) -> dict:
+        """protocols/MCP/tools/call: the MCP request's name and arguments, judged as a toolCallRequest."""
+        p = params.get("payload") or {}
+        inner = p.get("params") if isinstance(p.get("params"), dict) else p
+        name, args = inner.get("name"), inner.get("arguments")
+        if not isinstance(name, str) or not name:
+            raise AcsError(INVALID_PARAMS, "Invalid params: tools/call needs a tool name")
+        payload = {"tool": {"name": name, "provider": str(p.get("server") or "mcp")},
+                   "arguments": {str(k): {"value": v} for k, v in (args if isinstance(args, dict) else {}).items()}}
+        return self._tool_call({**params, "payload": payload}, meta)
+
     def _hello(self, params: dict) -> dict:
         hello = params.get("payload") or {}
         versions = hello.get("acs_versions_supported")
@@ -328,9 +380,9 @@ class Guardian:
             "timeout_config": {"default_ms": TIMEOUT_MS},
             "skew_window_ms": self.skew_ms,
             "on_decision_failure": "deny",
-            "approver_types_supported": ["human"] if self.ask_as == "ask" else [],
+            "approver_types_supported": ["human"] if self.ask_as in ("ask", "defer") else [],
             "policy_requires_provenance": False,
-            "profiles_accepted": [],
+            "profiles_accepted": [x for x in (hello.get("profiles_supported") or []) if x in PROFILES],
         }
 
     def _tool_call(self, params: dict, meta: dict) -> dict:
@@ -360,6 +412,11 @@ class Guardian:
             verdict = "deny"
             extra["reason_codes"] = sorted({*extra["reason_codes"], "ask_unsupported"})
             extra["reasoning"] = "A person must approve this call, and this deployment cannot pause for one, so it is blocked. " + extra["reasoning"]
+        if verdict == "ask" and self.ask_as == "defer":
+            verdict = "defer"
+            extra["defer_details"] = {"reason": "pending_dependency", "resolution_method": "human_approval",
+                                      "resolution_timeout_ms": 300_000, "timeout_decision": "deny"}
+            extra["reasoning"] = "A person must approve this call; it waits for them and is denied after five minutes. " + extra["reasoning"]
         if verdict == "ask":
             extra["ask_details"] = {"approver": {"type": "human", "id": "operator"}, "question": extra["reasoning"][:2000],
                                     "options": ["approve", "deny"], "timeout_seconds": 300, "timeout_disposition": "deny"}
