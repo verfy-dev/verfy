@@ -220,7 +220,9 @@ def main() -> int:
     # 0.57.0: --native-sandbox --max-processes 1 on Windows: the job refuses to create a child process
     if sys.platform == "win32":
         code = "import subprocess\ntry:\n    subprocess.run(['cmd', '/c', 'echo CHILD-RAN'])\nexcept OSError as e:\n    print('SPAWN REFUSED', e)"
-        res = run(["verfy", "run", "--native-sandbox", "--max-processes", "1", "--", sys.executable, "-c", code], None, **kw)
+        # a venv's python.exe is itself a launcher that starts the real one: give the real one
+        real = getattr(sys, "_base_executable", None) or sys.executable
+        res = run(["verfy", "run", "--native-sandbox", "--max-processes", "1", "--", real, "-c", code], None, **kw)
         check("SPAWN REFUSED" in res.stdout and "CHILD-RAN" not in res.stdout, "--max-processes 1 let the command start a program", res)
 
     if not args.keep:

@@ -39,6 +39,11 @@ def exec_paths(names: list[str]) -> list[str]:
         for p in (found, os.path.realpath(found)):
             if p not in out:
                 out.append(p)
+    if "/bin/sh" in out:  # macOS's /bin/sh starts the shell /private/var/select/sh points to (bash, dash or zsh)
+        target = os.path.realpath("/private/var/select/sh")
+        for p in (target if os.path.exists(target) else "/bin/bash",):
+            if p not in out:
+                out.append(p)
     return out
 
 
