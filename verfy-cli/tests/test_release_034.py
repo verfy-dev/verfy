@@ -83,7 +83,7 @@ class GuardianTests(unittest.TestCase):
                                             "transports_supported": ["http"], "provenance_producer": "none"})
         hello = out["result"]
         self.assertEqual(hello["negotiated_version"], "0.1.0")
-        self.assertEqual(hello["methods_evaluated"], ["steps/toolCallRequest"])
+        self.assertIn("steps/toolCallRequest", hello["methods_evaluated"])  # 0.55.0: every hook with a decision
         self.assertEqual(hello["on_decision_failure"], "deny")
         self.assertEqual(hello["signature_algorithms_supported"], ["HMAC-SHA256"])
         self.assertEqual(hello["profiles_accepted"], [])
@@ -168,8 +168,9 @@ class GuardianTests(unittest.TestCase):
         self.assertEqual(self.call(payload={"tool": {}, "arguments": {}})["error"]["code"], acs.INVALID_PARAMS)
         out = self.call("steps/sessionStart", {"x": 1})
         self.assertEqual(out["result"]["decision"], "allow")
-        self.assertIn("does not evaluate", out["result"]["reasoning"])
-        self.assertEqual(self.call("protocols/MCP/tools/call", {})["error"]["code"], acs.METHOD_NOT_FOUND)
+        self.assertRegex(out["result"]["chain_hash"], "^[0-9a-f]{64}$")  # 0.55.0: judged and chained
+        self.assertEqual(self.call("protocols/MCP/tools/call", {})["error"]["code"], acs.INVALID_PARAMS)  # 0.55.0: wrapped MCP tools/call is judged; a call with no name is invalid
+        self.assertEqual(self.call("protocols/A2A/message", {})["error"]["code"], acs.METHOD_NOT_FOUND)
         wrong = acs.request("steps/toolCallRequest", {"tool": {"name": "Bash"}, "arguments": {}}, session_id=SESSION, key_id="k1", secret=SECRET)
         wrong["params"]["acs_version"] = "1.0.0"
         acs.sign(wrong, self.key, "k1")

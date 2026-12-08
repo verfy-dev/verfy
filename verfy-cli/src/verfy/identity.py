@@ -128,7 +128,8 @@ def verify_agent_ledger(receipts: list[dict], cert: dict, owner_public: bytes, r
 # ---------------------------------------------------------------- hand-overs
 
 def delegate(parent: Key, *, to_public: bytes, to_agent: str, rules: list[dict] | None = None, tools: list[str] | None = None,
-             minutes: int = 60, parent_receipt: str | None = None, parent_delegation: dict | None = None) -> dict:
+             minutes: int = 60, parent_receipt: str | None = None, parent_delegation: dict | None = None,
+             scopes: list[str] | None = None) -> dict:
     """A signed hand-over from ``parent`` to the agent with ``to_public``. ``rules`` use the guard's rule format
     (limits.py); ``tools`` limits which actions it may take (``*`` patterns). A hand-over made under another one
     (``parent_delegation``) can only narrow it: its time ends no later, its tools are a subset, and its rules add to
@@ -149,16 +150,22 @@ def delegate(parent: Key, *, to_public: bytes, to_agent: str, rules: list[dict] 
             tools = [t for t in (tools or ptools) if any(_glob(p, t) for p in ptools)]
         if isinstance(parent_delegation.get("mandate"), dict):  # the task and its limits go down the chain, never wider
             task = dict(parent_delegation["mandate"])
+        pscopes = parent_delegation.get("scopes")
+        if pscopes is not None:  # 0.55.0: only scopes the parent covers, the parent's own when none are named
+            scopes = [s for s in (scopes if scopes is not None else pscopes) if any(scope_covers(p, s) for p in pscopes)]
+    if scopes is not None:
+        scopes = [check_scope(s) for s in scopes]
     return _sign({"v": DELEGATION, "id": "dlg_" + secrets.token_hex(8), "from_kid": parent.kid, "from_public": b64u(parent.public),
                   "to_agent": to_agent, "to_kid": key_id(to_public), "issued_at": _iso(start), "expires_at": _iso(end),
-                  "rules": chain_rules, **({"tools": tools} if tools is not None else {}), **({"mandate": task} if task else {}),
+                  "rules": chain_rules, **({"tools": tools} if tools is not None else {}), **({"scopes": scopes} if scopes is not None else {}),
+                  **({"mandate": task} if task else {}),
                   **({"parent_receipt": parent_receipt} if parent_receipt else {}),
                   **({"parent": digest(parent_delegation)} if parent_delegation is not None else {})}, parent)
 
 
 def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: float | None = None, currency: str = "",
             ask_over: float | None = None, deny_kinds: list[str] | None = None, tools: list[str] | None = None,
-            minutes: int = 480, merchants: list[str] | None = None) -> dict:
+            minutes: int = 480, merchants: list[str] | None = None, scopes: list[str] | None = None) -> dict:
     """A task mandate: the owner's own hand-over to one agent key, with the task, its budget and its limits as rules."""
     import math
     task = (task or "").strip()
@@ -196,7 +203,8 @@ def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: f
              **({"merchants": shops} if shops else {})}
     return _sign({"v": DELEGATION, "id": mid, "from_kid": owner.kid, "from_public": b64u(owner.public), "to_agent": to_agent,
                   "to_kid": key_id(to_public), "issued_at": _iso(start), "expires_at": _iso(start + timedelta(minutes=minutes)),
-                  "rules": rules, **({"tools": tools} if tools is not None else {}), "mandate": terms}, owner)
+                  "rules": rules, **({"tools": tools} if tools is not None else {}),
+                  **({"scopes": [check_scope(s) for s in scopes]} if scopes is not None else {}), "mandate": terms}, owner)
 
 
 MERCHANT_KEYS = ("merchant", "payee", "vendor", "recipient", "to")
@@ -250,6 +258,84 @@ def _glob(pat: str, name: str) -> bool:
     return name_match(pat, name)
 
 
+# ---------------------------------------------------------------- capabilities (0.55.0)
+#
+# A scope is ``CAPABILITY:RESOURCE``: ``fs.read:/home/me/project/**``, ``http:https://api.github.com/**``,
+# ``payments.send:*``, ``tool.search_*:*``. A hand-over or mandate with ``scopes`` lets its agent do only what one of
+# them covers. ``*`` matches within one part of a path, ``**`` across parts. A hand-over made under another may only
+# hold scopes its parent covers.
+
+CAPABILITIES = {"file_read": "fs.read", "file_write": "fs.write", "file_delete": "fs.delete", "network": "http", "browser": "browser",
+                "message": "message.send", "payment": "payments.send", "shell": "shell", "sql": "db.query"}
+RESOURCE_KEYS = ("path", "file_path", "url", "uri", "to", "recipient", "payee", "merchant", "table", "resource", "command", "query")
+
+
+def check_scope(scope: Any) -> str:
+    if not isinstance(scope, str) or ":" not in scope or len(scope) > 500:
+        raise ValueError(f"a scope is CAPABILITY:RESOURCE, such as fs.read:/home/me/project/** (got {scope!r})")
+    cap, _, res = scope.partition(":")
+    if not re.fullmatch(r"[a-z*][a-z0-9_.*-]*", cap) or not res:
+        raise ValueError(f"the capability in {scope!r} is lowercase words joined by dots, such as fs.read or payments.send")
+    return scope
+
+
+def _scope_rx(pattern: str, literal_wild: bool = False) -> "re.Pattern[str]":
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/\x01]*", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out, re.S)
+
+
+def _as_literal(pattern: str) -> str:
+    """A pattern written as text a parent's pattern must match: its ``**`` only by a ``**``."""
+    return pattern.replace("**", "")
+
+
+def scope_covers(parent: str, child: str) -> bool:
+    pc, _, pr = parent.partition(":")
+    cc, _, cr = child.partition(":")
+    return bool(_scope_rx(pc).fullmatch(_as_literal(cc)) and _scope_rx(pr).fullmatch(_as_literal(cr)))
+
+
+def capability_of(action: str, kind: str) -> str:
+    return CAPABILITIES.get(kind) or f"tool.{action}"
+
+
+def resource_of(args: Any) -> str | None:
+    if not isinstance(args, dict):
+        return None
+    for k in RESOURCE_KEYS:
+        v = args.get(k)
+        if isinstance(v, (str, int)) and str(v).strip():
+            r = str(v).strip().replace("\\", "/")
+            if k in ("path", "file_path") or re.match(r"^(?:/|~|\.{1,2}/|[A-Za-z]:/)", r):
+                import posixpath
+                head = re.match(r"^(?:[A-Za-z]:|~)", r)
+                rest = r[head.end():] if head else r
+                r = (head.group(0) if head else "") + posixpath.normpath(rest or "/")  # `/proj/../etc` is `/etc`
+            return r
+    return None
+
+
+def in_scope(delegation: dict, action: str, kind: str, args: Any) -> str | None:
+    """Why the action is outside the hand-over's scopes (None when one covers it, or it has none)."""
+    scopes = delegation.get("scopes")
+    if scopes is None:
+        return None
+    cap, res = capability_of(action, kind), resource_of(args)
+    for s in scopes:
+        sc, _, sr = str(s).partition(":")
+        if _scope_rx(sc).fullmatch(cap) and (_scope_rx(sr).fullmatch(res) if res is not None else sr in ("*", "**")):
+            return None
+    return (f"{cap} on {res or 'no named resource'} is outside the scopes of the hand-over {delegation.get('id')} "
+            f"({', '.join(map(str, scopes[:6]))})")
+
+
 def allows(delegation: dict, action: str, at: str | None = None) -> str | None:
     """Why ``action`` is outside the hand-over (None when it is inside)."""
     when = _time(at) if at else _now()
@@ -291,6 +377,8 @@ def verify_chain(delegations: list[dict], receipts_by_kid: dict[str, list[dict]]
                 problems.append(f"#{i}: lasts longer than the hand-over before it")
             if prev.get("tools") is not None and not all(any(_glob(p, t) for p in prev["tools"]) for t in d.get("tools") or ["*"]):
                 problems.append(f"#{i}: allows actions the hand-over before it did not")
+            if prev.get("scopes") is not None and not all(any(scope_covers(p, s) for p in prev["scopes"]) for s in (d.get("scopes") if d.get("scopes") is not None else ["**:**"])):
+                problems.append(f"#{i}: holds scopes the hand-over before it did not")
             if d.get("rules", [])[:len(prev.get("rules", []))] != prev.get("rules", []):
                 problems.append(f"#{i}: drops rules the hand-over before it set")
             pm, dm = prev.get("mandate"), d.get("mandate")
@@ -301,6 +389,8 @@ def verify_chain(delegations: list[dict], receipts_by_kid: dict[str, list[dict]]
                     problems.append(f"#{i}: has a larger budget than the mandate before it")
                 elif not set(pm.get("deny_kinds") or []) <= set(dm.get("deny_kinds") or []):
                     problems.append(f"#{i}: allows kinds of action the mandate before it did not")
+                elif pm.get("merchants") and not set(dm.get("merchants") or ["*"]) <= set(pm["merchants"]):
+                    problems.append(f"#{i}: pays merchants the mandate before it did not name")
         for r in (receipts_by_kid or {}).get(d.get("to_kid", ""), []):
             if r.get("delegation") != d.get("id") or (r.get("decision") or {}).get("verdict") == "deny"                     or (r.get("outcome") or {}).get("status") in ("blocked", "declined"):
                 continue  # a refusal is the hand-over working, not a breach of it

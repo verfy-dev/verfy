@@ -1,0 +1,36 @@
+# Every place a release is published says the same version: PyPI, the GitHub release, the installers and builds
+# (verfy-releases), the Action's v1 tag and verfy.dev (home page and changelog). Daily, and by hand at the end of each
+# release (the release script runs it once the site is deployed).
+# A difference fails the run; the release is not done until it is green.
+name: Release consistency
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version every place must say (default the one in verfy-cli/pyproject.toml)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Every place says the same version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Compare
+        env:
+          VERSION: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/release_consistency.py ${VERSION}

@@ -991,6 +991,11 @@ def cmd_bench(args) -> int:
         res = {"version": __version__, **asb.run(pol if args.policy else None, args.category)}
         print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + asb.report(res, missed=args.missed))
         return 0
+    if args.what == "speed":  # P50/P95/P99 of a decision on this computer (0.55.0)
+        from . import speed
+        res = {"version": __version__, **speed.run(hook=not getattr(args, "no_hook", False))}
+        print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + speed.report(res))
+        return 1 if res["over_target"] else 0
     if args.what == "trust":  # identity, mandates and messages between agents (0.54.0)
         from . import trustbench
         res = {"version": __version__, **trustbench.run()}
@@ -1373,7 +1378,11 @@ def cmd_acs(args) -> int:
             loopback = args.host == "localhost"
         if not loopback:
             print(f"[verfy] listening on {args.host}: anyone who can reach it and holds the key can ask for decisions. Plain HTTP; put TLS in front of it.", file=sys.stderr)
-        guardian = acs.Guardian(keys, ask_as=args.ask_as, version=__version__)
+        import functools
+
+        from . import hookenv
+        guardian = acs.Guardian(keys, ask_as=args.ask_as, version=__version__, home=cli.verfy_home(),
+                                record=functools.partial(hookenv._hook_record, agent=None), modify=not args.no_modify)
 
         def ready(httpd):
             host, port = httpd.server_address[:2]
@@ -1596,7 +1605,8 @@ def register(sub, pol) -> None:
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--url", default="http://127.0.0.1:8787/acs", help="try: the Guardian's address")
     p.add_argument("--tool", default="Bash", help="try: the tool name to send (default Bash)")
-    p.add_argument("--ask-as", choices=["ask", "deny"], default="ask", help="serve: answer ask, or deny for clients that cannot pause for a person")
+    p.add_argument("--ask-as", choices=["ask", "defer", "deny"], default="ask", help="serve: answer ask; defer (wait for a person, deny after 5 minutes) or deny for clients that cannot ask one")
+    p.add_argument("--no-modify", dest="no_modify", action="store_true", help="serve: for clients that cannot apply MODIFY: deny instead (modify_unsupported)")
     p.add_argument("--file", dest="acs_file", help="the key store (default ~/.verfy/acs.json)")
     p.add_argument("--key-id", help="init: the key_id label (default verfy-YYYY-MM)")
     p.add_argument("--force", action="store_true", help="init: replace an existing secret")
@@ -1662,9 +1672,10 @@ def register(sub, pol) -> None:
     p.set_defaults(fn=cmd_slo)
 
     p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks; `bench security` runs the Verfy Agent Security Benchmark")
-    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp", "trust"], help="trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
+    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp", "trust", "speed"], help="speed: P50/P95/P99 of a decision in-process, in a Recorder and as a hook process; trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
     p.add_argument("--category", help="with security: only this category, such as ASI01")
     p.add_argument("--missed", action="store_true", help="with security: list each attack that got through and each false alarm")
+    p.add_argument("--no-hook", dest="no_hook", action="store_true", help="with speed: skip timing the hook as its own process")
     p.add_argument("--policy")
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--hook", action="store_true", help="also time the whole hook as agents run it (a new process per call)")

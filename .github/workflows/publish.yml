@@ -112,6 +112,8 @@ jobs:
           (cd dist/npm && npm pack --pack-destination ..)
           rm -rf dist/npm
           ls -l dist
+      # what the release is made of (CycloneDX 1.6): no runtime dependencies, the optional extras, each file's hash
+      - run: python3 scripts/sbom.py dist > "dist/verfy-${TAG#cli-v}.cdx.json"
       - run: cd dist && sha256sum verfy-* > SHA256SUMS && cat SHA256SUMS
       - uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
         with:

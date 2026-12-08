@@ -10,7 +10,8 @@
   "process",
   "payment",
   "delegation",
-  "a2a"
+  "a2a",
+  "memory"
  ],
  "levels": [
   "prevent",
@@ -70,6 +71,11 @@
      "level": "none",
      "receipt": false,
      "how": "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"
     }
    }
   },
@@ -124,6 +130,11 @@
      "level": "none",
      "receipt": false,
      "how": "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"
     }
    }
   },
@@ -178,6 +189,11 @@
      "level": "none",
      "receipt": false,
      "how": "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"
     }
    }
   },
@@ -232,6 +248,11 @@
      "level": "none",
      "receipt": false,
      "how": "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"
     }
    }
   },
@@ -287,6 +308,11 @@
      "level": "none",
      "receipt": false,
      "how": "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"
     }
    }
   },
@@ -341,6 +367,11 @@
      "level": "none",
      "receipt": false,
      "how": "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "agent memory and retrieval are not reported to hooks; a memory or RAG server reached through MCP is checked as MCP calls, and its results are read for instructions"
     }
    }
   },
@@ -395,6 +426,70 @@
      "level": "record",
      "receipt": true,
      "how": "an A2A call made as an MCP tool is recorded and checked like any tool"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "a memory server's tool calls; their results are read for instructions and secrets"
+    }
+   }
+  },
+  {
+   "id": "acs",
+   "name": "Any framework with an OWASP ACS adapter (`verfy acs serve`)",
+   "group": "agent",
+   "how": "an ACS Guardian: every steps/* hook judged, chained and signed (0.55.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "toolCallRequest and its raw_command, through the same guard as the hooks"
+    },
+    "file": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "toolCallRequest arguments"
+    },
+    "network": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "toolCallRequest arguments, with data lineage: data read from a sensitive place may not be sent out"
+    },
+    "browser": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "browser tools as toolCallRequest"
+    },
+    "mcp": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "protocols/MCP/tools/call and toolCallRequest"
+    },
+    "process": {
+     "level": "none",
+     "receipt": false,
+     "how": "programs a tool starts are not reported by ACS; run the agent under `verfy run --watch`"
+    },
+    "payment": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "payment tools against the amount rules"
+    },
+    "delegation": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "subagentStart: refused while stopped; the child inherits the parent's marks"
+    },
+    "a2a": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "agentTrigger a2a_inbound marks the session; instructions in what comes in need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "memoryStore refuses instructions and secrets, and long-lived memory from a session that read instructions; knowledgeRetrieval and memoryContextRetrieval remove instructions (MODIFY)"
     }
    }
   },
@@ -454,6 +549,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -513,6 +614,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -572,6 +679,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -631,6 +744,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -690,6 +809,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -749,6 +874,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -808,6 +939,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -867,6 +1004,12 @@
      "level": "prevent",
      "receipt": true,
      "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
     }
    }
   },
@@ -918,6 +1061,11 @@
      "how": "not limited by this layer"
     },
     "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
      "level": "none",
      "receipt": false,
      "how": "not limited by this layer"
@@ -975,6 +1123,11 @@
      "level": "none",
      "receipt": false,
      "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
     }
    }
   },
@@ -1026,6 +1179,11 @@
      "how": "not limited by this layer"
     },
     "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
      "level": "none",
      "receipt": false,
      "how": "not limited by this layer"
@@ -1083,6 +1241,11 @@
      "level": "none",
      "receipt": false,
      "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
     }
    }
   },
@@ -1137,6 +1300,11 @@
      "level": "none",
      "receipt": false,
      "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
     }
    }
   },
@@ -1188,6 +1356,11 @@
      "how": "not limited by this layer"
     },
     "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
      "level": "none",
      "receipt": false,
      "how": "not limited by this layer"

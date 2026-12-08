@@ -191,7 +191,8 @@ def _fetch(url: str) -> bytes:
 
 def issue(owner: Key, agent: str, agent_public: bytes, *, owner_name: str | None = None, organization: str | None = None,
           model: str | None = None, framework: str | None = None, tools: list[str] | None = None, kinds: list[str] | None = None,
-          days: int = 90, attestations: list[dict] | None = None, cert_serial: str | None = None, domain: str | None = None) -> dict:
+          days: int = 90, attestations: list[dict] | None = None, cert_serial: str | None = None, domain: str | None = None,
+          parent: str | None = None, scopes: list[str] | None = None, runtime: dict | None = None) -> dict:
     """A passport for ``agent`` (whose key is ``agent_public``), signed by ``owner``."""
     if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= MAX_DAYS:
         raise ValueError(f"days must be from 1 to {MAX_DAYS}")
@@ -206,7 +207,18 @@ def issue(owner: Key, agent: str, agent_public: bytes, *, owner_name: str | None
         subject["model"] = model[:200]
     if framework:
         subject["framework"] = framework[:200]
-    caps = {**({"tools": sorted(set(tools))} if tools else {}), **({"kinds": sorted(set(kinds))} if kinds else {})}
+    if parent is not None:  # 0.55.0: the agent that started this one (its did:key), so a chain of agents can be followed
+        if not isinstance(parent, str) or not parent.startswith("did:key:z"):
+            raise ValueError("the parent is the did:key of the agent that started this one")
+        public_from_did(parent)
+        subject["parent"] = parent
+    if scopes:
+        from .identity import check_scope
+        scopes = sorted({check_scope(s) for s in scopes})
+    if runtime:
+        subject["runtime"] = {k: str(v)[:200] for k, v in runtime.items() if k in RUNTIME_KEYS}
+    caps = {**({"tools": sorted(set(tools))} if tools else {}), **({"kinds": sorted(set(kinds))} if kinds else {}),
+            **({"scopes": scopes} if scopes else {})}
     if caps:
         subject["capabilities"] = caps
     if attestations:
@@ -217,6 +229,24 @@ def issue(owner: Key, agent: str, agent_public: bytes, *, owner_name: str | None
           "issuer": did_key(owner.public), "validFrom": _iso(start), "validUntil": _iso(start + timedelta(days=days)),
           "credentialSubject": subject}
     return sign(vc, owner)
+
+
+RUNTIME_KEYS = ("os", "python", "verfy", "framework_version", "code_sha256", "host_kind", "attested_by")
+
+
+def runtime_facts(code: str | None = None) -> dict:
+    """What the issuing machine says about where the agent runs: its system, Python, Verfy and, given the agent's code
+    file, its SHA-256. Reported by the issuer and covered by its signature; not a hardware attestation (no TPM or
+    enclave quote), which ``attested_by`` says."""
+    import hashlib
+    import platform
+    import sys
+    from . import __version__
+    out = {"os": f"{platform.system()} {platform.release()}", "python": sys.version.split()[0], "verfy": __version__,
+           "attested_by": "issuer (self-reported, not hardware)"}
+    if code:
+        out["code_sha256"] = hashlib.sha256(Path(code).read_bytes()).hexdigest()
+    return out
 
 
 def _uuid4() -> str:
