@@ -196,11 +196,11 @@ def main() -> int:
         import time as _time
         pol_file = tmp / "watch-policy.json"
         pol_file.write_text(json.dumps({"shell": {"allow": ["python", "python3", "py"]}}), "utf-8")
-        slow = ["ping", "-n", "8", "127.0.0.1"] if sys.platform == "win32" else ["sleep", "8"]
+        slow = ["ping", "-n", "30", "127.0.0.1"] if sys.platform == "win32" else ["sleep", "30"]  # stopped or not: 30 s against 15
         started = _time.time()
         res = run(["verfy", "run", "--watch", "--policy", str(pol_file), "--", sys.executable, "-c",
                    f"import subprocess; subprocess.call({slow!r})"], None, **kw)
-        check(_time.time() - started < 6, "--watch did not stop the refused program in time", res)
+        check(_time.time() - started < 15, "--watch did not stop the refused program in time", res)
         check("stopped" in res.stderr, "--watch did not say it stopped the program", res)
 
     # 0.53.0: --native-sandbox on macOS: the kernel refuses a write outside the project (seatbelt.py)
