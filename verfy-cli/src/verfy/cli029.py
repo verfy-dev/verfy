@@ -1003,9 +1003,10 @@ def cmd_bench(args) -> int:
         return 1 if res["misses"] else 0
     if args.what == "dlp":  # the secrets red team (0.53.0)
         from . import dlpmutate
-        res = {"version": __version__, **dlpmutate.run(pol if args.policy else None)}
+        res = {"version": __version__, **dlpmutate.run(pol if args.policy else None),
+               "false_alarms": dlpmutate.false_alarms(pol if args.policy else None)}  # 0.58.0: both kinds of error
         print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + dlpmutate.report(res))
-        return 1 if res["misses"] else 0
+        return 1 if res["misses"] or res["false_alarms"]["alarms"] else 0
     if args.what == "mutate":  # the red team: the stopped attacks rewritten, run again (0.51.0)
         from . import mutate
         res = {"version": __version__, **mutate.run(pol if args.policy else None)}

@@ -233,4 +233,6 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **The threat model** ([SECURITY_MODEL.md](SECURITY_MODEL.md)) is Verfy's own; no outside party has reviewed it.
 - **`--exec-allow` on macOS** (0.57.0) names programs by path: a program reached through a path not named, or an interpreter named on purpose (`python`, `sh`), can run anything that interpreter runs. Name the fewest programs the command needs.
 - **`--max-processes` on Windows** (0.57.0) limits how many processes run at once in the job, not which; a command that needs helpers (a `.cmd` file runs `cmd.exe`, and a virtual environment's `python.exe` starts the real one) needs a higher number.
+- **Key rotation** (0.58.0) protects what comes after it: a copy of the old key taken before the rotation can still sign receipts that look like they were written before it; only receipts already uploaded to Verfy Cloud or time-stamped (`verfy timestamp`) prove when they existed. The key is still a file, not hardware.
+- **The DLP false-alarm figure** (0.58.0) is measured on Verfy's own corpus of harmless text; your traffic may differ, so run `verfy bench dlp` with your policy.
 

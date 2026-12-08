@@ -949,8 +949,138 @@
    }
   },
   {
+   "id": "google-adk",
+   "name": "Google Agent Development Kit",
+   "group": "framework",
+   "how": "plugin or agent callbacks (verfy.integrations.google_adk, 0.58.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "file": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "network": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "browser": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "mcp": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "process": {
+     "level": "none",
+     "receipt": false,
+     "how": "programs a tool function starts are not seen; run the agent under `verfy run --watch` for that"
+    },
+    "payment": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "amount rules, lifetime limits and task mandates with merchants, currency and a budget shared in Verfy Cloud"
+    },
+    "delegation": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "signed hand-overs (`Recorder.delegate`): the agent it hands work to may only do less (VFY-DLG-001)"
+    },
+    "a2a": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    }
+   }
+  },
+  {
+   "id": "pydantic-ai",
+   "name": "PydanticAI",
+   "group": "framework",
+   "how": "a toolset wrapping any toolset (verfy.integrations.pydantic_ai, 0.58.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "file": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "network": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "browser": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "mcp": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    },
+    "process": {
+     "level": "none",
+     "receipt": false,
+     "how": "programs a tool function starts are not seen; run the agent under `verfy run --watch` for that"
+    },
+    "payment": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "amount rules, lifetime limits and task mandates with merchants, currency and a budget shared in Verfy Cloud"
+    },
+    "delegation": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "signed hand-overs (`Recorder.delegate`): the agent it hands work to may only do less (VFY-DLG-001)"
+    },
+    "a2a": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "signed messages (`Recorder.send_to` / `receive`): sender, recipient, end and replay checked; instructions in the body need a person after"
+    },
+    "memory": {
+     "level": "prevent",
+     "receipt": true,
+     "scope": "tool",
+     "how": "when it is one of the agent's tools: the call and its arguments are checked before the function runs; what the function does inside is not seen"
+    }
+   }
+  },
+  {
    "id": "python",
-   "name": "Any Python agent (Google ADK, PydanticAI and others)",
+   "name": "Any other Python agent",
    "group": "framework",
    "how": "`@rec.track` on each tool function, or `rec.guard` before it",
    "tested_in_ci": true,

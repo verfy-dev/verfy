@@ -333,6 +333,36 @@ def cmd_update(args) -> int:
 
 
 def cmd_key(args) -> int:
+    action = getattr(args, "action", None) or "show"
+    if action in ("rotate", "verify-rotation"):  # 0.58.0 (keyrotate.py)
+        from . import keyrotate
+        if action == "rotate":
+            from .cli029 import _person
+            if not _person("verfy key rotate"):
+                return 1
+            try:
+                out = keyrotate.rotate(verfy_home(), args.reason or "", force=args.force)
+            except ValueError as e:
+                print(f"verfy key rotate: {e}", file=sys.stderr)
+                return 1
+            print(f"New signing key {out['new_kid']} (was {out['old_kid']}; the old secret is deleted).")
+            print(f"  statement, signed by both keys: {out['statement']}")
+            if out["old_ledger"]:
+                print(f"  the old ledger, closed and kept: {out['old_ledger']}")
+            print("Check it: verfy key verify-rotation STATEMENT --old-ledger OLD --new-ledger ~/.verfy/ledger.jsonl")
+            return 0
+        if not args.file:
+            print("verfy key verify-rotation STATEMENT [--old-ledger FILE] [--new-ledger FILE]", file=sys.stderr)
+            return 2
+        st = json.loads(Path(args.file).read_text("utf-8"))
+        problems = keyrotate.verify_rotation(st, Path(args.old_ledger) if args.old_ledger else None, Path(args.new_ledger) if args.new_ledger else None)
+        if problems:
+            for x in problems:
+                print(f"  - {x}")
+            print("NOT VERIFIED")
+            return 1
+        print(f"VERIFIED {st['old_kid']} handed over to {st['new_kid']} at {st['at']}" + (", ledgers tied" if args.old_ledger or args.new_ledger else ""))
+        return 0
     k = get_key(args.key)
     if args.json:
         print(json.dumps(k.to_json(False), indent=2))
@@ -2771,7 +2801,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--auto", choices=["on", "off"], help="turn automatic updates on or off")
     p.set_defaults(fn=cmd_update)
 
-    p = sub.add_parser("key", help="show the public signing key")
+    p = sub.add_parser("key", help="show the public signing key; rotate it (both keys sign the hand-over); check a rotation")
+    p.add_argument("action", nargs="?", choices=["show", "rotate", "verify-rotation"], default="show")
+    p.add_argument("file", nargs="?", help="verify-rotation: the rotation statement")
+    p.add_argument("--reason", help="rotate: why (kept in the statement)")
+    p.add_argument("--force", action="store_true", help="rotate: also on a machine enrolled in Verfy Cloud (enroll it again after)")
+    p.add_argument("--old-ledger", dest="old_ledger", help="verify-rotation: the ledger the old key closed")
+    p.add_argument("--new-ledger", dest="new_ledger", help="verify-rotation: the ledger the new key opened")
     p.add_argument("--key")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_key)
