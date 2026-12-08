@@ -1,0 +1,4 @@
+# The newer agent frameworks the adapters are tested against (CI job "Framework integrations: Google ADK and PydanticAI"),
+# kept apart from integrations.txt so their dependencies cannot clash with the others. Exact versions.
+google-adk==2.16.0
+pydantic-ai-slim==2.79.0
