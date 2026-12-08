@@ -1223,6 +1223,42 @@ def cmd_mission(args) -> int:
     return 0
 
 
+def cmd_k8s(args) -> int:
+    """``verfy k8s egress --agent NAME`` (0.56.0): the agent pod's egress rules from the policy (container.py)."""
+    from . import container
+    cli = _cli()
+    pol = cli.get_policy(args)
+    try:
+        print(container.egress(pol, args.agent, args.namespace), end="")
+    except ValueError as e:
+        print(f"verfy k8s: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_adapter(args) -> int:
+    """``verfy adapter check MODULE:FUNCTION`` (0.56.0): run the adapter conformance kit on your framework adapter."""
+    import importlib
+    from .integrations import conformance
+    if args.action != "check":
+        return 2
+    target = args.target or "verfy.integrations.conformance:reference"
+    mod, _, name = target.partition(":")
+    if not mod or not name:
+        print("verfy adapter check MODULE:FUNCTION (a function run(recorder, name, args, body), see verfy.integrations.conformance)", file=sys.stderr)
+        return 2
+    import os
+    sys.path.insert(0, os.getcwd())
+    try:
+        fn = getattr(importlib.import_module(mod), name)
+    except (ImportError, AttributeError) as e:
+        print(f"verfy adapter: cannot load {target}: {e}", file=sys.stderr)
+        return 2
+    res = conformance.check(fn)
+    print(json.dumps(res, indent=2) if args.json else conformance.report(res))
+    return 0 if res["ok"] else 1
+
+
 def cmd_coverage(args) -> int:
     from . import coverage
     if getattr(args, "matrix", False):  # 0.54.0: what Verfy sees and stops, per agent, framework and runtime
@@ -1580,6 +1616,19 @@ def register(sub, pol) -> None:
     p.add_argument("--scope", action="append", help="token: a scope word for the service that reads it (repeat for more)")
     p.add_argument("--aud", help="token: the service it is for; token-verify: the audience to require")
     p.set_defaults(fn=cmd_agent)
+
+    p = sub.add_parser("k8s", help="Kubernetes: an agent pod's egress rules (NetworkPolicy and CiliumNetworkPolicy) from the policy")
+    p.add_argument("action", choices=["egress"])
+    p.add_argument("--agent", required=True, help="the agent's name, matched by the pod label verfy.dev/agent")
+    p.add_argument("--namespace", default="default")
+    p.add_argument("--policy", help="a policy file to read instead of the one in force")
+    p.set_defaults(fn=cmd_k8s)
+
+    p = sub.add_parser("adapter", help="check a framework adapter keeps Verfy's contract (the conformance kit)")
+    p.add_argument("action", choices=["check"])
+    p.add_argument("target", nargs="?", help="MODULE:FUNCTION, a function run(recorder, name, args, body) (default: the reference adapter)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_adapter)
 
     p = sub.add_parser("coverage", help="tool calls Claude Code made on this computer that Verfy never saw (a hook that was off)")
     p.add_argument("--days", type=int, default=7)

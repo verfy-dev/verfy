@@ -1850,6 +1850,19 @@ def _run_polled(args) -> int:
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if getattr(args, "container", None):  # 0.56.0: a throwaway container (container.py)
+        from . import container
+        if args.sandbox or args.landlock or getattr(args, "native_sandbox", False) or getattr(args, "watch", False) or args.agent:
+            raise SystemExit("verfy run: --container goes alone (with --container-network and --allow-write)")
+        try:
+            if args.print:
+                print(" ".join(container.command(args.container, args.cmd, str(Path.cwd()), network=args.container_network,
+                                                 extra_write=args.allow_write, exe=container.runtime() or "docker")))
+                return 0
+            return container.run(args.container, args.cmd, str(Path.cwd()), network=args.container_network, extra_write=args.allow_write)
+        except (OSError, ValueError) as e:
+            print(f"verfy run: {e}", file=sys.stderr)
+            return 3
     if getattr(args, "native_sandbox", False):
         if args.sandbox or args.landlock:
             raise SystemExit("verfy run: --native-sandbox is the operating system's own limits; use it without --sandbox or --landlock")
@@ -3086,6 +3099,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "integrity in a job object, may write only in this folder, its temporary folder and --allow-write paths, cannot read "
                         "the credential folders, and cannot change verfy.lock, the policy, .mcp.json, the agents' folders or git hooks")
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")
+    p.add_argument("--container", metavar="IMAGE", help="run it in a throwaway Docker or Podman container: no network, read-only root, no capabilities, this folder at /work the only place it writes")
+    p.add_argument("--container-network", dest="container_network", choices=["none", "bridge"], default="none", help="with --container: none (default) or bridge")
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a host it may reach, on top of network.allow in your policy (repeat for more)")
     p.add_argument("--allow-env", action="append", default=[], metavar="NAME", help="an environment variable it may read, on top of PATH, HOME and the other basics (repeat for more)")
     p.add_argument("--allow-write", action="append", default=[], metavar="PATH", help="a path it may write to, on top of this folder (repeat for more)")

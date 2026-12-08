@@ -107,6 +107,10 @@ rows = [
         "file": cell(P, "writes outside the project and a temporary folder refused by Windows"), "network": cell(P, "with --proxy: through the proxy, host by host")}),
     runtime("sandbox-macos", "`verfy run --native-sandbox` on macOS", "Seatbelt (0.53.0)", {
         "file": cell(P, "writes outside the project and the temporary folders refused by the kernel")}),
+    runtime("container", "`verfy run --container`", "a throwaway Docker or Podman container (0.56.0)", {
+        "file": cell(P, "the root file system is read-only; the project at /work is the only place it writes"),
+        "network": cell(P, "no network at all (--network none) unless --container-network bridge"),
+        "process": cell(N, "programs are not checked one by one; all of them stay inside the container, with no capabilities")}),
     runtime("proxy", "`verfy run --proxy`", "an HTTP(S) proxy that checks each host and port", {
         "network": cell(P, "host and port of every connection; HTTPS passes as a tunnel, so paths and bodies are not read")}),
 ]

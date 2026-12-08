@@ -2140,6 +2140,40 @@ def _phones(text: str, p: dict) -> set[str]:
     return out
 
 
+_B64_SHORT = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,23}={0,2}(?![A-Za-z0-9+/_=-])")
+_HEX_SHORT = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,15}(?![0-9A-Fa-f])")
+_CODES_SHORT = re.compile(r"(?<![\d.])(?:\d{2,3}\s*,\s*){7,14}\d{2,3}(?![\d.])")
+_DASHED_NUMBER = re.compile(r"(?<![0-9-])[0-9][0-9-]{8,22}[0-9](?![0-9-])")
+
+
+def short_layers(text: str) -> list[tuple[str, str]]:
+    """Short hidden runs ``decoded_layers`` leaves alone (it reads 24 characters and up, to stay quiet): what a social
+    security number or an account number takes once encoded. Used for personal data only (0.56.0)."""
+    out: list[tuple[str, str]] = []
+    if not isinstance(text, str) or len(text) > 65536:
+        return out
+    for m in list(_B64_SHORT.finditer(text))[:20]:
+        raw = _b64_bytes(m.group(0))
+        plain = _readable(raw) if raw else None
+        if plain and plain != m.group(0):
+            out.append(("base64", plain))
+    for m in list(_HEX_SHORT.finditer(text))[:20]:
+        plain = _readable(bytes.fromhex(m.group(0)))
+        if plain:
+            out.append(("hex", plain))
+    for m in list(_CODES_SHORT.finditer(text))[:5]:
+        codes = [int(x) for x in re.findall(r"\d+", m.group(0))]
+        if all(32 <= c <= 126 for c in codes):
+            out.append(("character codes", "".join(chr(c) for c in codes)))
+    if len(text) < 20 and re.search(r"\s", text):  # a short value cut by spaces or newlines (decoded_layers does 20 and up)
+        out.append(("spaced", re.sub(r"\s+", "", text)))
+    for m in list(_DASHED_NUMBER.finditer(text))[:20]:  # 512--47-8-830: the digits, written as a social security number
+        digits = m.group(0).replace("-", "")
+        if m.group(0).count("-") >= 2 and len(digits) == 9:
+            out.append(("dashes", f"{digits[:3]}-{digits[3:5]}-{digits[5:]}"))
+    return out
+
+
 def _check_dlp(args: dict, pol: dict) -> list[dict]:
     """Personal data leaving this computer: card numbers, IBANs, US social security numbers, a passport's
     machine-readable zone, many email addresses or phone numbers at once (a customer list), and what the policy names
@@ -2150,32 +2184,72 @@ def _check_dlp(args: dict, pol: dict) -> list[dict]:
     out: list[dict] = []
     emails: set[str] = set()
     phones: set[str] = set()
-    for path_, text in flatten_strings(args):
-        where = path_ or "arguments"
-        if personal in ("ask", "deny"):
-            for m in rx(p["card"], "").finditer(text):
-                digits = re.sub(r"[ -]", "", m.group(0))
-                if 13 <= len(digits) <= 19 and len(set(digits)) > 1 and _luhn(digits):
-                    out.append(_f("VFY-DLP-001", personal, f"Would send a payment card number out of this computer (in `{where}`)."))
-                    break
-            if any(_iban_ok(m.group(0)) for m in rx(p["iban"], "").finditer(text)):
+    # Each form of the text gets the checks it can carry without false alarms (0.56.0, dlpmutate.py found them):
+    # "all" the original strings; "ids" numbers with a check digit or a fixed shape (card, IBAN, SSN, passport MRZ);
+    # "lists" email addresses and phone numbers, counted once; "checked" only IBAN and MRZ, whose check digits keep a
+    # reversed or rot13 text from matching by chance; "ssn" a social security number written with odd dashes.
+    plain = [(path_ or "arguments", text) for path_, text in flatten_strings(args)]
+    forms: list[tuple[str, str, str]] = [(w, t, "all") for w, t in plain]
+    if len(plain) >= 2:  # a number cut in two and sent as two arguments
+        forms += [("the arguments joined", "".join(t for _, t in plain), "ids"), ("the arguments joined", " ".join(t for _, t in plain), "ids")]
+        forms += [(f"{x[0]} + {y[0]}", x[1] + y[1], "ids") for x, y in zip(plain, plain[1:])][:20]
+    decoding = ("base64", "base64 twice", "hex", "URL", "escaped", "character codes")
+    for where_, text in plain:  # hidden the ways secrets are hidden
+        if len(text) < 8:
+            continue
+        layers = decoded_layers(text) + short_layers(text)
+        for how, t in layers:
+            role = ("decoded" if how in decoding else "ssn" if how == "dashes" else "checked" if how in ("reversed", "rot13")
+                    else "spaced" if how in ("spaced", "dashed") else "ids")
+            forms.append((f"{where_}, {how}", t, role))
+            if how != "dashes":
+                forms += [(f"{where_}, {how} then {h2}", t2, "decoded" if h2 in decoding else "spaced") for h2, t2 in short_layers(t) if h2 != "dashes"][:10]
+    # a squashed, reversed or rot13 text is counted on its own, not added to the others: taking spaces out joins
+    # neighbouring addresses into new ones, and a list read both ways would count twice
+    alone_mail = alone_phone = 0
+    if personal in ("ask", "deny"):
+        for where, text, role in forms:
+            ids, lists = role in ("all", "ids", "decoded", "spaced"), role in ("all", "decoded")
+            if ids:
+                for m in rx(p["card"], "").finditer(text):
+                    digits = re.sub(r"[ -]", "", m.group(0))
+                    if 13 <= len(digits) <= 19 and len(set(digits)) > 1 and _luhn(digits):
+                        out.append(_f("VFY-DLP-001", personal, f"Would send a payment card number out of this computer (in `{where}`)."))
+                        break
+            if (ids or role == "checked") and any(_iban_ok(m.group(0)) for m in rx(p["iban"], "").finditer(text)):
                 out.append(_f("VFY-DLP-002", personal, f"Would send a bank account number (IBAN) out of this computer (in `{where}`)."))
-            if rx(p["ssn"], "").search(text):
+            if (ids or role == "ssn") and rx(p["ssn"], "").search(text):
                 out.append(_f("VFY-DLP-003", personal, f"Would send what looks like a US social security number (in `{where}`)."))
-            if any(_mrz_ok(m.group(0)) for m in rx(p["mrz"], "").finditer(text)):
+            if (ids or role == "checked") and any(_mrz_ok(m.group(0)) for m in rx(p["mrz"], "").finditer(text)):
                 out.append(_f("VFY-DLP-007", personal, f"Would send a passport's machine-readable zone (document number, birth date) out of this computer (in `{where}`)."))
-            emails.update(m.group(0).lower() for m in rx(p["email"], "").finditer(text))
-            phones.update(_phones(text, p))
+            if lists:
+                emails.update(m.group(0).lower() for m in rx(p["email"], "").finditer(text))
+                phones.update(_phones(text, p))
+            elif role in ("spaced", "checked"):
+                alone_mail = max(alone_mail, len({m.group(0).lower() for m in rx(p["email"], "").finditer(text)}))
+                alone_phone = max(alone_phone, len(_phones(text, p)))
+    for where, text, role in forms:
+        if role != "all":
+            continue
         for i, spec in enumerate(cfg.get("patterns") or []):
             if isinstance(spec, dict) and isinstance(spec.get("pattern"), str) and rx(spec["pattern"], spec.get("flags", "")).search(text):
                 then = spec.get("then", "ask") if spec.get("then") in ("ask", "deny") else "ask"
                 what = str(spec.get("label") or f"data your policy protects (dlp.patterns[{i}])")[:80]
                 out.append(_f("VFY-DLP-005", then, f"Would send {what} out of this computer (in `{where}`)."))
+    said: set[str] = set()
+    kept = []
+    for f in out:  # one finding per rule (per protected pattern for VFY-DLP-005), the first form that showed it
+        key = f["rule"] + (re.sub(r" \(in `.*`\)\.$", "", f["message"]) if f["rule"] == "VFY-DLP-005" else "")
+        if key not in said:
+            said.add(key)
+            kept.append(f)
+    out = kept
     bulk = cfg.get("bulk", 5)
-    if personal in ("ask", "deny") and isinstance(bulk, int) and not isinstance(bulk, bool) and bulk > 0 and len(emails) >= bulk:
-        out.append(_f("VFY-DLP-004", personal, f"Would send {len(emails)} email addresses out of this computer at once."))
-    if personal in ("ask", "deny") and isinstance(bulk, int) and not isinstance(bulk, bool) and bulk > 0 and len(phones) >= bulk:
-        out.append(_f("VFY-DLP-006", personal, f"Would send {len(phones)} phone numbers out of this computer at once."))
+    n_mail, n_phone = max(len(emails), alone_mail), max(len(phones), alone_phone)
+    if personal in ("ask", "deny") and isinstance(bulk, int) and not isinstance(bulk, bool) and bulk > 0 and n_mail >= bulk:
+        out.append(_f("VFY-DLP-004", personal, f"Would send {n_mail} email addresses out of this computer at once."))
+    if personal in ("ask", "deny") and isinstance(bulk, int) and not isinstance(bulk, bool) and bulk > 0 and n_phone >= bulk:
+        out.append(_f("VFY-DLP-006", personal, f"Would send {n_phone} phone numbers out of this computer at once."))
     return out
 
 

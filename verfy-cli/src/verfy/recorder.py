@@ -250,7 +250,8 @@ class Recorder:
                  include_args: bool = False, upload: str = "auto", on_error: str = "log", rules: list | None = None,
                  policy_rules: bool = True, on_ask: str | Callable[[dict], Any] = "deny", approval_timeout: int = 120,
                  field_hashes: bool = False, key: str | os.PathLike | None = None, delegation: dict | None = None,
-                 policy: bool | dict | str | os.PathLike | None = None, budget: str = "local", mandate_root: dict | None = None):
+                 policy: bool | dict | str | os.PathLike | None = None, budget: str = "local", mandate_root: dict | None = None,
+                 offline_grace: int = 0):
         self.agent = _text("agent", agent if agent is not None else os.environ.get("VERFY_AGENT") or "agent", required=True)
         self.session = _text("session", session if session is not None else "sess_" + secrets.token_hex(8), required=True)
         if upload not in UPLOAD_MODES:
@@ -288,6 +289,10 @@ class Recorder:
         if budget not in ("local", "cloud"):
             raise RecordError("budget must be 'local' or 'cloud'")
         self.budget = budget
+        if not isinstance(offline_grace, int) or isinstance(offline_grace, bool) or not 0 <= offline_grace <= 3600:
+            raise RecordError("offline_grace is a number of seconds from 0 to 3600")
+        self.offline_grace = offline_grace  # 0.56.0: how long Verfy Cloud's last "in force" holds while it cannot be asked
+        self._cloud_ok_at: float | None = None
         self.instructions: str | None = None  # what brought text written as instructions into this recorder's work
         self.on_ask = on_ask
         self.approval_timeout = approval_timeout
@@ -506,7 +511,11 @@ class Recorder:
         try:
             gone = teamlib.mandate_status(self.home, ids)
             why = f"the mandate {gone[0]} was revoked by its owner (Verfy Cloud)" if gone else None
-        except Exception as e:  # noqa: BLE001 - fails closed
+            if not gone:
+                self._cloud_ok_at = now
+        except Exception as e:  # noqa: BLE001 - fails closed, unless a recent answer may stand in (offline_grace)
+            if self.offline_grace and self._cloud_ok_at is not None and now - self._cloud_ok_at <= self.offline_grace:
+                return None  # not cached: Verfy Cloud is asked again at the next action
             why = f"Verfy Cloud could not say whether the mandate is still in force ({type(e).__name__}), so nothing runs under it"
         self._revoked_cache = (now, why)
         return why

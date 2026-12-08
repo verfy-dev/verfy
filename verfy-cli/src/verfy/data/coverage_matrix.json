@@ -1309,6 +1309,65 @@
    }
   },
   {
+   "id": "container",
+   "name": "`verfy run --container`",
+   "group": "runtime",
+   "how": "a throwaway Docker or Podman container (0.56.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "file": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "the root file system is read-only; the project at /work is the only place it writes"
+    },
+    "network": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "no network at all (--network none) unless --container-network bridge"
+    },
+    "browser": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "mcp": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "process": {
+     "level": "none",
+     "receipt": false,
+     "how": "programs are not checked one by one; all of them stay inside the container, with no capabilities"
+    },
+    "payment": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "delegation": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    }
+   }
+  },
+  {
    "id": "proxy",
    "name": "`verfy run --proxy`",
    "group": "runtime",
