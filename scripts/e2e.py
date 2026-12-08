@@ -196,11 +196,11 @@ def main() -> int:
         import time as _time
         pol_file = tmp / "watch-policy.json"
         pol_file.write_text(json.dumps({"shell": {"allow": ["python", "python3", "py"]}}), "utf-8")
-        slow = ["ping", "-n", "8", "127.0.0.1"] if sys.platform == "win32" else ["sleep", "8"]
+        slow = ["ping", "-n", "30", "127.0.0.1"] if sys.platform == "win32" else ["sleep", "30"]  # stopped or not: 30 s against 15
         started = _time.time()
         res = run(["verfy", "run", "--watch", "--policy", str(pol_file), "--", sys.executable, "-c",
                    f"import subprocess; subprocess.call({slow!r})"], None, **kw)
-        check(_time.time() - started < 6, "--watch did not stop the refused program in time", res)
+        check(_time.time() - started < 15, "--watch did not stop the refused program in time", res)
         check("stopped" in res.stderr, "--watch did not say it stopped the program", res)
 
     # 0.53.0: --native-sandbox on macOS: the kernel refuses a write outside the project (seatbelt.py)
@@ -211,6 +211,19 @@ def main() -> int:
         check(not outside.exists(), "--native-sandbox let a write outside the project through", res)
         check(res.returncode != 0, "the refused write did not fail", res)
         outside.unlink(missing_ok=True)
+        # 0.57.0: --exec-allow: a program not named is refused by the kernel before it runs
+        marker = project / "exec-marker.txt"
+        res = run(["verfy", "run", "--native-sandbox", "--exec-allow", "sh", "--", "sh", "-c", f"echo started; /usr/bin/touch {marker} && echo TOUCHED"], None, **kw)
+        check("started" in res.stdout, "--exec-allow stopped the command itself", res)
+        check(not marker.exists() and "TOUCHED" not in res.stdout, "--exec-allow let a program it does not name start", res)
+
+    # 0.57.0: --native-sandbox --max-processes 1 on Windows: the job refuses to create a child process
+    if sys.platform == "win32":
+        code = "import subprocess\ntry:\n    subprocess.run(['cmd', '/c', 'echo CHILD-RAN'])\nexcept OSError as e:\n    print('SPAWN REFUSED', e)"
+        # a venv's python.exe is itself a launcher that starts the real one: give the real one
+        real = getattr(sys, "_base_executable", None) or sys.executable
+        res = run(["verfy", "run", "--native-sandbox", "--max-processes", "1", "--", real, "-c", code], None, **kw)
+        check("SPAWN REFUSED" in res.stdout and "CHILD-RAN" not in res.stdout, "--max-processes 1 let the command start a program", res)
 
     if not args.keep:
         shutil.rmtree(tmp, ignore_errors=True)

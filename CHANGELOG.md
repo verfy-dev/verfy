@@ -2,6 +2,15 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.57.0 (2026-12-08)
+
+The operating system refuses program starts on macOS and Windows too, and the coverage table is checked against the code.
+
+- **macOS: `verfy run --native-sandbox --exec-allow PROGRAM`.** Seatbelt's `process-exec` rule: the kernel refuses to start any program but the command and the ones named, before it runs, at any depth. Until now macOS could only see a program after it started (`--watch`, every 50 ms). Checked on a real Mac in CI: the command runs, a program it does not name does not start.
+- **Windows: `verfy run --native-sandbox --max-processes N`.** The job object's active-process limit: Windows refuses to create a process beyond N, so `--max-processes 1` lets the command run and start nothing; checked on Windows in CI and by hand (`WinError 1816` for the refused start). It limits how many programs, not which: Windows has no per-program rule without an administrator (AppLocker, WDAC) or a signed driver. `--container --max-processes N` sets the container's process limit.
+- **The coverage table is tested against the code.** For each coding agent's hook, every cell the table marks as stopped before it happens (shell, files, network, MCP) is checked with that agent's own hook payload: 19 cells, each refused or asked about. A runtime that only watches may never be marked as preventing.
+- The security model and the coverage table say what changed: macOS and Windows runtimes now prevent program starts with these flags.
+
 ## 0.56.0 (2026-12-08)
 
 Personal data however it is hidden, a conformance kit every framework adapter passes, containers and Kubernetes, and a written threat model.

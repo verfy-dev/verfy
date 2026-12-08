@@ -1806,7 +1806,7 @@ def _run_windows_native(args) -> int:
             record = functools.partial(_hook_record, policy=pol, agent=name)
             return egress.run_command(args.cmd, pol, windows=True, allow_write=args.allow_write, on_ask=args.on_ask, record=record,
                                       agent=name, state=verfy_home())
-        return winsandbox.run(args.cmd, Path.cwd(), verfy_home(), args.allow_write, policy=pol)
+        return winsandbox.run(args.cmd, Path.cwd(), verfy_home(), args.allow_write, policy=pol, max_processes=args.max_processes)
     except OSError as e:
         print(f"verfy run: {e.strerror if isinstance(e, winsandbox.SandboxError) and e.strerror else e}", file=sys.stderr)
         return 3
@@ -1857,9 +1857,10 @@ def cmd_run(args) -> int:
         try:
             if args.print:
                 print(" ".join(container.command(args.container, args.cmd, str(Path.cwd()), network=args.container_network,
-                                                 extra_write=args.allow_write, exe=container.runtime() or "docker")))
+                                                 extra_write=args.allow_write, exe=container.runtime() or "docker", max_processes=args.max_processes)))
                 return 0
-            return container.run(args.container, args.cmd, str(Path.cwd()), network=args.container_network, extra_write=args.allow_write)
+            return container.run(args.container, args.cmd, str(Path.cwd()), network=args.container_network, extra_write=args.allow_write,
+                                 max_processes=args.max_processes)
         except (OSError, ValueError) as e:
             print(f"verfy run: {e}", file=sys.stderr)
             return 3
@@ -1872,11 +1873,12 @@ def cmd_run(args) -> int:
             from . import seatbelt
             if args.agent or getattr(args, "proxy", False) or getattr(args, "watch", False):
                 raise SystemExit("verfy run: on macOS --native-sandbox goes alone (with --allow-write)")
+            ex = args.exec_allow if args.exec_allow else None
             if args.print:
-                print(seatbelt.profile(str(Path.cwd()), args.allow_write), end="")
+                print(seatbelt.profile(str(Path.cwd()), args.allow_write, seatbelt.exec_paths([args.cmd[0], *ex]) if ex else None), end="")
                 return 0
             try:
-                return seatbelt.run(args.cmd, str(Path.cwd()), args.allow_write)
+                return seatbelt.run(args.cmd, str(Path.cwd()), args.allow_write, ex)
             except OSError as e:
                 print(f"verfy run: {e}", file=sys.stderr)
                 return 3
@@ -3101,6 +3103,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")
     p.add_argument("--container", metavar="IMAGE", help="run it in a throwaway Docker or Podman container: no network, read-only root, no capabilities, this folder at /work the only place it writes")
     p.add_argument("--container-network", dest="container_network", choices=["none", "bridge"], default="none", help="with --container: none (default) or bridge")
+    p.add_argument("--exec-allow", dest="exec_allow", action="append", default=[], metavar="PROGRAM",
+                   help="with --native-sandbox on macOS: a program it may start besides the command itself (repeat); any other is refused before it runs")
+    p.add_argument("--max-processes", dest="max_processes", type=int, metavar="N",
+                   help="with --native-sandbox on Windows or --container: at most N processes at once; 1 lets the command start no other program (refused before it runs)")
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST", help="a host it may reach, on top of network.allow in your policy (repeat for more)")
     p.add_argument("--allow-env", action="append", default=[], metavar="NAME", help="an environment variable it may read, on top of PATH, HOME and the other basics (repeat for more)")
     p.add_argument("--allow-write", action="append", default=[], metavar="PATH", help="a path it may write to, on top of this folder (repeat for more)")

@@ -104,13 +104,16 @@ rows = [
         "file": cell(P, "writes outside the project refused by the kernel"), "network": cell(P, "TCP only to Verfy's proxy, which checks each host; UDP and raw sockets closed"),
         "process": cell(P, "with --watch")}, ),
     runtime("sandbox-windows", "`verfy run --native-sandbox` on Windows", "low integrity in a job object (0.44.0)", {
-        "file": cell(P, "writes outside the project and a temporary folder refused by Windows"), "network": cell(P, "with --proxy: through the proxy, host by host")}),
+        "file": cell(P, "writes outside the project and a temporary folder refused by Windows"), "network": cell(P, "with --proxy: through the proxy, host by host"),
+        "process": cell(P, "with --max-processes N (0.57.0): Windows refuses to create more than N processes; 1 lets the command start no program. It limits how many, not which")}),
     runtime("sandbox-macos", "`verfy run --native-sandbox` on macOS", "Seatbelt (0.53.0)", {
-        "file": cell(P, "writes outside the project and the temporary folders refused by the kernel")}),
+        "file": cell(P, "writes outside the project and the temporary folders refused by the kernel"),
+        "shell": cell(P, "with --exec-allow (0.57.0): only the command and the programs named may start, at any depth"),
+        "process": cell(P, "with --exec-allow (0.57.0): the kernel refuses to start any other program, before it runs")}),
     runtime("container", "`verfy run --container`", "a throwaway Docker or Podman container (0.56.0)", {
         "file": cell(P, "the root file system is read-only; the project at /work is the only place it writes"),
         "network": cell(P, "no network at all (--network none) unless --container-network bridge"),
-        "process": cell(N, "programs are not checked one by one; all of them stay inside the container, with no capabilities")}),
+        "process": cell(N, "programs are not checked one by one; all of them stay inside the container, with no capabilities; --max-processes caps how many")}),
     runtime("proxy", "`verfy run --proxy`", "an HTTP(S) proxy that checks each host and port", {
         "network": cell(P, "host and port of every connection; HTTPS passes as a tunnel, so paths and bodies are not read")}),
 ]

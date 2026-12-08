@@ -33,12 +33,17 @@ def runtime() -> str | None:
 
 
 def command(image: str, cmd: list[str], workspace: str, *, network: str = "none", extra_write: list[str] | None = None,
-            exe: str = "docker", env: dict[str, str] | None = None) -> list[str]:
+            exe: str = "docker", env: dict[str, str] | None = None, max_processes: int | None = None) -> list[str]:
     if network not in ("none", "bridge"):
         raise ValueError("--container-network is none or bridge")
     if not image or image.startswith("-"):
         raise ValueError("the image is a name such as python:3.13-slim")
-    out = [exe, "run", *FLAGS, "--network", network, "-v", f"{Path(workspace).resolve()}:/work:rw"]
+    flags = list(FLAGS)
+    if max_processes is not None:
+        if not 1 <= max_processes <= 100000:
+            raise ValueError("--max-processes is from 1 to 100000")
+        flags[flags.index("--pids-limit") + 1] = str(max_processes)
+    out = [exe, "run", *flags, "--network", network, "-v", f"{Path(workspace).resolve()}:/work:rw"]
     for i, p in enumerate(extra_write or []):
         out += ["-v", f"{Path(p).resolve()}:/mnt/write{i}:rw"]
     if hasattr(os, "getuid"):
@@ -48,11 +53,12 @@ def command(image: str, cmd: list[str], workspace: str, *, network: str = "none"
     return [*out, image, *cmd]
 
 
-def run(image: str, cmd: list[str], workspace: str, *, network: str = "none", extra_write: list[str] | None = None) -> int:
+def run(image: str, cmd: list[str], workspace: str, *, network: str = "none", extra_write: list[str] | None = None,
+        max_processes: int | None = None) -> int:
     exe = runtime()
     if exe is None:
         raise OSError("neither docker nor podman is on PATH")
-    return subprocess.call(command(image, cmd, workspace, network=network, extra_write=extra_write, exe=exe))  # noqa: S603
+    return subprocess.call(command(image, cmd, workspace, network=network, extra_write=extra_write, exe=exe, max_processes=max_processes))  # noqa: S603
 
 
 # ---------------------------------------------------------------- Kubernetes

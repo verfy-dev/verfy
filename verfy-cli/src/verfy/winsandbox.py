@@ -43,6 +43,7 @@ TOKEN_QUERY, TOKEN_ADJUST_DEFAULT, TOKEN_INTEGRITY_LEVEL, SE_GROUP_INTEGRITY = 0
 CREATE_SUSPENDED = 0x4
 JOB_EXTENDED_LIMITS, JOB_UI_LIMITS = 9, 4
 KILL_ON_JOB_CLOSE, DIE_ON_UNHANDLED_EXCEPTION = 0x2000, 0x400
+ACTIVE_PROCESS = 0x8  # JOB_OBJECT_LIMIT_ACTIVE_PROCESS (0.57.0)
 # no other programs' windows, clipboard, desktop, display or system settings, global atoms, or logging off
 UI_LIMITS = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80
 # Windows places of the credentials sandbox.CREDENTIALS names for Linux and macOS
@@ -148,9 +149,10 @@ def _lower(process_handle: int) -> None:
         k32.CloseHandle(token)
 
 
-def _job() -> int:
+def _job(active: int | None = None) -> int:
     """A job that stops every process in it when its handle closes, lets none leave, and keeps them off the user's
-    windows and clipboard."""
+    windows and clipboard. With ``active``, Windows refuses to create a process in it beyond that many at once
+    (0.57.0): a program the command tries to start fails to start, before it runs."""
     _, k32, _ = _api()
     from ctypes import wintypes as W
 
@@ -171,6 +173,9 @@ def _job() -> int:
         raise SandboxError(ctypes.get_last_error(), "cannot create a job object")
     limits = Extended()
     limits.Basic.LimitFlags = KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION
+    if active is not None:
+        limits.Basic.LimitFlags |= ACTIVE_PROCESS
+        limits.Basic.ActiveProcessLimit = active
     ui = W.DWORD(UI_LIMITS)
     if not k32.SetInformationJobObject(job, JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)) or \
             not k32.SetInformationJobObject(job, JOB_UI_LIMITS, ctypes.byref(ui), ctypes.sizeof(ui)):
@@ -305,7 +310,7 @@ def recover(home: Path) -> list[str]:
 
 
 def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[str] = (), env: dict | None = None,
-        policy: dict | None = None, home: Path | None = None, out=None) -> int:
+        policy: dict | None = None, home: Path | None = None, out=None, max_processes: int | None = None) -> int:
     """Run ``command`` at low integrity in a job; its exit code. ``state`` is Verfy's folder, where the journal goes, and
     ``home`` the user's. Raises SandboxError rather than run the command without the sandbox."""
     import sys
@@ -360,7 +365,8 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
             mark(root, LOW)
         env = dict(env if env is not None else os.environ)
         env.update({"TEMP": str(temp), "TMP": str(temp), "VERFY_SANDBOX": "windows-low"})
-        job = _job()
+        # the launcher counts as one: --max-processes 1 lets the command run and start nothing
+        job = _job(None if max_processes is None else max_processes + 1)
         _, k32, ntdll = _api()
         # A launcher is created suspended and its token lowered before it runs; the command it then starts is created
         # with that low token, so its own process and thread objects are low too, which .NET programs such as
@@ -409,7 +415,12 @@ def _self() -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable]
     here = str(Path(__file__).resolve().parent.parent)
-    return [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {here!r}); from verfy.entry import main; sys.exit(main())"]
+    # a virtual environment's python.exe only starts the real one, which would take a second place in the job
+    # (--max-processes, 0.57.0); Verfy needs nothing from the environment but its own folder, given here
+    exe = getattr(sys, "_base_executable", None) or sys.executable
+    if not Path(exe).exists():
+        exe = sys.executable
+    return [exe, "-I", "-c", f"import sys; sys.path.insert(0, {here!r}); from verfy.entry import main; sys.exit(main())"]
 
 
 def launch(command: list[str]) -> int:

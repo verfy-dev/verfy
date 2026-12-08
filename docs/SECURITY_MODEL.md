@@ -56,14 +56,15 @@ HMAC signature proves who sent it, not that nothing was left out.
 |---|---|---|
 | Linux `--watch` (seccomp user notification) | every program start | |
 | Linux `--landlock --proxy` / `--native-sandbox` | writes outside the project; TCP except to the proxy; UDP and raw sockets | |
-| macOS `--native-sandbox` (Seatbelt) | writes outside the project | |
-| Windows `--native-sandbox` (low integrity, job object) | writes outside the project | |
+| macOS `--native-sandbox` (Seatbelt) | writes outside the project; with `--exec-allow`, every program start but the ones named | |
+| Windows `--native-sandbox` (low integrity, job object) | writes outside the project; with `--max-processes N`, any process beyond N | |
 | Windows and macOS `--watch` (process tree every 50 ms) | | programs started |
 | `--container` (Docker or Podman) | network (none), writes outside `/work`, capabilities, privilege gain | |
 | `--proxy` | connections to hosts the policy refuses | |
 
-Not built: macOS Endpoint Security (needs Apple's entitlement), a Windows minifilter or WFP driver (needs a signed
-kernel driver), and an eBPF monitor.
+Not built: macOS Endpoint Security (needs Apple's entitlement; `--exec-allow` covers program starts without it), a
+per-program rule on Windows (AppLocker or WDAC need an administrator, a minifilter or WFP driver needs a signed kernel
+driver; `--max-processes` limits how many), and an eBPF monitor.
 
 **Verfy Cloud.** Holds team policy, approvals, revocations, budgets and the public log. A device authenticates with its
 own token; every table is behind row-level security; a device acts only inside its organization. A Recorder that

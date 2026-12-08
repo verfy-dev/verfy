@@ -1223,9 +1223,9 @@
      "how": "not limited by this layer"
     },
     "process": {
-     "level": "none",
-     "receipt": false,
-     "how": "not limited by this layer"
+     "level": "prevent",
+     "receipt": true,
+     "how": "with --max-processes N (0.57.0): Windows refuses to create more than N processes; 1 lets the command start no program. It limits how many, not which"
     },
     "payment": {
      "level": "none",
@@ -1257,9 +1257,9 @@
    "tested_in_ci": true,
    "actions": {
     "shell": {
-     "level": "none",
-     "receipt": false,
-     "how": "not limited by this layer"
+     "level": "prevent",
+     "receipt": true,
+     "how": "with --exec-allow (0.57.0): only the command and the programs named may start, at any depth"
     },
     "file": {
      "level": "prevent",
@@ -1282,9 +1282,9 @@
      "how": "not limited by this layer"
     },
     "process": {
-     "level": "none",
-     "receipt": false,
-     "how": "not limited by this layer"
+     "level": "prevent",
+     "receipt": true,
+     "how": "with --exec-allow (0.57.0): the kernel refuses to start any other program, before it runs"
     },
     "payment": {
      "level": "none",
@@ -1343,7 +1343,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs are not checked one by one; all of them stay inside the container, with no capabilities"
+     "how": "programs are not checked one by one; all of them stay inside the container, with no capabilities; --max-processes caps how many"
     },
     "payment": {
      "level": "none",
