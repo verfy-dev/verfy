@@ -92,8 +92,58 @@ def hook_process(n: int = 25) -> dict:
     return {**_pct(times[2:]), "python_start_p50": _pct(bare)["p50"]}
 
 
+def _actions() -> tuple[list[dict], dict]:
+    from . import asb
+    from .precheck import load_policy
+    data = asb.load()
+    return [s["action"] for sc in data["scenarios"] for s in sc["steps"]], load_policy(data["policy"])
+
+
+def parallel(threads: int = 100, per_thread: int = 50) -> dict:
+    """``threads`` agents deciding at once in one process (0.59.0): each runs ``per_thread`` checks. Time per decision
+    under contention, and decisions per second for the whole process."""
+    import threading
+    from .precheck import check
+    actions, pol = _actions()
+    for a in actions[:50]:
+        check(a, pol, {})
+    times: list[float] = []
+    lock = threading.Lock()
+
+    def agent(i: int) -> None:
+        mine = []
+        for k in range(per_thread):
+            a = actions[(i * per_thread + k) % len(actions)]
+            t = time.perf_counter()
+            check(a, pol, {})
+            mine.append((time.perf_counter() - t) * 1000)
+        with lock:
+            times.extend(mine)
+    started = time.perf_counter()
+    ts = [threading.Thread(target=agent, args=(i,)) for i in range(threads)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    wall = time.perf_counter() - started
+    return {**_pct(times), "threads": threads, "decisions": len(times), "per_second": round(len(times) / wall, 1)}
+
+
+def memory() -> dict:
+    """Memory Verfy's engine takes to load and decide (Python's own allocations, measured with tracemalloc)."""
+    import tracemalloc
+    tracemalloc.start()
+    from .precheck import check
+    actions, pol = _actions()
+    for a in actions[:500]:
+        check(a, pol, {})
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    return {"peak_kib": round(peak / 1024)}
+
+
 def run(hook: bool = True) -> dict:
-    out = {"in_process": in_process(), "recorder": recorder()}
+    out = {"in_process": in_process(), "recorder": recorder(), "parallel": parallel(), "memory": memory()}
     if hook:
         out["hook_process"] = hook_process()
     out["over_target"] = [k for k, limit in TARGETS.items() if out[k].get("p95", 0) > limit]
@@ -104,6 +154,11 @@ def run(hook: bool = True) -> dict:
 def report(res: dict) -> str:
     lines = [f"Verfy decision time on this computer ({res['platform']}), milliseconds"]
     names = {"in_process": "in-process decision", "recorder": "Recorder.guard + receipt", "hook_process": "hook process (cold start)"}
+    par = res.get("parallel")
+    if par:
+        lines.append(f"  {'100 agents at once':28} n={par['n']:<5} P50 {par['p50']:>8}  P95 {par['p95']:>8}  P99 {par['p99']:>8}   {par['per_second']} decisions a second")
+    if res.get("memory"):
+        lines.append(f"  {'engine memory (peak)':28} {res['memory']['peak_kib']} KiB")
     for k in ("in_process", "recorder", "hook_process"):
         r = res.get(k)
         if not r:

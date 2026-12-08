@@ -1270,7 +1270,15 @@ def cmd_coverage(args) -> int:
     cli = _cli()
     led = cli.home_file("ledger.jsonl")
     receipts = read_ledger(led) if led.exists() else []
-    rep = coverage.report(coverage.claude_sessions(Path(args.root) if args.root else None, days=args.days), receipts)
+    agents = {"claude": coverage.claude_sessions, "codex": coverage.codex_sessions, "gemini": coverage.gemini_sessions}
+    which = ["claude"] if args.root and args.agent == "all" else list(agents) if args.agent == "all" else [args.agent]
+    sessions: dict = {}
+    for name in which:  # 0.59.0: Codex CLI and Gemini CLI too, from their own session records
+        root = Path(args.root) if args.root and len(which) == 1 else None
+        sessions.update({f"{name}:{k}": v for k, v in agents[name](root, days=args.days).items()})
+    for k, v in sessions.items():
+        v["session"] = k.split(":", 1)[1]
+    rep = coverage.report(sessions, receipts)
     if args.json:
         print(json.dumps(rep, indent=2))
         return 1 if rep["missed"] else 0
@@ -1278,14 +1286,14 @@ def cmd_coverage(args) -> int:
         print("No receipts on this computer yet, so there is nothing to compare with. Run verfy setup --write first.")
         return 1
     if not rep["sessions"]:
-        print(f"No Claude Code tool calls in the last {args.days} days since Verfy's first receipt here.")
+        print(f"No agent tool calls in the last {args.days} days since Verfy's first receipt here.")
         return 0
-    print(f"{rep['calls']} tool calls in {len(rep['sessions'])} Claude Code sessions in the last {args.days} days; "
+    print(f"{rep['calls']} tool calls in {len(rep['sessions'])} agent sessions in the last {args.days} days; "
           f"{rep['missed']} of them have no Verfy receipt.")
     for row in rep["sessions"]:
         if row["state"] == "guarded" and not args.all:
             continue
-        print(f"  {row['state']:9} {row['calls']:6} calls {row['receipts']:6} receipts  {row['first']}  {row['cwd'] or ''}")
+        print(f"  {row['state']:9} {row.get('agent', 'claude-code'):11} {row['calls']:6} calls {row['receipts']:6} receipts  {row['first']}  {row['cwd'] or ''}")
     if rep["missed"]:
         print("Those calls ran without Verfy. In that folder, check verfy setup and verfy posture (a hook switched off, or never added).")
     else:
@@ -1631,10 +1639,12 @@ def register(sub, pol) -> None:
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_adapter)
 
-    p = sub.add_parser("coverage", help="tool calls Claude Code made on this computer that Verfy never saw (a hook that was off)")
+    p = sub.add_parser("coverage", help="tool calls Claude Code, Codex CLI or Gemini CLI made on this computer that Verfy never saw (a hook that was off)")
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--all", action="store_true", help="also list sessions where every call had a receipt")
-    p.add_argument("--root", help="where the transcripts are (default ~/.claude/projects)")
+    p.add_argument("--root", help="where the transcripts are (with one --agent; default each agent's own folder)")
+    p.add_argument("--agent", choices=["all", "claude", "codex", "gemini"], default="all",
+                   help="whose sessions to compare with the receipts (default all: Claude Code, Codex CLI, Gemini CLI)")
     p.add_argument("--matrix", action="store_true", help="what Verfy sees and stops, per agent, framework and runtime, and how")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_coverage)

@@ -1,0 +1,40 @@
+# Decision time on Linux, macOS and Windows (`verfy bench speed`): P50/P95/P99 in-process, for 100 agents at once,
+# in a Recorder with its receipt, and the hook as a cold process. By hand, and on each release tag; the numbers on
+# verfy.dev come from here. The JSON of each run is kept as an artifact.
+name: Speed
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["cli-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    name: Speed (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install this checkout
+        run: python -m pip install --disable-pip-version-check ./verfy-cli
+      - name: Measure
+        shell: bash
+        run: |
+          verfy bench speed --json > speed-${{ matrix.os }}.json || true
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); [print(k, {x: d[k].get(x) for x in ('p50','p95','p99','per_second','peak_kib','python_start_p50') if x in d[k]}) for k in ('in_process','parallel','recorder','hook_process','memory') if k in d]" speed-${{ matrix.os }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speed-${{ matrix.os }}
+          path: speed-${{ matrix.os }}.json
