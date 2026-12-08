@@ -7,6 +7,10 @@
 - ``verfy.integrations.agent_framework.VerfyMiddleware``: Microsoft Agent Framework (0.47.0; function middleware).
 - ``verfy.integrations.autogen.guard_tools``: AutoGen 0.4 and later (0.47.0; wraps the tools, for existing projects).
 - ``verfy.integrations.semantic_kernel.VerfyFilter``: Semantic Kernel (0.47.0; function invocation filter).
+- ``verfy.integrations.google_adk.VerfyAdkPlugin``: Google's Agent Development Kit (0.58.0; a plugin, or
+  ``verfy_callbacks`` on one agent).
+- ``verfy.integrations.pydantic_ai.VerfyToolset``: PydanticAI (0.58.0; a toolset that wraps any other).
+- ``verfy.integrations.conformance``: the kit that checks an adapter keeps this contract (``verfy adapter check``).
 
 Every adapter goes through ``ToolCalls`` (the adapter contract, also exported as ``AdapterContract``), so a tool call
 in any framework gets the same treatment:

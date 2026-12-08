@@ -95,7 +95,9 @@ rows = [
     framework("autogen", "AutoGen", "tool wrapper (verfy.integrations.autogen)", True),
     framework("semantic-kernel", "Semantic Kernel", "function invocation filter (verfy.integrations.semantic_kernel)", True),
     framework("agent-framework", "Microsoft Agent Framework", "function middleware (verfy.integrations.agent_framework)", True),
-    framework("python", "Any Python agent (Google ADK, PydanticAI and others)", "`@rec.track` on each tool function, or `rec.guard` before it", True),
+    framework("google-adk", "Google Agent Development Kit", "plugin or agent callbacks (verfy.integrations.google_adk, 0.58.0)", True),
+    framework("pydantic-ai", "PydanticAI", "a toolset wrapping any toolset (verfy.integrations.pydantic_ai, 0.58.0)", True),
+    framework("python", "Any other Python agent", "`@rec.track` on each tool function, or `rec.guard` before it", True),
     runtime("run-watch-linux", "`verfy run --watch` on Linux", "seccomp user notification: each program start is checked before it runs", {
         "shell": cell(P, "every program the command starts, at any depth"), "process": cell(P, "each execve waits for Verfy's answer")}),
     runtime("run-watch-windows-macos", "`verfy run --watch` on Windows and macOS", "reads the command's process tree every 50 ms (0.52.0)", {

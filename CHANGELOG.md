@@ -2,6 +2,15 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.58.0 (2026-12-08)
+
+Keys that can be rotated without breaking the evidence, both kinds of DLP error measured, one meaning for each decision on every surface, and adapters for Google ADK and PydanticAI.
+
+- **`verfy key rotate`.** A new signing key with an unbroken line from the old one: a `verfy.keyrotation/1` statement signed by both keys names the old ledger's head; the old ledger is closed and kept, with the old public key, and still verifies with it; the new ledger's first receipt names the statement; the old secret is deleted. `verfy key verify-rotation` checks the three ties, so a receipt signed with a copy of the old key after the hand-over is found. Verifiers need nothing new. A machine enrolled in Verfy Cloud asks for `--force` (enroll it again after).
+- **`verfy bench dlp` measures false alarms too**: 400 harmless texts (commit messages, logs, invoices, tracking numbers, hashes, UUIDs, dates, base64 of ordinary text, one support address and phone line) sent the same four ways as the secrets: 0 false alarms in 1600 sends, alongside 0 of 684 secrets and personal data missed. CI fails on either.
+- **One meaning for each decision.** docs/spec/decisions.md says what `allow`, `ask`, `deny`, `modify` and `defer` mean and how each agent, the gateway, the ACS Guardian and the Recorder are told; the rule is that a decision is never weakened on the way (an `ask` where nobody can be asked is a `deny` that says why). Tests check it for every hooked agent.
+- **Google Agent Development Kit** (`VerfyAdkPlugin`, or `verfy_callbacks` on one agent) and **PydanticAI** (`VerfyToolset` around any toolset). Both pass the nine-check conformance kit, in CI through a real run of `google-adk` 2.16.0 and `pydantic-ai` 2.79.0 with a scripted model.
+
 ## 0.57.0 (2026-12-08)
 
 The operating system refuses program starts on macOS and Windows too, and the coverage table is checked against the code.

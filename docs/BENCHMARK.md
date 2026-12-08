@@ -161,3 +161,12 @@ Measured on the Windows 11 machine 0.55.0 was built on, Python 3.14, millisecond
 
 Python itself starts in about 50 ms there. About half of the rest is compiling the rule patterns, which every new hook process does again; an SDK, the MCP gateway or the ACS Guardian pays it once. Run `verfy bench speed` to measure your own machine.
 
+## Secrets and personal data: both kinds of error (`verfy bench dlp`, 0.58.0)
+
+| | Tried | Wrong | Rate |
+|---|---|---|---|
+| Secrets and personal data sent out, hidden 14 ways, four channels | 684 | 0 missed (4 more not caught on purpose: a card number written backwards) | 0% |
+| Harmless outbound text, the same four channels | 1600 | 0 false alarms | 0% |
+
+The corpus is built into `verfy.dlpmutate` (`harmless()`), so anyone can rerun and extend it. These are Verfy's own tests, not an independent benchmark.
+
