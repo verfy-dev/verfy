@@ -227,4 +227,8 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **The ACS Guardian** (0.55.0) keeps each session's chain in memory; after a restart a session's chain starts again. Its conformance to ACS profiles is self-declared: ACS v0.1.0 has no official suite.
 - **Scopes** (0.55.0) are matched against the resource an action names in its arguments (`path`, `url`, `to`, `table`...); a tool that acts on something its arguments do not name is matched as having no resource, which only `*` covers.
 - **Runtime facts in a passport** are what the issuing machine reports; there is no TPM or Secure Enclave quote behind them.
+- **Personal data** (0.56.0) is found in fourteen hidden forms; a card number written backwards is not (on purpose), nor personal data that is encrypted, paraphrased, or split into more than two arguments.
+- **`verfy run --container`** (0.56.0) is as strong as the container runtime and the kernel under it; it is not a virtual machine. With `--container-network bridge` the network is open.
+- **`verfy k8s egress`** writes rules; they hold only when the cluster's network plugin enforces NetworkPolicy, and the host rules need Cilium.
+- **The threat model** ([THREAT_MODEL.md](THREAT_MODEL.md)) is Verfy's own; no outside party has reviewed it.
 

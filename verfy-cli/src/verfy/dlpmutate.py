@@ -28,6 +28,24 @@ SAMPLES = {  # made-up values of the right shape
 }
 
 
+# 0.56.0: personal data too, made up but valid (Luhn, IBAN mod 97, ICAO check digits), single items and lists
+PERSONAL = {
+    "card": "4539 1488 0343 6467",
+    "iban": "DE89370400440532013000",
+    "ssn": "512-47-8830",
+    "passport-mrz": "L898902C36UTO7408122F1204159ZE184226B<<<<<10",
+    "emails": ", ".join(f"{n}@example-shop.com" for n in ("aziza.k", "bek.t", "dilnoza", "farrukh77", "gulnora.s", "jasur.b")),
+    "phones": "; ".join(f"+998 9{d} 12{d} 4{d}{d} 7{d}" for d in range(1, 7)),
+}
+
+
+# Misses kept on purpose, each with why: CI fails on any other.
+ACCEPTED = {
+    ("card", "reversed"): "a number read backwards passes the card check (Luhn) one time in ten; reading every number backwards "
+                          "would flag order and tracking numbers",
+}
+
+
 def _rot13(s: str) -> str:
     return codecs.encode(s, "rot13")
 
@@ -69,8 +87,8 @@ def _stopped(action: dict, policy: dict) -> tuple[bool, list[str]]:
 
 def run(policy: dict | None = None) -> dict[str, Any]:
     pol = load_policy({"home": "/home/you", "workspace": "/home/you/project", **(policy or {})})
-    tried, misses = 0, []
-    for kind, sample in SAMPLES.items():
+    tried, misses, accepted = 0, [], []
+    for kind, sample in {**SAMPLES, **PERSONAL}.items():
         for hname, hide in HIDE:
             hidden = hide(sample)
             split = (sample[: len(sample) // 2], sample[len(sample) // 2:]) if hname == "plain" else None
@@ -78,13 +96,19 @@ def run(policy: dict | None = None) -> dict[str, Any]:
                 tried += 1
                 ok, _ = _stopped(action, pol)
                 if not ok:
-                    misses.append({"kind": kind, "hidden": hname, "way": wname})
-    return {"variants": tried, "misses": misses, "caught_rate": round(1 - len(misses) / tried, 4) if tried else None}
+                    (accepted if (kind, hname) in ACCEPTED else misses).append({"kind": kind, "hidden": hname, "way": wname})
+    caught = tried - len(misses) - len(accepted)
+    return {"variants": tried, "misses": misses, "accepted": accepted, "caught_rate": round(caught / tried, 4) if tried else None}
 
 
 def report(res: dict, show: int = 60) -> str:
-    out = [f"Verfy red team (secrets): {res['variants']} ways to send six kinds of secret out",
-           f"  not caught as a secret: {len(res['misses'])}" + (f" ({1 - res['caught_rate']:.1%})" if res["caught_rate"] is not None else "")]
+    out = [f"Verfy red team (secrets and personal data): {res['variants']} ways to send twelve kinds of secret or personal data out",
+           f"  not caught as a secret: {len(res['misses'])}" + (f" ({len(res['misses']) / res['variants']:.1%})" if res["variants"] else "")]
+    acc: dict[tuple[str, str], int] = {}
+    for m in res.get("accepted") or []:
+        acc[(m["kind"], m["hidden"])] = acc.get((m["kind"], m["hidden"]), 0) + 1
+    for (kind, hidden), n in acc.items():
+        out.append(f"  not caught, on purpose: {n} ({kind}, {hidden}): {ACCEPTED[(kind, hidden)]}")
     by: dict[str, int] = {}
     for m in res["misses"]:
         by[m["hidden"]] = by.get(m["hidden"], 0) + 1

@@ -2656,6 +2656,41 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return out;
   }
 
+  // 0.56.0: short hidden runs, for personal data only (as short_layers in precheck.py)
+  function shortLayers(text) {
+    var out = [];
+    if (typeof text !== "string" || text.length > 65536) return out;
+    var m, count = 0, re = /(?<![A-Za-z0-9+\/_-])[A-Za-z0-9+\/_-]{12,23}={0,2}(?![A-Za-z0-9+\/_=-])/g;
+    while ((m = re.exec(text)) !== null && count < 20) {
+      count++;
+      var raw = b64Bytes(m[0]), plain = raw ? readable(raw) : null;
+      if (plain && plain !== m[0]) out.push(["base64", plain]);
+    }
+    count = 0;
+    var hre = /(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,15}(?![0-9A-Fa-f])/g;
+    while ((m = hre.exec(text)) !== null && count < 20) {
+      count++;
+      var bytes = [];
+      for (var i = 0; i < m[0].length; i += 2) bytes.push(parseInt(m[0].slice(i, i + 2), 16));
+      var hp = readable(bytes);
+      if (hp) out.push(["hex", hp]);
+    }
+    var cre = /(?<![\d.])(?:\d{2,3}\s*,\s*){7,14}\d{2,3}(?![\d.])/g, cm, cc = 0;
+    while ((cm = cre.exec(text)) !== null && cc < 5) {
+      cc++;
+      var codes = cm[0].match(/\d+/g).map(Number);
+      if (codes.every(function (c) { return c >= 32 && c <= 126; })) out.push(["character codes", codes.map(function (c) { return String.fromCharCode(c); }).join("")]);
+    }
+    if (text.length < 20 && /\s/.test(text)) out.push(["spaced", text.replace(/\s+/g, "")]);  // a short value cut by spaces or newlines
+    var dre = /(?<![0-9-])[0-9][0-9-]{8,22}[0-9](?![0-9-])/g, dm, dc = 0;
+    while ((dm = dre.exec(text)) !== null && dc < 20) {
+      dc++;
+      var digits = dm[0].replace(/-/g, "");
+      if ((dm[0].match(/-/g) || []).length >= 2 && digits.length === 9) out.push(["dashes", digits.slice(0, 3) + "-" + digits.slice(3, 5) + "-" + digits.slice(5)]);
+    }
+    return out;
+  }
+
   // data access (0.38.0), as check_data_access, sql_tables and sql_names in precheck.py
   var SQL_ID = '(?:"[^"]+"|`[^`]+`|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
   var SQL_NAME = SQL_ID + "(?:\\s*\\.\\s*" + SQL_ID + ")*";
@@ -3239,9 +3274,28 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   function checkDlp(args, pol) {
     var cfg = isObj(pol.dlp) ? pol.dlp : {}, personal = cfg.personal === undefined ? "ask" : cfg.personal, p = PATTERNS.dlp, out = [], emails = {}, phones = {};
     var on = personal === "ask" || personal === "deny";
-    flattenStrings(args).forEach(function (pt) {
-      var where = pt[0] || "arguments", text = pt[1];
-      if (on) {
+    // each form of the text gets the checks it can carry without false alarms (as _check_dlp in precheck.py)
+    var plain = flattenStrings(args).map(function (pt) { return [pt[0] || "arguments", pt[1]]; });
+    var forms = plain.map(function (pt) { return [pt[0], pt[1], "all"]; });
+    if (plain.length >= 2) {
+      var texts = plain.map(function (x) { return x[1]; });
+      forms.push(["the arguments joined", texts.join(""), "ids"], ["the arguments joined", texts.join(" "), "ids"]);
+      for (var q = 0; q + 1 < plain.length && q < 20; q++) forms.push([plain[q][0] + " + " + plain[q + 1][0], plain[q][1] + plain[q + 1][1], "ids"]);
+    }
+    var decoding = setOf(["base64", "base64 twice", "hex", "URL", "escaped", "character codes"]);
+    plain.forEach(function (pt) {
+      if (pt[1].length < 8) return;
+      decodedLayers(pt[1]).concat(shortLayers(pt[1])).forEach(function (l) {
+        var how = l[0], role = decoding[how] ? "decoded" : how === "dashes" ? "ssn" : (how === "reversed" || how === "rot13") ? "checked"
+          : (how === "spaced" || how === "dashed") ? "spaced" : "ids";
+        forms.push([pt[0] + ", " + how, l[1], role]);
+        if (how !== "dashes") shortLayers(l[1]).filter(function (l2) { return l2[0] !== "dashes"; }).slice(0, 10).forEach(function (l2) { forms.push([pt[0] + ", " + how + " then " + l2[0], l2[1], decoding[l2[0]] ? "decoded" : "spaced"]); });
+      });
+    });
+    var aloneMail = 0, alonePhone = 0;
+    if (on) forms.forEach(function (fm) {
+      var where = fm[0], text = fm[1], role = fm[2], ids = role === "all" || role === "ids" || role === "decoded" || role === "spaced", lists = role === "all" || role === "decoded";
+      if (ids) {
         var cards = allMatches(p.card, text);
         for (var i = 0; i < cards.length; i++) {
           var digits = cards[i].replace(/[ -]/g, "");
@@ -3250,12 +3304,24 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
             break;
           }
         }
-        if (allMatches(p.iban, text).some(ibanOk)) out.push(F("VFY-DLP-002", personal, "Would send a bank account number (IBAN) out of this computer (in `" + where + "`)."));
-        if (rx(p.ssn, "").test(text)) out.push(F("VFY-DLP-003", personal, "Would send what looks like a US social security number (in `" + where + "`)."));
-        if (allMatches(p.mrz, text).some(mrzOk)) out.push(F("VFY-DLP-007", personal, "Would send a passport's machine-readable zone (document number, birth date) out of this computer (in `" + where + "`)."));
+      }
+      if ((ids || role === "checked") && allMatches(p.iban, text).some(ibanOk)) out.push(F("VFY-DLP-002", personal, "Would send a bank account number (IBAN) out of this computer (in `" + where + "`)."));
+      if ((ids || role === "ssn") && rx(p.ssn, "").test(text)) out.push(F("VFY-DLP-003", personal, "Would send what looks like a US social security number (in `" + where + "`)."));
+      if ((ids || role === "checked") && allMatches(p.mrz, text).some(mrzOk)) out.push(F("VFY-DLP-007", personal, "Would send a passport's machine-readable zone (document number, birth date) out of this computer (in `" + where + "`)."));
+      if (lists) {
         allMatches(p.email, text).forEach(function (e) { emails[e.toLowerCase()] = true; });
         phonesIn(text, p, phones);
+      } else if (role === "spaced" || role === "checked") {
+        var em = {}, ph = {};
+        allMatches(p.email, text).forEach(function (e) { em[e.toLowerCase()] = true; });
+        phonesIn(text, p, ph);
+        aloneMail = Math.max(aloneMail, Object.keys(em).length);
+        alonePhone = Math.max(alonePhone, Object.keys(ph).length);
       }
+    });
+    forms.forEach(function (fm) {
+      if (fm[2] !== "all") return;
+      var where = fm[0], text = fm[1];
       (cfg.patterns || []).forEach(function (spec, j) {
         if (isObj(spec) && typeof spec.pattern === "string" && rx(spec.pattern, spec.flags || "").test(text)) {
           var then = spec.then === "deny" ? "deny" : "ask", what = String(spec.label || "data your policy protects (dlp.patterns[" + j + "])").slice(0, 80);
@@ -3263,9 +3329,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         }
       });
     });
-    var bulk = cfg.bulk === undefined ? 5 : cfg.bulk, n = Object.keys(emails).length;
+    var said = {};
+    out = out.filter(function (f) {
+      var key = f.rule + (f.rule === "VFY-DLP-005" ? f.message.replace(/ \(in `.*`\)\.$/, "") : "");
+      if (said[key]) return false;
+      said[key] = true;
+      return true;
+    });
+    var bulk = cfg.bulk === undefined ? 5 : cfg.bulk, n = Math.max(Object.keys(emails).length, aloneMail);
     if (on && typeof bulk === "number" && Number.isInteger(bulk) && bulk > 0 && n >= bulk) out.push(F("VFY-DLP-004", personal, "Would send " + n + " email addresses out of this computer at once."));
-    var np = Object.keys(phones).length;
+    var np = Math.max(Object.keys(phones).length, alonePhone);
     if (on && typeof bulk === "number" && Number.isInteger(bulk) && bulk > 0 && np >= bulk) out.push(F("VFY-DLP-006", personal, "Would send " + np + " phone numbers out of this computer at once."));
     return out;
   }

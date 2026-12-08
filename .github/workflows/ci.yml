@@ -82,7 +82,7 @@ jobs:
         working-directory: verfy-cli
         env:
           VERFY_INTEGRATIONS: "1"
-        run: python -m unittest tests.test_release_047 -v
+        run: python -m unittest tests.test_release_047 tests.test_release_056.Conformance -v
 
   e2e:
     name: End-to-end

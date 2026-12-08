@@ -2,6 +2,17 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.56.0 (2026-12-08)
+
+Personal data however it is hidden, a conformance kit every framework adapter passes, containers and Kubernetes, and a written threat model.
+
+- **Personal data, hidden.** `verfy bench dlp` now also sends cards, IBANs, social security numbers, passport MRZ lines and lists of e-mail addresses and phone numbers out, hidden the fourteen ways secrets are. **Its first run found 271 of 684 not caught (39.6%):** the personal-data rules read only the plain text. They now also read every hidden form (base64, hex, rot13, reversed, spaced, JSON escapes, character codes, short encoded runs, odd dashes, a number cut over two arguments), each form with the checks it can carry without false alarms: a number read backwards is not checked as a card, a squashed list is counted on its own. 0 of 684 now, besides 4 left on purpose and printed with why (a card number written backwards: checking every number backwards would flag order numbers). Both engines; ten new shared fixtures, harmless text among them; the benchmark's numbers did not change.
+- **The adapter conformance kit** (`verfy adapter check MODULE:FUNCTION`, `verfy.integrations.conformance`): nine checks, run through a real tool call in the adapter's framework, that the call is refused before the tool runs, fails closed, leaves the right receipts, marks the session after instructions and keeps parallel calls apart. CI runs it through LangGraph, LlamaIndex, AutoGen and Semantic Kernel, and through the reference adapter on every machine.
+- **`verfy run --container IMAGE`**: the command in a throwaway Docker or Podman container with no network, a read-only root, no capabilities, `no-new-privileges`, a process limit and the project at `/work` the only place it writes; checked in CI on Linux with a real container.
+- **`verfy k8s egress --agent NAME`**: an agent pod's egress rules from the policy: a NetworkPolicy that allows DNS only, and a CiliumNetworkPolicy that allows the hosts in `network.allow` by name.
+- **`Recorder(budget="cloud", offline_grace=SECONDS)`**: when Verfy Cloud cannot be reached, its last "still in force" stands for that long, then everything under the mandate stops. The default stays 0: fail closed at once.
+- **docs/THREAT_MODEL.md**: what is protected, who attacks, and the boundary of each layer and runtime, with what each prevents and what it only detects.
+
 ## 0.55.0 (2026-12-08)
 
 The runtime guardian: every OWASP ACS hook judged and chained, data that may not leave the computer, capabilities a hand-over cannot widen, and the release checked everywhere it is published.
