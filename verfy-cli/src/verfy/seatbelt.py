@@ -7,8 +7,9 @@ kernel unless it is under the project, the temporary folders or a few device fil
 ``rm -rf ~`` from an install script fails with "Operation not permitted" instead of deleting anything, whatever
 started it and however deep.
 
-It does not limit reading, the network or which programs run (``--watch`` sees and stops those, ``--proxy`` holds the
-network). ``sandbox-exec`` is marked deprecated by Apple but still ships and still works; Anthropic's sandbox runtime
+It does not limit reading or the network (``--proxy`` holds the network). From 0.57.0, ``--exec-allow PROGRAM`` limits
+which programs may start: the kernel refuses to start any program but the command itself and the ones named, before it
+runs, at any depth (Seatbelt's ``process-exec``). ``sandbox-exec`` is marked deprecated by Apple but still ships and still works; Anthropic's sandbox runtime
 uses the same mechanism. Like Linux's Landlock (``--native-sandbox`` there), it only takes rights away.
 """
 
@@ -28,9 +29,23 @@ def _q(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def profile(workspace: str, extra: list[str] | None = None) -> str:
+def exec_paths(names: list[str]) -> list[str]:
+    """Each program as the paths the kernel may see: where PATH finds it and where its links lead."""
+    out: list[str] = []
+    for n in names:
+        found = n if os.path.isabs(n) else shutil.which(n)
+        if not found:
+            raise OSError(f"{n} is not on PATH")
+        for p in (found, os.path.realpath(found)):
+            if p not in out:
+                out.append(p)
+    return out
+
+
+def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None) -> str:
     """The Seatbelt profile: everything allowed, then every write refused, then writes under these folders allowed
-    again (in Seatbelt the last rule that matches decides)."""
+    again (in Seatbelt the last rule that matches decides). With ``exec_allow`` (paths), starting any other program is
+    refused too."""
     allowed = [os.path.realpath(workspace), "/private/tmp", "/private/var/folders", os.path.realpath(os.environ.get("TMPDIR", "/tmp")),
                *(os.path.realpath(p) for p in (extra or []))]
     subpaths = " ".join(f"(subpath {_q(p)})" for p in dict.fromkeys(allowed))
@@ -40,11 +55,13 @@ def profile(workspace: str, extra: list[str] | None = None) -> str:
         "(deny file-write*)",
         f"(allow file-write* {subpaths} (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\")"
         " (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))",
+        *(["(deny process-exec*)", "(allow process-exec* " + " ".join(f"(literal {_q(p)})" for p in exec_allow) + ")"] if exec_allow else []),
     ]) + "\n"
 
 
-def run(command: list[str], workspace: str, extra: list[str] | None = None) -> int:
+def run(command: list[str], workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None) -> int:
     exe = shutil.which("sandbox-exec") or "/usr/bin/sandbox-exec"
     if not Path(exe).exists():
         raise OSError("sandbox-exec is not on this Mac")
-    return subprocess.call([exe, "-p", profile(workspace, extra), *command])  # noqa: S603 - the person's own command
+    allowed = exec_paths([command[0], *exec_allow]) if exec_allow is not None else None
+    return subprocess.call([exe, "-p", profile(workspace, extra, allowed), *command])  # noqa: S603 - the person's own command

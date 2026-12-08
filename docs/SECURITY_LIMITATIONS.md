@@ -231,4 +231,6 @@ No language model takes part in verdicts or verification. No "100% secure", "hac
 - **`verfy run --container`** (0.56.0) is as strong as the container runtime and the kernel under it; it is not a virtual machine. With `--container-network bridge` the network is open.
 - **`verfy k8s egress`** writes rules; they hold only when the cluster's network plugin enforces NetworkPolicy, and the host rules need Cilium.
 - **The threat model** ([SECURITY_MODEL.md](SECURITY_MODEL.md)) is Verfy's own; no outside party has reviewed it.
+- **`--exec-allow` on macOS** (0.57.0) names programs by path: a program reached through a path not named, or an interpreter named on purpose (`python`, `sh`), can run anything that interpreter runs. Name the fewest programs the command needs.
+- **`--max-processes` on Windows** (0.57.0) limits how many processes run at once in the job, not which; a command that needs helpers (a `.cmd` file runs `cmd.exe`) needs a higher number.
 

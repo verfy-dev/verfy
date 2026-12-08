@@ -211,6 +211,17 @@ def main() -> int:
         check(not outside.exists(), "--native-sandbox let a write outside the project through", res)
         check(res.returncode != 0, "the refused write did not fail", res)
         outside.unlink(missing_ok=True)
+        # 0.57.0: --exec-allow: a program not named is refused by the kernel before it runs
+        marker = project / "exec-marker.txt"
+        res = run(["verfy", "run", "--native-sandbox", "--exec-allow", "sh", "--", "sh", "-c", f"echo started; /usr/bin/touch {marker} && echo TOUCHED"], None, **kw)
+        check("started" in res.stdout, "--exec-allow stopped the command itself", res)
+        check(not marker.exists() and "TOUCHED" not in res.stdout, "--exec-allow let a program it does not name start", res)
+
+    # 0.57.0: --native-sandbox --max-processes 1 on Windows: the job refuses to create a child process
+    if sys.platform == "win32":
+        code = "import subprocess\ntry:\n    subprocess.run(['cmd', '/c', 'echo CHILD-RAN'])\nexcept OSError as e:\n    print('SPAWN REFUSED', e)"
+        res = run(["verfy", "run", "--native-sandbox", "--max-processes", "1", "--", sys.executable, "-c", code], None, **kw)
+        check("SPAWN REFUSED" in res.stdout and "CHILD-RAN" not in res.stdout, "--max-processes 1 let the command start a program", res)
 
     if not args.keep:
         shutil.rmtree(tmp, ignore_errors=True)
