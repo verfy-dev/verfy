@@ -2,6 +2,14 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.59.0 (2026-12-08)
+
+Calls that went around Verfy found for Codex CLI and Gemini CLI too, and decision time measured under load on every system.
+
+- **`verfy coverage` reads Codex CLI and Gemini CLI sessions**, not only Claude Code's: Codex's rollout files (`~/.codex/sessions/…/rollout-*.jsonl`: function, shell, custom-tool calls and web searches) and Gemini's chat records (`~/.gemini/tmp/*/chats/session-*.jsonl`, and the older `.json`). Each session's calls are compared with the receipts of the same session, or, when the agent names sessions another way, with that agent's receipts in the session's time. A session with calls and no receipts means its hook was off or removed; one with fewer receipts than calls had calls the hook does not see (a Codex web search, for example). `--agent claude|codex|gemini|all`.
+- **`verfy bench speed` measures more**: 100 agents deciding at once in one process, the engine's memory, and the hook's cold start against Python's own. On the Windows machine 0.59.0 was built on: 100 agents at once P95 1.4 ms, P99 2.3 ms, about 2,400 decisions a second; one decision P95 1.9 ms; a Recorder call with its receipt P95 6.0 ms; the hook as its own process P50 132 ms, of which Python's start is 38 ms; the engine takes about 2.3 MiB.
+- **A Speed workflow** runs the same on Linux, macOS and Windows for each release tag and keeps the numbers; verfy.dev's speed figures now come from it (they were 0.28.1's, from one laptop).
+
 ## 0.58.0 (2026-12-08)
 
 Keys that can be rotated without breaking the evidence, both kinds of DLP error measured, one meaning for each decision on every surface, and adapters for Google ADK and PydanticAI.
