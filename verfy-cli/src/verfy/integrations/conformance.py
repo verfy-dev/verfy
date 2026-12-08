@@ -42,11 +42,12 @@ Run = Callable[[Recorder, str, dict, Callable[..., Any]], Any]
 
 def _recorder(home: Path, **kw: Any) -> Recorder:
     return Recorder("conformance", home=home, upload="off", policy_rules=False,
-                    rules=[{"id": "no-drop", "action": "drop_table", "then": "deny", "message": "Dropping a table is not allowed."}], **kw)
+                    rules=[{"id": "no-drop", "action": "*drop_table", "then": "deny", "message": "Dropping a table is not allowed."}], **kw)
 
 
 def _receipts(rec: Recorder, tool: str) -> list[dict]:
-    return [r for r in read_ledger(rec.ledger_path) if (r.get("action") or {}).get("tool") == tool]
+    # a framework may name the tool with its plugin or namespace in front (Semantic Kernel: "plugin-tool")
+    return [r for r in read_ledger(rec.ledger_path) if str((r.get("action") or {}).get("tool") or "").endswith(tool)]
 
 
 def check(run: Run) -> dict:

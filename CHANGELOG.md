@@ -11,7 +11,7 @@ Personal data however it is hidden, a conformance kit every framework adapter pa
 - **`verfy run --container IMAGE`**: the command in a throwaway Docker or Podman container with no network, a read-only root, no capabilities, `no-new-privileges`, a process limit and the project at `/work` the only place it writes; checked in CI on Linux with a real container.
 - **`verfy k8s egress --agent NAME`**: an agent pod's egress rules from the policy: a NetworkPolicy that allows DNS only, and a CiliumNetworkPolicy that allows the hosts in `network.allow` by name.
 - **`Recorder(budget="cloud", offline_grace=SECONDS)`**: when Verfy Cloud cannot be reached, its last "still in force" stands for that long, then everything under the mandate stops. The default stays 0: fail closed at once.
-- **docs/THREAT_MODEL.md**: what is protected, who attacks, and the boundary of each layer and runtime, with what each prevents and what it only detects.
+- **docs/SECURITY_MODEL.md**: what is protected, who attacks, and the boundary of each layer and runtime, with what each prevents and what it only detects.
 
 ## 0.55.0 (2026-12-08)
 

@@ -1,4 +1,4 @@
-# Threat model
+# Security model: what Verfy defends, against whom, where
 
 What Verfy defends, against whom, at which boundary, and what it leaves to something else. Each layer has its own
 row in the coverage matrix (`verfy coverage --matrix`, verfy.dev/coverage), which says per kind of action whether it is
