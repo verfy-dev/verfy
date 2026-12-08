@@ -415,7 +415,12 @@ def _self() -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable]
     here = str(Path(__file__).resolve().parent.parent)
-    return [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {here!r}); from verfy.entry import main; sys.exit(main())"]
+    # a virtual environment's python.exe only starts the real one, which would take a second place in the job
+    # (--max-processes, 0.57.0); Verfy needs nothing from the environment but its own folder, given here
+    exe = getattr(sys, "_base_executable", None) or sys.executable
+    if not Path(exe).exists():
+        exe = sys.executable
+    return [exe, "-I", "-c", f"import sys; sys.path.insert(0, {here!r}); from verfy.entry import main; sys.exit(main())"]
 
 
 def launch(command: list[str]) -> int:
