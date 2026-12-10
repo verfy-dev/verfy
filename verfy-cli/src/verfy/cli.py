@@ -1877,6 +1877,31 @@ def _run_polled(args) -> int:
         return 3
 
 
+def cmd_launch(args) -> int:
+    """``verfy launch AGENT [ARGS]`` (0.60.0): start a coding agent so that every program it starts, at any depth, is
+    checked too, not only the tool calls its hook sends. Codex, Gemini CLI, Cursor's agent, Copilot CLI, Claude Code or
+    any other command: it runs under ``verfy run --watch --on-ask allow``. On Linux each program start waits for the
+    policy (seccomp); on Windows and macOS a program the policy refuses is stopped within about 50 ms of starting. What
+    the policy only asks about runs and is recorded, since the agent's hook already asked about the call that started it."""
+    cmd = list(getattr(args, "cmd", None) or getattr(args, "agent_cmd", None) or [])
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise SystemExit("verfy launch: name the agent to start, such as `verfy launch codex` or `verfy launch gemini -- --yolo`")
+    how = "before it runs" if sys.platform.startswith("linux") else "within about 50 ms of starting"
+    print(f"verfy launch: {Path(cmd[0]).name} runs under Verfy's watch: every program it starts is checked against your policy "
+          f"({how}); its hook still checks each tool call.", file=sys.stderr)
+    argv = ["run", "--watch", "--on-ask", "allow", *(["--policy", args.policy] if args.policy else []), "--", *cmd]
+    return main(argv)
+
+
+def _srt_ready() -> bool:
+    """Anthropic's sandbox runtime is installed where `verfy run --sandbox` can use it."""
+    if os.name == "nt":
+        return False  # srt runs through WSL2 there, which --sandbox already handles when it is set up
+    return shutil.which("srt") is not None
+
+
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
@@ -1894,6 +1919,14 @@ def cmd_run(args) -> int:
         except (OSError, ValueError) as e:
             print(f"verfy run: {e}", file=sys.stderr)
             return 3
+    if args.sandbox and not args.agent and not getattr(args, "native_sandbox", False) and not args.landlock and not getattr(args, "proxy", False) \
+            and not getattr(args, "watch", False) and not _srt_ready():
+        # 0.60.0: no separate install needed. Without Anthropic's `srt`, the operating system's own sandbox runs the
+        # command (Landlock and seccomp on Linux, Seatbelt on macOS, low integrity in a job on Windows): writes are kept
+        # to this folder before they happen; reading and the network are not limited as srt limits them.
+        print("verfy run: `srt` is not installed, so Verfy's own sandbox of this system runs the command: it may write only "
+              "in this folder and the temporary folders. For limits on reading and on hosts too, add srt: verfy sandbox install", file=sys.stderr)
+        args.sandbox, args.native_sandbox = False, True
     if getattr(args, "native_sandbox", False):
         if args.sandbox or args.landlock:
             raise SystemExit("verfy run: --native-sandbox is the operating system's own limits; use it without --sandbox or --landlock")
@@ -1971,6 +2004,36 @@ def cmd_run(args) -> int:
     if left_out > 0:
         print(f"verfy run: {left_out} environment variables stay outside the sandbox; pass one with --allow-env NAME", file=sys.stderr)
     os.execve(srt, [srt, "--settings", str(path), "--", *args.cmd], env)
+
+
+def cmd_sandbox_install(args) -> int:
+    """``verfy sandbox install`` (0.60.0): `npm install --global @anthropic-ai/sandbox-runtime`, after asking."""
+    from .sandbox import RUNTIME_INSTALL
+    if os.name == "nt":
+        print("On Windows the sandbox runtime runs inside WSL2: open WSL and run `verfy sandbox install` there. "
+              "Without it, `verfy run --sandbox` uses Windows' own sandbox (low integrity in a job).")
+        return 1
+    if shutil.which("srt"):
+        print(f"srt is already installed: {shutil.which('srt')}")
+        return 0
+    npm = shutil.which("npm")
+    if not npm:
+        print(f"npm is not installed. Install Node.js (https://nodejs.org), then run: {RUNTIME_INSTALL}")
+        return 1
+    if not args.yes:
+        try:
+            if input(f"Run `{RUNTIME_INSTALL}`? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Nothing installed.")
+                return 1
+        except EOFError:
+            print("Nothing installed (no answer).")
+            return 1
+    code = subprocess.call([npm, "install", "--global", "@anthropic-ai/sandbox-runtime"])  # noqa: S603 - asked for
+    if code == 0 and shutil.which("srt"):
+        print("srt is installed: `verfy run --sandbox -- COMMAND` now limits reading and hosts too.")
+        return 0
+    print("The install did not finish; `verfy run --sandbox` keeps using this system's own sandbox.", file=sys.stderr)
+    return 1
 
 
 def cmd_sandbox_status(args) -> int:
@@ -2349,7 +2412,20 @@ def _setup_finish(args, items: list[dict]) -> int:
                                     else "Every agent found here is already set up.")))
         _print_protection()
         return 1 if any(i["state"] == "error" for i in items) else 0
-    _print_setup_done(agentlib.apply(items))
+    done = agentlib.apply(items)
+    _print_setup_done(done)
+    # 0.60.0: Claude Code's shell commands run under the watch too, so a program a command starts later is checked,
+    # not only the command the hook saw (shellwatch.py); a person can turn it off with `verfy shell-watch off`
+    if not args.project and not getattr(args, "no_shell_watch", False) and any(
+            i.get("agent") is agentlib.BY_KEY.get("claude-code") and i["state"] != "error" for i in done):
+        from . import shellwatch
+        try:
+            if not shellwatch.status(verfy_home())["on"]:
+                shellwatch.turn_on(verfy_home())
+                print("  Claude Code     also: every program its shell commands start is checked too (verfy shell-watch; "
+                      "`verfy shell-watch off` to stop)")
+        except (OSError, ValueError) as e:
+            print(f"  Claude Code     shell-watch was not turned on: {e}", file=sys.stderr)
     _print_protection()
     return 1 if any(i["state"] == "error" for i in items) else 0
 
@@ -3113,6 +3189,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hooks-only", action="store_true", help="add the hooks and leave the MCP configs as they are")
     p.add_argument("--system", action="store_true", help="put the Claude Code and Cursor hooks in machine-wide files that an agent running as you cannot change (needs administrator rights or sudo)")
     p.add_argument("--undo", action="store_true", help="take Verfy out again: its hooks, the gateway in front of MCP servers and the sandboxed terminal; everything else in those files, and your key and receipts, stay (shows the changes; --write makes them)")
+    p.add_argument("--no-shell-watch", dest="no_shell_watch", action="store_true",
+                   help="do not run Claude Code's shell commands under the watch (by default the programs they start are checked too)")
     p.add_argument("--sandbox-terminal", choices=["on", "off"], help="make the terminal of VS Code, Cursor and Windsurf open inside the sandbox, so their AI agents' commands run there (on Windows through WSL2; nothing changes if the sandbox is not installed)")
     p.set_defaults(fn=cmd_setup)
 
@@ -3157,12 +3235,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--print", action="store_true", help="print the sandbox settings and stop")
     p.set_defaults(fn=cmd_run)
 
+    p = sub.add_parser("launch", help="start an agent (codex, gemini, claude, ...) so every program it starts is checked too, not only its tool calls")
+    p.add_argument("--policy", help="a policy file to read instead of the one in force")
+    p.add_argument("agent_cmd", nargs=argparse.REMAINDER, help="the agent and its arguments")
+    p.set_defaults(fn=cmd_launch)
+
     p = sub.add_parser("sandbox", help="check Claude Code's sandbox settings, and add what is missing")
     sb = p.add_subparsers(dest="sandbox_cmd", metavar="action", required=True)
     x = sb.add_parser("status", help="report what the settings leave open (exit 1 if anything)")
     x.add_argument("--policy")
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_sandbox_status)
+    x = sb.add_parser("install", help="install Anthropic's sandbox runtime (srt) with npm, so --sandbox limits reading and hosts too")
+    x.add_argument("--yes", action="store_true", help="do not ask first")
+    x.set_defaults(fn=cmd_sandbox_install)
     x = sb.add_parser("sync", help="turn the sandbox on, close the retry outside it, block credentials and allow your policy's hosts")
     x.add_argument("--project", action="store_true", help="./.claude/settings.json instead of ~/.claude/settings.json")
     x.add_argument("--policy")
