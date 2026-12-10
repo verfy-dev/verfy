@@ -1926,7 +1926,7 @@ def cmd_run(args) -> int:
             print(f"verfy run: {e}", file=sys.stderr)
             return 3
     if args.sandbox and not args.agent and not getattr(args, "native_sandbox", False) and not args.landlock and not getattr(args, "proxy", False) \
-            and not getattr(args, "watch", False) and not getattr(args, "srt_only", False) and not _srt_ready(args):
+            and not getattr(args, "watch", False) and not getattr(args, "srt_only", False) and not args.print and not _srt_ready(args):
         # 0.60.0: no separate install needed. Without Anthropic's `srt`, the operating system's own sandbox runs the
         # command (Landlock and seccomp on Linux, Seatbelt on macOS, low integrity in a job on Windows): writes are kept
         # to this folder before they happen; reading and the network are not limited as srt limits them.
