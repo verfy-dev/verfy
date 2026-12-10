@@ -1203,6 +1203,124 @@
    }
   },
   {
+   "id": "launch-linux",
+   "name": "`verfy launch AGENT` on Linux (any agent)",
+   "group": "runtime",
+   "how": "the whole agent under `verfy run --watch` (0.60.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "every program the agent or anything it started runs, checked before it runs (seccomp)"
+    },
+    "file": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "network": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "browser": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "mcp": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "process": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "each program start, at any depth, waits for the policy"
+    },
+    "payment": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "delegation": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    }
+   }
+  },
+  {
+   "id": "launch-windows-macos",
+   "name": "`verfy launch AGENT` on Windows and macOS (any agent)",
+   "group": "runtime",
+   "how": "the whole agent under `verfy run --watch` (0.60.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "detect-stop",
+     "receipt": true,
+     "how": "every program the agent or anything it started runs, stopped within about 50 ms when refused"
+    },
+    "file": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "network": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "browser": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "mcp": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "process": {
+     "level": "detect-stop",
+     "receipt": true,
+     "how": "seen within about 50 ms and stopped; a program that ends sooner can finish"
+    },
+    "payment": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "delegation": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    }
+   }
+  },
+  {
    "id": "run-watch-windows-macos",
    "name": "`verfy run --watch` on Windows and macOS",
    "group": "runtime",

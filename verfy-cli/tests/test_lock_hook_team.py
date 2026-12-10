@@ -616,7 +616,7 @@ class RunInSandboxTests(unittest.TestCase):
 
     def test_no_sandbox_means_no_run(self):
         with mock.patch("verfy.cli.sandboxes.find_runtime", side_effect=ValueError("`srt` is not installed")), mock.patch("verfy.cli.os.execve") as execv:
-            code, _, err = run_cli(self.home, "run", "--sandbox", "--", "echo", "hi")
+            code, _, err = run_cli(self.home, "run", "--sandbox", "--srt-only", "--", "echo", "hi")
         self.assertEqual(code, 3)
         self.assertIn("not installed", err)
         execv.assert_not_called()

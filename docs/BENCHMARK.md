@@ -170,3 +170,7 @@ Python itself starts in about 50 ms there. About half of the rest is compiling t
 
 The corpus is built into `verfy.dlpmutate` (`harmless()`), so anyone can rerun and extend it. These are Verfy's own tests, not an independent benchmark.
 
+## Test coverage (0.60.0)
+
+Every test, run under coverage.py in CI (job "Test coverage (branches)"): **80%** of the package's lines and branches (23,833 statements, 9,598 branches). The HTML report is kept as an artifact of each run.
+

@@ -100,6 +100,12 @@ rows = [
     framework("python", "Any other Python agent", "`@rec.track` on each tool function, or `rec.guard` before it", True),
     runtime("run-watch-linux", "`verfy run --watch` on Linux", "seccomp user notification: each program start is checked before it runs", {
         "shell": cell(P, "every program the command starts, at any depth"), "process": cell(P, "each execve waits for Verfy's answer")}),
+    runtime("launch-linux", "`verfy launch AGENT` on Linux (any agent)", "the whole agent under `verfy run --watch` (0.60.0)", {
+        "shell": cell(P, "every program the agent or anything it started runs, checked before it runs (seccomp)"),
+        "process": cell(P, "each program start, at any depth, waits for the policy")}),
+    runtime("launch-windows-macos", "`verfy launch AGENT` on Windows and macOS (any agent)", "the whole agent under `verfy run --watch` (0.60.0)", {
+        "shell": cell(D, "every program the agent or anything it started runs, stopped within about 50 ms when refused"),
+        "process": cell(D, "seen within about 50 ms and stopped; a program that ends sooner can finish")}),
     runtime("run-watch-windows-macos", "`verfy run --watch` on Windows and macOS", "reads the command's process tree every 50 ms (0.52.0)", {
         "shell": cell(D, "a refused program is stopped after it has started"), "process": cell(D, "seen within about 50 ms and stopped; it may already have done something")}),
     runtime("sandbox-linux", "`verfy run --native-sandbox` / `--landlock --proxy` on Linux", "Landlock and seccomp from the kernel", {

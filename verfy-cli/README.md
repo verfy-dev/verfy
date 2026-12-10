@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.59.0
+    rev: cli-v0.60.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.59.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.60.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -854,6 +854,15 @@ The hook sees the command an agent asks for. `verfy run --watch -- COMMAND` foll
 at any depth: on Linux each is checked before it runs; on Windows and macOS each is seen within 50 ms and stopped when
 the policy refuses it. For Claude Code, `verfy shell-watch on` runs every shell command it spawns that way, so a
 package's install script that runs `rm -rf ~` is stopped even though `npm install` was allowed.
+For any other agent, start it with `verfy launch`: `verfy launch codex`, `verfy launch gemini`, `verfy launch -- cursor-agent`.
+The whole agent then runs under the watch, so every program it or anything it started runs is checked too.
+
+## A sandbox without installing anything
+
+`verfy run --sandbox -- COMMAND` uses Anthropic's sandbox runtime (`srt`) when it is installed: writes, reads and hosts
+limited by your policy. Without it, the system's own sandbox runs the command and says so (Landlock, seccomp and Verfy's
+proxy on Linux; Seatbelt on macOS; low integrity in a job on Windows): writes stay in the project. `verfy sandbox install`
+installs `srt` with npm after asking; `--srt-only` refuses to run without it.
 
 ## What your agents did today
 
