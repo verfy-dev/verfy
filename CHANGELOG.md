@@ -2,6 +2,17 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.60.0 (2026-12-11)
+
+What a program started later does is watched for every agent, and the sandbox needs nothing installed first.
+
+- **`verfy launch AGENT`**: starts any coding agent (Codex, Gemini CLI, Cursor's agent, Copilot CLI, Claude Code or any other command) under Verfy's watch, so every program the agent or anything it started runs is checked against the policy, not only the tool calls its hook sends. On Linux each start waits for the policy (seccomp); on Windows and macOS a refused program is stopped within about 50 ms of starting (checked: a PowerShell an agent started, reaching the cloud metadata address, stopped in 0.1 s). The agent's hook goes on checking each tool call.
+- **`verfy setup --write` says how to watch what comes later**: `verfy shell-watch on` for Claude Code (`verfy start` already offers it), `verfy launch` for the other agents.
+- **`verfy run --sandbox` without Anthropic's `srt`**: when `srt` is not installed, the system's own sandbox runs the command instead of nothing (Landlock and seccomp on Linux, Seatbelt on macOS, low integrity in a job on Windows), and says so: writes are kept to the project before they happen, and on Linux Verfy's proxy keeps its connections to the hosts the policy allows. `srt` adds limits on reading (and on hosts on macOS and Windows); `verfy sandbox install` installs it with npm after asking. `--srt-only` keeps the old behaviour: no `srt`, no run. A command that ran under `srt` before still does.
+- **Verfy Cloud: a key used in two places.** An upload signed by a device's own key that does not follow its chain (the same sequence number with other content, or a link to another head) was refused before; now the team is told (notification event `chain.fork`) and the audit log keeps it, with advice to revoke the device and rotate its key.
+- **Test coverage measured**: a CI job runs every test under coverage.py: 80% of lines and branches of the package (23,833 statements, 9,598 branches).
+- Dependencies: cryptography 51.0.1 (the lock files compiled again for Python 3.10 and 3.13), CodeQL 4.39.5, scorecard-action 2.6.0, trufflehog 3.100.1.
+
 ## 0.59.0 (2026-12-08)
 
 Calls that went around Verfy found for Codex CLI and Gemini CLI too, and decision time measured under load on every system.

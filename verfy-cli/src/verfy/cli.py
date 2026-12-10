@@ -1895,11 +1895,17 @@ def cmd_launch(args) -> int:
     return main(argv)
 
 
-def _srt_ready() -> bool:
-    """Anthropic's sandbox runtime is installed where `verfy run --sandbox` can use it."""
-    if os.name == "nt":
-        return False  # srt runs through WSL2 there, which --sandbox already handles when it is set up
-    return shutil.which("srt") is not None
+def _srt_ready(args) -> bool:
+    """Anthropic's sandbox runtime is there for `verfy run --sandbox` (on Windows: inside WSL2). Any other problem with
+    it (such as srt in a folder the command may write to) counts as there, so --sandbox reports it and does not run."""
+    try:
+        if sandboxes.WINDOWS:
+            sandboxes.wsl_command(["run", "--sandbox", "--", *args.cmd], Path.cwd())
+        else:
+            sandboxes.find_runtime(Path.cwd(), [".", *(args.allow_write or [])])
+        return True
+    except ValueError as e:
+        return "not installed" not in str(e) and "no sandbox runtime" not in str(e)
 
 
 def cmd_run(args) -> int:
@@ -1920,13 +1926,17 @@ def cmd_run(args) -> int:
             print(f"verfy run: {e}", file=sys.stderr)
             return 3
     if args.sandbox and not args.agent and not getattr(args, "native_sandbox", False) and not args.landlock and not getattr(args, "proxy", False) \
-            and not getattr(args, "watch", False) and not _srt_ready():
+            and not getattr(args, "watch", False) and not getattr(args, "srt_only", False) and not _srt_ready(args):
         # 0.60.0: no separate install needed. Without Anthropic's `srt`, the operating system's own sandbox runs the
         # command (Landlock and seccomp on Linux, Seatbelt on macOS, low integrity in a job on Windows): writes are kept
         # to this folder before they happen; reading and the network are not limited as srt limits them.
-        print("verfy run: `srt` is not installed, so Verfy's own sandbox of this system runs the command: it may write only "
-              "in this folder and the temporary folders. For limits on reading and on hosts too, add srt: verfy sandbox install", file=sys.stderr)
+        linux = sys.platform.startswith("linux")
+        print("verfy run: `srt` is not installed, so this system's own sandbox runs the command: it may write only in this folder "
+              "and the temporary folders" + (", and reach only hosts your policy allows (Verfy's proxy)" if linux else "; its network is not limited")
+              + ". For limits on reading too, add srt: verfy sandbox install (--srt-only refuses to run without it)", file=sys.stderr)
         args.sandbox, args.native_sandbox = False, True
+        if linux:
+            args.proxy = True
     if getattr(args, "native_sandbox", False):
         if args.sandbox or args.landlock:
             raise SystemExit("verfy run: --native-sandbox is the operating system's own limits; use it without --sandbox or --landlock")
@@ -2414,18 +2424,15 @@ def _setup_finish(args, items: list[dict]) -> int:
         return 1 if any(i["state"] == "error" for i in items) else 0
     done = agentlib.apply(items)
     _print_setup_done(done)
-    # 0.60.0: Claude Code's shell commands run under the watch too, so a program a command starts later is checked,
-    # not only the command the hook saw (shellwatch.py); a person can turn it off with `verfy shell-watch off`
-    if not args.project and not getattr(args, "no_shell_watch", False) and any(
-            i.get("agent") is agentlib.BY_KEY.get("claude-code") and i["state"] != "error" for i in done):
+    # 0.60.0: the hook sees the command an agent asks for, not what that command starts later; say how to watch that too
+    if any(i.get("agent") is agentlib.BY_KEY.get("claude-code") and i["state"] != "error" for i in done):
         from . import shellwatch
         try:
             if not shellwatch.status(verfy_home())["on"]:
-                shellwatch.turn_on(verfy_home())
-                print("  Claude Code     also: every program its shell commands start is checked too (verfy shell-watch; "
-                      "`verfy shell-watch off` to stop)")
-        except (OSError, ValueError) as e:
-            print(f"  Claude Code     shell-watch was not turned on: {e}", file=sys.stderr)
+                print("  Claude Code     to check the programs its commands start later as well: verfy shell-watch on")
+        except (OSError, ValueError):
+            pass
+    print("  Other agents    to check every program an agent starts, start it with: verfy launch codex (or gemini, ...)")
     _print_protection()
     return 1 if any(i["state"] == "error" for i in items) else 0
 
@@ -3189,8 +3196,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hooks-only", action="store_true", help="add the hooks and leave the MCP configs as they are")
     p.add_argument("--system", action="store_true", help="put the Claude Code and Cursor hooks in machine-wide files that an agent running as you cannot change (needs administrator rights or sudo)")
     p.add_argument("--undo", action="store_true", help="take Verfy out again: its hooks, the gateway in front of MCP servers and the sandboxed terminal; everything else in those files, and your key and receipts, stay (shows the changes; --write makes them)")
-    p.add_argument("--no-shell-watch", dest="no_shell_watch", action="store_true",
-                   help="do not run Claude Code's shell commands under the watch (by default the programs they start are checked too)")
     p.add_argument("--sandbox-terminal", choices=["on", "off"], help="make the terminal of VS Code, Cursor and Windsurf open inside the sandbox, so their AI agents' commands run there (on Windows through WSL2; nothing changes if the sandbox is not installed)")
     p.set_defaults(fn=cmd_setup)
 
@@ -3208,7 +3213,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_hook)
 
     p = sub.add_parser("run", help="run a command inside the sandbox runtime (`srt`, macOS, Linux, Windows through WSL2) or under Linux Landlock write limits")
-    p.add_argument("--sandbox", action="store_true", help="run inside the sandbox runtime, with settings from your policy")
+    p.add_argument("--sandbox", action="store_true", help="run inside the sandbox runtime, with settings from your policy (without srt: this system's own sandbox)")
+    p.add_argument("--srt-only", dest="srt_only", action="store_true", help="with --sandbox: refuse to run when srt is not installed, instead of using this system's own sandbox")
     p.add_argument("--landlock", action="store_true", help="Linux: the kernel lets the command write only in this folder, the temporary folders and --allow-write paths")
     p.add_argument("--native-sandbox", action="store_true",
                    help="the operating system's own limits, without the sandbox runtime: on Linux --landlock; on Windows the command runs at low "

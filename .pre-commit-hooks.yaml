@@ -2,7 +2,7 @@
 #
 #   repos:
 #     - repo: https://github.com/verfy-dev/verfy
-#       rev: cli-v0.59.0
+#       rev: cli-v0.60.0
 #       hooks:
 #         - id: verfy-mcp-config
 #         - id: verfy-lock        # optional: starts the MCP servers
