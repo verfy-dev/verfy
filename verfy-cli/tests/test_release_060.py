@@ -85,7 +85,10 @@ class Launch(unittest.TestCase):
             r = subprocess.run([sys.executable, "-m", "verfy", "launch", "--", sys.executable, "-c", code], cwd=ws, capture_output=True, text=True,
                                timeout=120, env={**os.environ, "VERFY_HOME": home, "PYTHONPATH": str(ROOT / "src")})
             self.assertIn("stopped", r.stderr)
-            self.assertIn("took 0", r.stdout)
+            if os.name == "nt":  # PowerShell's command line names the address, so it is stopped at once; on macOS curl is, after the sleep
+                self.assertIn("took 0", r.stdout)
+            else:
+                self.assertIn("curl", r.stderr)
 
 
 if __name__ == "__main__":
