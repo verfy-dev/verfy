@@ -1,0 +1,3 @@
+# coverage.py for the Test coverage job. Compile with:
+#   uv pip compile --universal --python-version 3.13 --generate-hashes coverage.in -o coverage.txt
+coverage

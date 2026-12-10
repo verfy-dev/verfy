@@ -84,6 +84,34 @@ jobs:
           VERFY_INTEGRATIONS: "1"
         run: python -m unittest tests.test_release_047 tests.test_release_056.Conformance -v
 
+  coverage:
+    name: Test coverage (branches)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: coverage.py, hash-pinned
+        run: python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/coverage.txt
+      - name: Every test, measuring lines and branches of the package
+        working-directory: verfy-cli
+        env:
+          VERFY_PURE_PYTHON: "1"
+        run: |
+          python -m coverage run --branch --source=src/verfy -m unittest discover -s tests > /dev/null 2>&1 || true
+          python -m coverage report --skip-covered --sort=cover | tail -25
+          python -m coverage report --format=total > total.txt
+          echo "Line and branch coverage of verfy: $(cat total.txt)%" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m coverage html -d coverage-html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-html
+          path: verfy-cli/coverage-html
+
   integrations-new:
     name: "Framework integrations: Google ADK and PydanticAI"
     runs-on: ubuntu-latest
