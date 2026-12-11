@@ -158,6 +158,7 @@ class ServersUnderTheWatch(unittest.TestCase):
         self.assertEqual(back["fs"], {"command": "npx", "args": ["-y", "pkg"]})
         self.assertEqual(back["old"], {"command": "uvx", "args": ["tool"]})
 
+    @unittest.skipIf(sys.version_info < (3, 11), "editing Codex's config.toml needs tomllib (Python 3.11)")
     def test_codex_toml_gets_the_watch(self):
         toml = '[mcp_servers.fs]\ncommand = "npx"\nargs = ["-y", "pkg"]\n'
         text, _cfg, wrapped, _left = wrapcfg.wrap_text(Path("config.toml"), toml, "verfy", ["--watch"])
