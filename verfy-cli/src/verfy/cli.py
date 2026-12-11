@@ -594,6 +594,12 @@ def cmd_proxy(args) -> int:
     pol = get_policy(args)
     key = get_key(args.key, create=True)
     name = args.name or Path(args.cmd[0]).name
+    if getattr(args, "watch", False):
+        # 0.61.0: the server under the watch too, so every program it starts while it runs is checked, not only its tools
+        if args.url:
+            raise SystemExit("verfy proxy: --watch is for a server that runs on this computer; a remote one runs elsewhere")
+        os.environ["VERFY_WATCH_AGENT"] = f"mcp:{name}"
+        args.cmd = [*self_command(), "run", "--watch", "--on-ask", "allow", *(["--policy", args.policy] if args.policy else []), "--", *args.cmd]
     gw = Gateway(
         args.cmd, server=name, policy=pol, key=key,
         ledger_path=Path(args.ledger) if args.ledger else home_file("ledger.jsonl"),
@@ -1851,7 +1857,7 @@ def _run_watched(args, preexec) -> int:
         print(json.dumps({"watch": "every execve and execveat checked before it runs", "on_ask": args.on_ask,
                           "landlock": preexec is not None}, indent=2))
         return 0
-    name = f"watch:{Path(args.cmd[0]).name}"
+    name = os.environ.get("VERFY_WATCH_AGENT") or f"watch:{Path(args.cmd[0]).name}"
     try:
         return watch.run(args.cmd, pol, on_ask=args.on_ask, record=functools.partial(_hook_record, policy=pol, agent=name), agent=name,
                          preexec=preexec)
@@ -1869,7 +1875,7 @@ def _run_polled(args) -> int:
     if args.print:
         print(json.dumps({"watch": "every program the command starts, seen within 50 ms and stopped when refused", "on_ask": args.on_ask}, indent=2))
         return 0
-    name = f"watch:{Path(args.cmd[0]).name}"
+    name = os.environ.get("VERFY_WATCH_AGENT") or f"watch:{Path(args.cmd[0]).name}"
     try:
         return procwatch.run(args.cmd, pol, on_ask=args.on_ask, record=functools.partial(_hook_record, policy=pol, agent=name), agent=name)
     except OSError as e:
@@ -2303,7 +2309,8 @@ def cmd_setup(args) -> int:
         print("No coding agent found here (looked for Claude Code, Cursor, Codex CLI, Gemini CLI, GitHub Copilot, Windsurf and Claude Desktop).")
         print("Name one with --agent if it is installed somewhere else.")
         return 0
-    items = agentlib.plan(agents, home, cwd, args.project, "verfy" if args.project else (shutil.which("verfy") or "verfy"))
+    items = agentlib.plan(agents, home, cwd, args.project, "verfy" if args.project else (shutil.which("verfy") or "verfy"),
+                          watch_servers=getattr(args, "watch_servers", False))
     if args.hooks_only:
         items = [i for i in items if i["kind"] == "hook"]
     return _setup_finish(args, items)
@@ -2922,6 +2929,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("proxy", help="run an MCP server behind the Verfy gateway")
     p.add_argument("--name", help="server name used in receipts and verfy.lock")
     p.add_argument("--url", help="a remote server's address (Streamable HTTP or the older SSE), instead of a command after `--`")
+    p.add_argument("--watch", action="store_true", help="run the server under `verfy run --watch`: every program it starts is checked too")
     p.add_argument("--bearer-env", metavar="VAR", help="the environment variable that holds the remote server's bearer token")
     p.add_argument("--policy")
     p.add_argument("--workspace")
@@ -3193,6 +3201,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--write", action="store_true", help="make the changes (without it, only show them); a backup of every file is kept")
     p.add_argument("--project", action="store_true", help="this project's files (.claude, .codex, .gemini, .github/hooks, .mcp.json ...) instead of your home folder")
     p.add_argument("--agent", action="append", choices=[a.key for a in agentlib.AGENTS], help="only this agent, even if it was not found (repeat for more)")
+    p.add_argument("--watch-servers", dest="watch_servers", action="store_true",
+                   help="start each local MCP server under the watch too, so every program a server starts is checked (verfy proxy --watch)")
     p.add_argument("--hooks-only", action="store_true", help="add the hooks and leave the MCP configs as they are")
     p.add_argument("--system", action="store_true", help="put the Claude Code and Cursor hooks in machine-wide files that an agent running as you cannot change (needs administrator rights or sudo)")
     p.add_argument("--undo", action="store_true", help="take Verfy out again: its hooks, the gateway in front of MCP servers and the sandboxed terminal; everything else in those files, and your key and receipts, stay (shows the changes; --write makes them)")

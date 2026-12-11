@@ -45,7 +45,7 @@
     "browser": {
      "level": "prevent",
      "receipt": true,
-     "how": "a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls"
+     "how": "a browser driven through MCP (Playwright, Chrome and others) is checked as tool calls: buying, password and card fields, uploads, the page code it runs (cookies, stored tokens, hosts), and computer use (secrets typed, a command typed with Enter) (0.61.0)"
     },
     "mcp": {
      "level": "prevent",
@@ -55,7 +55,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
     },
     "payment": {
      "level": "prevent",
@@ -104,7 +104,7 @@
     "browser": {
      "level": "prevent",
      "receipt": true,
-     "how": "a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls"
+     "how": "a browser driven through MCP (Playwright, Chrome and others) is checked as tool calls: buying, password and card fields, uploads, the page code it runs (cookies, stored tokens, hosts), and computer use (secrets typed, a command typed with Enter) (0.61.0)"
     },
     "mcp": {
      "level": "prevent",
@@ -114,7 +114,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
     },
     "payment": {
      "level": "prevent",
@@ -163,7 +163,7 @@
     "browser": {
      "level": "prevent",
      "receipt": true,
-     "how": "a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls"
+     "how": "a browser driven through MCP (Playwright, Chrome and others) is checked as tool calls: buying, password and card fields, uploads, the page code it runs (cookies, stored tokens, hosts), and computer use (secrets typed, a command typed with Enter) (0.61.0)"
     },
     "mcp": {
      "level": "prevent",
@@ -173,7 +173,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
     },
     "payment": {
      "level": "prevent",
@@ -232,7 +232,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
     },
     "payment": {
      "level": "prevent",
@@ -282,7 +282,7 @@
     "browser": {
      "level": "prevent",
      "receipt": true,
-     "how": "a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls"
+     "how": "a browser driven through MCP (Playwright, Chrome and others) is checked as tool calls: buying, password and card fields, uploads, the page code it runs (cookies, stored tokens, hosts), and computer use (secrets typed, a command typed with Enter) (0.61.0)"
     },
     "mcp": {
      "level": "prevent",
@@ -292,7 +292,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
     },
     "payment": {
      "level": "prevent",
@@ -341,7 +341,7 @@
     "browser": {
      "level": "prevent",
      "receipt": true,
-     "how": "a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls"
+     "how": "a browser driven through MCP (Playwright, Chrome and others) is checked as tool calls: buying, password and card fields, uploads, the page code it runs (cookies, stored tokens, hosts), and computer use (secrets typed, a command typed with Enter) (0.61.0)"
     },
     "mcp": {
      "level": "prevent",
@@ -351,7 +351,7 @@
     "process": {
      "level": "none",
      "receipt": false,
-     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+     "how": "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
     },
     "payment": {
      "level": "prevent",
@@ -408,9 +408,9 @@
      "how": "every tool call and every tool list (a tool that changes in secret is stopped)"
     },
     "process": {
-     "level": "none",
-     "receipt": false,
-     "how": "what the MCP server itself runs is not seen"
+     "level": "detect-stop",
+     "receipt": true,
+     "how": "with `verfy proxy --watch` (`verfy setup --watch-servers`, 0.61.0) every program a local server starts is checked: before it runs on Linux, stopped within about 50 ms on Windows and macOS; code inside the server's own process is not seen"
     },
     "payment": {
      "level": "prevent",

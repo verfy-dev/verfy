@@ -77,7 +77,7 @@ def system_current(agent: str) -> bool:
     return item is not None and item["state"] == "on"
 
 
-def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str) -> list[dict]:
+def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str, watch_servers: bool = False) -> list[dict]:
     """What setup would change, one entry per file: {"agent", "kind": "hook"|"mcp", "path", "state", "text", ...}."""
     out = []
     pending: dict[Path, str] = {}  # Gemini keeps its hook and its MCP servers in one file: the second change builds on the first
@@ -114,7 +114,8 @@ def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str) ->
                 continue
             item = {"agent": a, "kind": "mcp", "path": path}
             try:
-                text, cfg, wrapped, left = wrapcfg.wrap_text(path, read(path), "verfy" if project else exe, skip_signin=True)
+                text, cfg, wrapped, left = wrapcfg.wrap_text(path, read(path), "verfy" if project else exe, ["--watch"] if watch_servers else None,
+                                                             skip_signin=True)
                 item.update(state="wrap" if wrapped else "on", text=text, wrapped=wrapped, left=left)
                 if wrapped:
                     pending[path] = text

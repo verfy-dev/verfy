@@ -13,11 +13,11 @@ def cell(level, how="", receipt=None, scope=None):
 
 
 HOOK_NET = "the URL or query a fetch or search tool gets is checked before it runs (cloud metadata, plain HTTP, keys in it); connections a program makes are not seen without `verfy run --proxy`"
-HOOK_PROC = "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code) or `verfy run --watch`"
+HOOK_PROC = "programs an allowed command starts are not seen by the hook; add `verfy shell-watch on` (Claude Code), `verfy launch AGENT` (any agent) or `verfy run --watch`"
 HOOK_A2A = "messages between agents are outside text, read by the injection reader only (signed messages need the Recorder)"
 
 
-def hooked(id_, name, how_hook, *, browser="a browser driven through an MCP server (Playwright and others) is checked as MCP tool calls",
+def hooked(id_, name, how_hook, *, browser="a browser driven through MCP (Playwright, Chrome and others) is checked as tool calls: buying, password and card fields, uploads, the page code it runs (cookies, stored tokens, hosts), and computer use (secrets typed, a command typed with Enter) (0.61.0)",
            delegation="a subagent's own tool calls go through the same hook; the hand-over itself carries no limits", tested=True, note="",
            delegation_level=P):
     return {"id": id_, "name": name, "group": "agent", "how": how_hook, "tested_in_ci": tested, **({"note": note} if note else {}), "actions": {
@@ -72,7 +72,7 @@ rows = [
         "shell": cell(N, "only MCP tools pass the gateway"), "file": cell(N, "only MCP tools pass the gateway"),
         "network": cell(P, "URLs in a tool's arguments"), "browser": cell(P, "a browser MCP server's tool calls"),
         "mcp": cell(P, "every tool call and every tool list (a tool that changes in secret is stopped)"),
-        "process": cell(N, "what the MCP server itself runs is not seen"), "payment": cell(P, "payment tools and their amounts"),
+        "process": cell(D, "with `verfy proxy --watch` (`verfy setup --watch-servers`, 0.61.0) every program a local server starts is checked: before it runs on Linux, stopped within about 50 ms on Windows and macOS; code inside the server's own process is not seen"), "payment": cell(P, "payment tools and their amounts"),
         "delegation": cell(N, "not seen"), "a2a": cell(R, "an A2A call made as an MCP tool is recorded and checked like any tool"),
         "memory": cell(P, "a memory server's tool calls; their results are read for instructions and secrets")}},
     {"id": "acs", "name": "Any framework with an OWASP ACS adapter (`verfy acs serve`)", "group": "agent",

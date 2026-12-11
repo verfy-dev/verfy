@@ -2536,6 +2536,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     if (PATTERNS.url_keys.some(function (uk) { return typeof keys[uk] === "string"; })) return "network";
     if (intersects(w, setOf(verbs.message)) && keyList.some(function (x) { return has(["to", "recipient", "recipients", "channel", "body", "text", "message", "subject", "chat_id", "content"], x); })) return "message";
+    // 0.61.0: the screen itself: computer {"action": "type", "text": "..."}, type_text_at {"x": 1, "y": 2}
+    if (computerUse(w, keys)) return "browser";
+    // 0.61.0: JavaScript run in a web page: javascript_tool {"text": "..."}, browser_evaluate {"function": "..."}
+    if (pageScript(tool, keys) !== null) return "browser";
     // a click or typing on a web page: browser_click {"element": "Place order", "ref": "e12"}
     if (intersects(w, setOf(PATTERNS.browser.acts)) && keyList.some(function (x) { return has(PATTERNS.browser.target_keys, x); })) return "browser";
     // a whole form: browser_fill_form {"fields": [{"name": "Email", "ref": "e3", "value": "..."}]}
@@ -2543,6 +2547,53 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return "other";
   }
   var UPLOAD_WORDS = setOf(["upload", "attach"]);
+  var COMPUTER_ACTIONS = setOf(["type", "key", "click", "left_click", "right_click", "middle_click", "double_click", "triple_click", "scroll",
+    "mouse_move", "left_click_drag", "left_mouse_down", "left_mouse_up", "hold_key", "keypress", "drag", "move",
+    "screenshot", "zoom", "wait", "cursor_position", "hover", "scroll_to"]);
+  var SCRIPT_KEYS = ["text", "function", "script", "code", "expression", "js", "source", "javascript"];
+  var PAGE_READS = /document\.cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|navigator\.credentials|type\s*=\s*['"]?password|\[type=['"]?password|\.getItem\s*\(|\bcookieStore\b/;
+  var PAGE_SENDS = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|new\s+EventSource|new\s+Image\b|\.src\s*=|\blocation(?:\.href)?\s*=|location\.(?:assign|replace)\s*\(|window\.open\s*\(|\.submit\s*\(|postMessage\s*\(|\$\.(?:ajax|post|get|getJSON)\b|\baxios\b/;
+  var PAGE_BUILDS = /(?<![\w$.])eval\s*\(|new\s+Function\s*\(|(?<![\w$.])Function\s*\(|set(?:Timeout|Interval)\s*\(\s*['"`]|\.innerHTML\s*=[^;]*<script|createElement\s*\(\s*['"]script['"]/;
+  var PAGE_URL = /(?:https?|wss?):\/\/[^\s'"`)<>\\]+/gi;
+  // a computer-use tool: it acts on the screen by coordinates and keystrokes, so what it clicks has no name
+  function computerUse(w, keys) {
+    if (w.computer && typeof keys.action === "string" && COMPUTER_ACTIONS[keys.action.toLowerCase()]) return true;
+    var coords = "coordinate" in keys || ("x" in keys && "y" in keys);
+    return coords && (intersects(w, setOf(PATTERNS.browser.acts)) || intersects(w, setOf(["key", "keypress", "scroll", "drag", "hover"])));
+  }
+  // the JavaScript a browser tool runs in the page, or null when the tool is not one
+  function pageScript(tool, keys) {
+    var name = String(tool).toLowerCase(), w = setOf(words(String(tool).split("/").pop()));
+    var browserish = /browser|playwright|puppeteer|chrome|devtools|selenium|page|tab/.test(name);
+    if (!(intersects(w, setOf(["javascript", "js"])) || (intersects(w, setOf(["evaluate", "eval", "execute", "run"])) && browserish && intersects(w, setOf(["evaluate", "eval", "script", "js", "javascript"]))))) return null;
+    for (var i = 0; i < SCRIPT_KEYS.length; i++) {
+      var v = keys[SCRIPT_KEYS[i]];
+      if (typeof v === "string" && v.trim()) return v;
+    }
+    return null;
+  }
+  // what a computer-use or browser tool types, and whether Enter follows it
+  function typed(keys) {
+    var action = keys.action;
+    var text = typeof keys.text === "string" ? keys.text : typeof keys.value === "string" ? keys.value : null;
+    if (text === null || (typeof action === "string" && ["type", "fill", ""].indexOf(action.toLowerCase()) < 0)) return null;
+    return [text, keys.press_enter === true || keys.submit === true || /[\r\n]\s*$/.test(text)];
+  }
+  // 0.61.0: JavaScript a browser tool runs in the page: where it sends what, and what it reads
+  function checkPageScript(code, ctx) {
+    var out = [], reads = PAGE_READS.exec(code), sends = PAGE_SENDS.exec(code);
+    if (reads && sends) out.push(F("VFY-WEB-004", "deny", "Runs code in the page that reads `" + reads[0] + "` and sends data out (`" + sends[0].trim() + "`)."));
+    else if (reads) out.push(F("VFY-WEB-004", "ask", "Runs code in the page that reads `" + reads[0] + "`, so the agent would see the page's cookies, stored tokens or a password."));
+    if (PAGE_BUILDS.test(code)) out.push(F("VFY-WEB-004", "ask", "Runs code in the page that builds and runs more code while it runs, which Verfy cannot read first."));
+    var method = /method\s*:\s*['"]post|sendBeacon|\.submit\s*\(/i.test(code) ? "POST" : "GET";
+    var seen = {}, urls = code.match(PAGE_URL) || [];
+    urls.forEach(function (u) {
+      if (seen[u]) return;
+      seen[u] = true;
+      out = out.concat(checkUrl(u.replace(/[.,;]+$/, ""), ctx, method));
+    });
+    return out;
+  }
   // the fields of a form a browser tool fills, each with lower-case keys; [] when it is not one
   function formFields(fields) {
     if (!Array.isArray(fields)) return [];
@@ -2993,7 +3044,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           }
         });
       } else if (kind === "payment") out = out.concat(checkPayment(args, pol, context));
-      else if (kind === "browser") out = out.concat(checkBrowser(tool, args));
+      else if (kind === "browser") out = out.concat(checkBrowser(tool, args, ctx));
       if (kind !== "shell") {
         // a path under any key, also nested: a tool may call it `location` or `options.path`
         var covered = kind.indexOf("file_") === 0 ? pathsOf(args).map(function (kp) { return kp[1]; }) : [];
@@ -3206,8 +3257,22 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     decision.verdict = verdict;
     return decision;
   }
-  function checkBrowser(tool, args) {
+  function checkBrowser(tool, args, ctx) {
     var b = PATTERNS.browser, w = setOf(words(String(tool).split("/").pop())), keys = lowerKeys(args), out = [];
+    var code = pageScript(tool, keys);
+    if (code !== null && ctx) return checkPageScript(code, ctx);
+    if (ctx && (computerUse(w, keys) || intersects(w, setOf(["type", "fill"])))) {
+      var t = typed(keys);
+      if (t && t[1] && t[0].trim()) {
+        // 0.61.0: text typed and then Enter: if a terminal or a Run box has focus, it runs as a command
+        var line = t[0].trim().split(/\r\n|\r|\n/).pop().slice(0, 2000);
+        var found = line ? checkShell(line, ctx)[0].filter(function (f) { return f.verdict === "ask" || f.verdict === "deny"; }) : [];
+        if (found.length) {
+          var worst = found.some(function (f) { return f.verdict === "deny"; }) ? "deny" : "ask";
+          return [F("VFY-WEB-005", worst, "Types `" + line.slice(0, 80) + "` and presses Enter; where a terminal has focus it runs: [" + found[0].rule + "] " + found[0].message)];
+        }
+      }
+    }
     function label(names) { return names.filter(function (k) { return typeof keys[k] === "string"; }).map(function (k) { return keys[k]; }).join(" ").slice(0, 300); }
     var clicked = label(b.label_keys);
     if (intersects(w, setOf(["click", "press", "submit", "tap", "dblclick"])) && rx(b.buy, "i").test(clicked)) out.push(F("VFY-WEB-001", "ask", "Clicks `" + clicked.slice(0, 80) + "`, which looks like it buys or pays for something."));
