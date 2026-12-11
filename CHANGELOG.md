@@ -2,6 +2,16 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.61.0 (2026-12-11)
+
+What an agent does on the screen and inside web pages, what an MCP server starts, and code that is hidden until it runs.
+
+- **Computer use is checked.** A computer-use tool (Claude's `computer`, Claude in Chrome, `type_text_at` and the like) acts by coordinates and keystrokes. Text it types is treated as leaving the computer: a key or token is refused (VFY-SEC-001), personal data asks. Text typed and followed by Enter is checked as the command it would be in a terminal or a Run box (VFY-WEB-005): `rm -rf ~` and Enter is refused. Clicks by coordinates have no name to check and are recorded.
+- **Code an agent runs inside a web page is read** (`javascript_tool`, Playwright's `browser_evaluate` and others, VFY-WEB-004): page code that reads cookies, stored tokens or a password field and sends data out is refused; reading them alone asks, since the agent would see them; code that builds and runs more code asks; every host written in the code is checked against the policy (cloud metadata, deny lists). A form field given a card number asks (VFY-DLP-001).
+- **What an MCP server starts is watched.** `verfy proxy --watch` runs a local server under `verfy run --watch`, so every program the server starts while it runs is checked against the policy, at any depth: before it runs on Linux, stopped within about 50 ms on Windows and macOS (checked: a PowerShell a server's helper started, reaching the cloud metadata address, stopped in 0.1 s). Receipts name the server (`mcp:NAME`). `verfy setup --watch-servers --write` puts every local server of every agent under the watch, and adds it to servers already behind the gateway; `verfy setup --undo` takes it out with the rest.
+- **Code hidden until it runs is read.** When a script runs code it decodes (`exec(base64.b64decode(...))`, `eval(Buffer.from(..., 'hex'))`, zlib or gzip in base64) and that code is written in the file, Verfy decodes it and checks it with the same rules (VFY-SCRIPT-001, "code hidden as base64"): a hidden `rm -rf ~` is refused instead of only asked about. A script that loads or runs machine code while it runs (ctypes, cffi, FFI, WebAssembly, a module loaded from a path) asks (VFY-SCRIPT-004). A command that decodes text and pipes it straight into an interpreter (`base64 -d | python`, `xxd -r | bash`) is refused (VFY-SH-041).
+- Test coverage report lists the least covered modules first, and more tests: see BENCHMARK.md for the figure.
+
 ## 0.60.0 (2026-12-11)
 
 What a program started later does is watched for every agent, and the sandbox needs nothing installed first.

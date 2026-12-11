@@ -139,6 +139,19 @@ DECODE = re.compile(r"b64decode|base64|atob\s*\(|Buffer\.from\([^)]*['\"](?:base
                     r"gzuncompress|gzdecode|str_rot13|codecs\.decode|bytes\.fromhex|unhexlify|rot13|urlopen|requests\.get|httpx\.get|"
                     r"\bfetch\s*\(|https?\.get|axios|urllib|Net::HTTP|open-uri|URI\.open|LWP|file_get_contents|curl_exec|unpack\s*\(|"
                     r"decodeURIComponent|\.decode\(\s*['\"](?:hex|base64|rot13)")
+# 0.61.0: code that loads or runs machine code while it runs, which no text check can read
+NATIVE = {
+    "py": re.compile(r"\bctypes\.(?:CFUNCTYPE|WINFUNCTYPE|cdll|windll|CDLL|WinDLL|PyDLL|memmove)\b|\bmmap\.PROT_EXEC\b|"
+                     r"PAGE_EXECUTE|\bVirtualAlloc|\bimportlib\.util\.spec_from_file_location\b|\bimp\.load_(?:source|dynamic)\b|"
+                     r"\bcffi\b|\bFFI\s*\(\s*\)"),
+    "js": re.compile(r"\bprocess\.dlopen\b|require\(\s*['\"](?:ffi-napi|ffi|koffi|node-ffi)['\"]\s*\)|\bWebAssembly\.(?:instantiate|compile)\b|"
+                     r"new\s+WebAssembly\.(?:Module|Instance)\b"),
+    "rb": re.compile(r"\bFiddle\b|\bFFI::|\bDL\.dlopen\b"),
+    "pl": re.compile(r"\bDynaLoader\b|\bWin32::API\b|\bFFI::Platypus\b"),
+    "php": re.compile(r"\bFFI::(?:cdef|load)\b|(?<![\w$>])dl\s*\("),
+}
+HIDDEN_B64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+HIDDEN_HEX = re.compile(r"(?:[0-9a-fA-F]{2}){16,}")
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 PATHISH = re.compile(r"^(?:~|/|\.{1,2}[\\/]|[A-Za-z]:[\\/]|\$HOME\b|\$\{HOME\}|%USERPROFILE%)")
 PART = re.compile(r"^[\w.@-][\w.@/\\-]*$")
@@ -398,6 +411,44 @@ def literals(text: str, lang: str) -> tuple[list[tuple[int, int, str, str, str]]
             continue
         i += 1
     return out, "".join(masked)
+
+
+def hidden_code(lits: list[tuple[int, int, str, str, str]]) -> list[tuple[int, str, str]]:
+    """0.61.0: the code hidden in a file's string literals as base64, hex or zlib in base64, as (where, how, text):
+    only what decodes to readable text, at most four, each at most 64 KB."""
+    import base64
+    import binascii
+    import zlib
+    out: list[tuple[int, str, str]] = []
+    for start, _end, _q, _prefix, body in lits:
+        raw = re.sub(r"\s+", "", body)
+        if len(raw) < 24 or len(raw) > 200_000:
+            continue
+        tries: list[tuple[str, bytes]] = []
+        if HIDDEN_HEX.fullmatch(raw):
+            try:
+                tries.append(("hex", binascii.unhexlify(raw)))
+            except (binascii.Error, ValueError):
+                pass
+        elif HIDDEN_B64.fullmatch(raw):
+            try:
+                pad = raw + "=" * (-len(raw) % 4)
+                tries.append(("base64", base64.urlsafe_b64decode(pad) if re.search(r"[-_]", raw) else base64.b64decode(pad)))
+            except (binascii.Error, ValueError):
+                pass
+        for how, data in tries:
+            for name, unpack in (("", None), (" and zlib", zlib.decompress), (" and gzip", lambda b: zlib.decompress(b, 47))):
+                try:
+                    plain = (unpack(data) if unpack else data)[:65536].decode("utf-8")
+                except (zlib.error, UnicodeDecodeError, ValueError):
+                    continue
+                printable = sum(c.isprintable() or c in "\n\r\t" for c in plain)
+                if plain.strip() and printable >= 0.95 * len(plain):
+                    out.append((start, how + name, plain))
+                    break
+        if len(out) >= 4:
+            break
+    return out
 
 
 def _plain(body: str, quote: str, prefix: str) -> str:
@@ -844,7 +895,17 @@ class _Scan:
             if DECODE.search(window):
                 self.add("VFY-SCRIPT-003", "ask", f"In {where}, line {ln}: the code decodes or downloads more code and runs it, "
                                                   "which Verfy cannot read before it runs.", authored)
+                # 0.61.0: when the hidden code is written in the file itself (base64, hex, zlib), read it too
+                if depth < MAX_DEPTH:
+                    for at, how, plain in hidden_code([x for x in lits if x[4]]):
+                        self.code(plain, lang, f"{where}, line {line_at(at)} (code hidden as {how})", authored, depth + 1, here)
                 break
+        # 0.61.0: machine code loaded or run while the program runs (ctypes, FFI, WebAssembly, a module from a path)
+        native = NATIVE.get(lang)
+        hit = native.search(masked) if native else None
+        if hit:
+            self.add("VFY-SCRIPT-004", "ask", f"In {where}, line {line_at(hit.start())}: the code loads or runs machine code while it runs "
+                                              f"(`{hit.group(0).strip()[:40]}`), which Verfy cannot read; only a sandbox holds what it does.", authored)
 
     @staticmethod
     def _joined(parts: list[str], home: bool) -> str | None:

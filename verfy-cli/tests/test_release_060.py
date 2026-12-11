@@ -82,7 +82,8 @@ class Launch(unittest.TestCase):
             slow = ["powershell", "-NoProfile", "-Command", "Start-Sleep 6; Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://169.254.169.254/latest/meta-data/"] \
                 if os.name == "nt" else ["sh", "-c", "sleep 6; curl -s -m 5 http://169.254.169.254/latest/meta-data/"]
             code = f"import subprocess,time; t=time.time(); subprocess.call({slow!r}); print('took', round(time.time()-t))"
-            r = subprocess.run([sys.executable, "-m", "verfy", "launch", "--", sys.executable, "-c", code], cwd=ws, capture_output=True, text=True,
+            py = getattr(sys, "_base_executable", None) or sys.executable  # a venv's python.exe on Windows is a launcher with a child of its own
+            r = subprocess.run([sys.executable, "-m", "verfy", "launch", "--", py, "-c", code], cwd=ws, capture_output=True, text=True,
                                timeout=120, env={**os.environ, "VERFY_HOME": home, "PYTHONPATH": str(ROOT / "src")})
             self.assertIn("stopped", r.stderr)
             if os.name == "nt":  # PowerShell's command line names the address, so it is stopped at once; on macOS curl is, after the sleep

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "verfy"
-version = "0.60.0"
+version = "0.61.0"
 description = "Verfy: guard coding-agent tool calls, scan and lock MCP tools, and sign a verifiable receipt for every action."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -47,3 +47,10 @@ packages = ["verfy", "verfy.data", "verfy.integrations"]
 
 [tool.setuptools.package-data]
 verfy = ["data/*.json"]
+
+[tool.coverage.run]
+# CI's Test coverage job: the CLI is mostly tested by starting it (`python -m verfy ...`), so those runs count too
+branch = true
+source_pkgs = ["verfy"]
+parallel = true
+patch = ["subprocess"]

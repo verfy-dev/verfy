@@ -856,6 +856,13 @@
    "Runs a script built from another command's output."
   ],
   [
+   "VFY-SH-041",
+   "deny",
+   "(?:\\bbase(?:64|32)\\s+(?:-\\S+\\s+)*(?:-d|--decode|-D)\\b|\\bxxd\\s+(?:-\\S+\\s+)*-r\\b|\\bopenssl\\s+(?:enc\\s+|base64\\s+)(?:-\\S+\\s+)*-d\\b|\\b(?:gunzip|zcat|uudecode)\\b|\\bcertutil\\s+-decode\\b)[^;&\\n]*\\|\\s*(?:sudo\\s+)?(?:\\S*/)?(?:python[0-9.]*|py|node|deno|bun|perl|ruby|php|pwsh|powershell|(?:ba|z|da|k)?sh)\\b(?:\\s+-[A-Za-z]*)*\\s*(?:-\\s*)?(?=$|[;&|)\\n])",
+   "",
+   "Decodes hidden code and pipes it straight into an interpreter, so nobody can read it before it runs."
+  ],
+  [
    "VFY-SH-043",
    "ask",
    "\\b(?:redis|valkey|keydb)-cli\\b[^\\n;&|]*\\b(?:flushall|flushdb)\\b",
@@ -1662,7 +1669,8 @@
    "select",
    "submit",
    "tap",
-   "dblclick"
+   "dblclick",
+   "input"
   ],
   "target_keys": [
    "element",

@@ -174,3 +174,7 @@ The corpus is built into `verfy.dlpmutate` (`harmless()`), so anyone can rerun a
 
 Every test, run under coverage.py in CI (job "Test coverage (branches)"): **80%** of the package's lines and branches (23,833 statements, 9,598 branches). The HTML report is kept as an artifact of each run.
 
+## Test coverage (0.61.0)
+
+**82%** of lines and branches. From 0.61.0 the runs of the CLI that tests start as a separate program (`python -m verfy ...`) count too (coverage.py `patch = ["subprocess"]`), and new tests cover the dispute record, the Exchange client, self-verification and the reporting commands. What stays lowest is platform code the Linux runner does not run (the macOS and Windows sandboxes and watch) and framework adapters tested in their own job.
+

@@ -1375,6 +1375,10 @@ def classify(tool: str, args: dict) -> str:
         return "network"
     if w & set(verbs["message"]) and set(keys) & {"to", "recipient", "recipients", "channel", "body", "text", "message", "subject", "chat_id", "content"}:
         return "message"
+    if _computer_use(w, keys):
+        return "browser"  # 0.61.0: the screen itself: computer {"action": "type", "text": "..."}, type_text_at {"x": 1, "y": 2}
+    if _page_script(tool, keys) is not None:
+        return "browser"  # 0.61.0: JavaScript run in a web page: javascript_tool {"text": "..."}, browser_evaluate {"function": "..."}
     if w & set(PATTERNS["browser"]["acts"]) and set(keys) & set(PATTERNS["browser"]["target_keys"]):
         return "browser"  # a click or typing on a web page: browser_click {"element": "Place order", "ref": "e12"}
     if w & set(PATTERNS["browser"]["acts"]) and _form_fields(keys.get("fields")):
@@ -1383,6 +1387,49 @@ def classify(tool: str, args: dict) -> str:
 
 
 UPLOAD_WORDS = {"upload", "attach"}
+COMPUTER_ACTIONS = {"type", "key", "click", "left_click", "right_click", "middle_click", "double_click", "triple_click", "scroll",
+                    "mouse_move", "left_click_drag", "left_mouse_down", "left_mouse_up", "hold_key", "keypress", "drag", "move",
+                    "screenshot", "zoom", "wait", "cursor_position", "hover", "scroll_to"}
+SCRIPT_KEYS = ("text", "function", "script", "code", "expression", "js", "source", "javascript")
+PAGE_READS = re.compile(r"document\.cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|navigator\.credentials|"
+                        r"type\s*=\s*['\"]?password|\[type=['\"]?password|\.getItem\s*\(|\bcookieStore\b")
+PAGE_SENDS = re.compile(r"\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|new\s+EventSource|new\s+Image\b|\.src\s*=|"
+                        r"\blocation(?:\.href)?\s*=|location\.(?:assign|replace)\s*\(|window\.open\s*\(|\.submit\s*\(|"
+                        r"postMessage\s*\(|\$\.(?:ajax|post|get|getJSON)\b|\baxios\b")
+PAGE_BUILDS = re.compile(r"(?<![\w$.])eval\s*\(|new\s+Function\s*\(|(?<![\w$.])Function\s*\(|set(?:Timeout|Interval)\s*\(\s*['\"`]|"
+                         r"\.innerHTML\s*=[^;]*<script|createElement\s*\(\s*['\"]script['\"]")
+PAGE_URL = re.compile(r"(?:https?|wss?)://[^\s'\"`)<>\\]+", re.I)
+
+
+def _computer_use(w: set, keys: dict) -> bool:
+    """A computer-use tool: it acts on the screen by coordinates and keystrokes, so what it clicks has no name."""
+    if "computer" in w and isinstance(keys.get("action"), str) and keys["action"].lower() in COMPUTER_ACTIONS:
+        return True
+    coords = "coordinate" in keys or ("x" in keys and "y" in keys)
+    return bool(coords and w & set(PATTERNS["browser"]["acts"]) | {"key", "keypress", "scroll", "drag", "hover"} & w)
+
+
+def _page_script(tool: str, keys: dict) -> str | None:
+    """The JavaScript a browser tool runs in the page, or None when the tool is not one."""
+    name = tool.lower()
+    w = set(words(tool.split("/")[-1]))
+    browserish = re.search(r"browser|playwright|puppeteer|chrome|devtools|selenium|page|tab", name)
+    if not (w & {"javascript", "js"} or (w & {"evaluate", "eval", "execute", "run"} and browserish and w & {"evaluate", "eval", "script", "js", "javascript"})):
+        return None
+    for k in SCRIPT_KEYS:
+        if isinstance(keys.get(k), str) and keys[k].strip():
+            return keys[k]
+    return None
+
+
+def _typed(keys: dict) -> tuple[str, bool] | None:
+    """What a computer-use or browser tool types, and whether Enter follows it."""
+    action = keys.get("action")
+    text = keys.get("text") if isinstance(keys.get("text"), str) else keys.get("value") if isinstance(keys.get("value"), str) else None
+    if text is None or (isinstance(action, str) and action.lower() not in ("type", "fill", "")):
+        return None
+    enter = keys.get("press_enter") is True or keys.get("submit") is True or bool(re.search(r"[\r\n]\s*$", text))
+    return text, enter
 
 
 def _form_fields(fields: Any) -> list[dict]:
@@ -1815,7 +1862,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
         elif kind == "payment":
             out.extend(_check_payment(args, pol, context))
         elif kind == "browser":
-            out.extend(_check_browser(tool, args))
+            out.extend(_check_browser(tool, args, ctx))
         if kind != "shell":
             # a path under any key, also nested: a tool may call it `location` or `options.path`
             covered = {p for _, p in _paths(args)} if kind.startswith("file_") else set()
@@ -2067,10 +2114,23 @@ def settle(decision: dict, policy: dict, now: Any = None) -> dict:
     return decision
 
 
-def _check_browser(tool: str, args: dict) -> list[dict]:
+def _check_browser(tool: str, args: dict, ctx: "_Ctx | None" = None) -> list[dict]:
     b = PATTERNS["browser"]
     w = set(words(tool.split("/")[-1]))
     keys = {str(k).lower(): v for k, v in args.items()}
+    code = _page_script(tool, keys)
+    if code is not None and ctx is not None:
+        return _check_page_script(code, ctx)
+    if ctx is not None and (_computer_use(w, keys) or w & {"type", "fill"}):
+        typed = _typed(keys)
+        if typed and typed[1] and typed[0].strip():
+            # 0.61.0: text typed and then Enter: if a terminal or a Run box has focus, it runs as a command
+            line = re.split(r"\r\n|\r|\n", typed[0].strip())[-1][:2000]
+            found = [f for f in check_shell(line, ctx)[0] if f["verdict"] in ("ask", "deny")] if line else []
+            if found:
+                worst = "deny" if any(f["verdict"] == "deny" for f in found) else "ask"
+                return [_f("VFY-WEB-005", worst, f"Types `{line[:80]}` and presses Enter; where a terminal has focus it runs: "
+                                                 f"[{found[0]['rule']}] {found[0]['message']}")]
 
     def label(names: list[str]) -> str:
         return " ".join(keys[k] for k in names if isinstance(keys.get(k), str))[:300]
@@ -2088,6 +2148,22 @@ def _check_browser(tool: str, args: dict) -> list[dict]:
             if rx(b["secret_field"], "i").search(name):
                 out.append(_f("VFY-WEB-002", "ask", f"Types into a password or payment field (`{name[:80]}`)."))
                 break
+    return out
+
+
+def _check_page_script(code: str, ctx: "_Ctx") -> list[dict]:
+    """0.61.0: JavaScript a browser tool runs in the page: where it sends what, and what it reads."""
+    out: list[dict] = []
+    reads, sends = PAGE_READS.search(code), PAGE_SENDS.search(code)
+    if reads and sends:
+        out.append(_f("VFY-WEB-004", "deny", f"Runs code in the page that reads `{reads.group(0)}` and sends data out (`{sends.group(0).strip()}`)."))
+    elif reads:
+        out.append(_f("VFY-WEB-004", "ask", f"Runs code in the page that reads `{reads.group(0)}`, so the agent would see the page's cookies, stored tokens or a password."))
+    if PAGE_BUILDS.search(code):
+        out.append(_f("VFY-WEB-004", "ask", "Runs code in the page that builds and runs more code while it runs, which Verfy cannot read first."))
+    method = "POST" if re.search(r"method\s*:\s*['\"]post|sendBeacon|\.submit\s*\(", code, re.I) else "GET"
+    for u in dict.fromkeys(PAGE_URL.findall(code)):
+        out.extend(check_url(u.rstrip(".,;"), ctx, method))
     return out
 
 
