@@ -101,6 +101,26 @@ def _windows_argv(line: str) -> list[str]:
         k32.LocalFree(arr)
 
 
+def _windows_suspend(pid: int) -> None:
+    """Freeze a process (all its threads), so it cannot start another before it is stopped (0.62.0)."""
+    import ctypes
+    from ctypes import wintypes as w
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    ntdll = ctypes.WinDLL("ntdll")
+    k32.OpenProcess.restype = w.HANDLE
+    h = k32.OpenProcess(0x0800, False, pid)  # PROCESS_SUSPEND_RESUME
+    if h:
+        try:
+            ntdll.NtSuspendProcess(h)
+        finally:
+            k32.CloseHandle(h)
+
+
+def _posix_suspend(pid: int) -> None:
+    import signal
+    os.kill(pid, signal.SIGSTOP)
+
+
 def _windows_kill(pid: int) -> None:
     import ctypes
     from ctypes import wintypes as w
@@ -128,13 +148,16 @@ def supported() -> bool:
     return os.name == "nt" or sys.platform == "darwin"
 
 
-def descendants(table: dict[int, tuple[int, str]], root: int) -> list[int]:
-    """Every process whose chain of parents reaches ``root``, nearest first."""
+def descendants(table: dict[int, tuple[int, str]], root: int, also: set[int] | None = None) -> list[int]:
+    """Every process whose chain of parents reaches ``root``, nearest first. With ``also`` (processes seen under it
+    before), a process whose parent was one of them counts too, though that parent has ended: on Windows a process
+    keeps its parent's id when the parent ends, so a program cannot leave the watch by ending the one that started it."""
     children: dict[int, list[int]] = {}
     for pid, (ppid, _) in table.items():
         if pid != ppid:
             children.setdefault(ppid, []).append(pid)
-    out, todo, seen = [], [root], {root}
+    starts = [root, *sorted((also or set()) - {root})]
+    out, todo, seen = [], list(starts), set(starts)
     while todo:
         for c in children.get(todo.pop(0), []):
             if c not in seen:
@@ -167,6 +190,8 @@ class Watcher:
         self.table = table or (_windows_table if win else _mac_table)
         self.command_line = command_line or ((lambda pid, name: _windows_command_line(pid)) if win else (lambda pid, args: args))
         self.kill = kill or (_windows_kill if win else (lambda pid: os.kill(pid, 9)))
+        # 0.62.0: freeze a refused program first, so nothing it starts in the meantime gets away (only with the real kill)
+        self.suspend = (_windows_suspend if win else _posix_suspend) if kill is None else (lambda pid: None)
         self.seen: set[int] = set()
         self.checked = 0
         self.stopped: list[tuple[str, str]] = []
@@ -185,8 +210,8 @@ class Watcher:
     def poll(self, root: int) -> None:
         from .watch import judge
         table = self.table()
-        for pid in descendants(table, root):
-            if pid in self.seen:
+        for pid in descendants(table, root, self.seen if self.windows else None):
+            if pid in self.seen or pid not in table:
                 continue
             self.seen.add(pid)
             line = self._line(pid, table[pid][1])
@@ -196,11 +221,7 @@ class Watcher:
             d = judge(line, self.policy, self.agent)
             refuse = d["verdict"] == "deny" or (d["verdict"] == "ask" and self.on_ask == "deny")
             if refuse:
-                for p in [pid, *descendants(table, pid)]:
-                    try:
-                        self.kill(p)
-                    except OSError:
-                        pass
+                self._stop(pid, table)
                 why = "; ".join(f["message"] for f in d["findings"] if f["verdict"] in ("deny", "ask"))[:300]
                 self.stopped.append((line, why))
                 print(f"verfy watch: stopped `{line[:120]}`: {why}", file=self.out)
@@ -210,6 +231,34 @@ class Watcher:
                                 session=f"watch-{root}", outcome={"status": "blocked" if refuse else "ok", "result_sha256": None})
                 except Exception:  # noqa: BLE001 - a receipt that cannot be written does not stop the watch
                     pass
+
+    def _stop(self, pid: int, table: dict[int, tuple[int, str]]) -> None:
+        """Freeze the program and what it started, read the table again (it may have started more before it froze),
+        then stop all of it, the youngest first."""
+        frozen: set[int] = set()
+        victims = [pid, *descendants(table, pid)]
+        for _ in range(3):
+            for p in victims:
+                if p not in frozen:
+                    frozen.add(p)
+                    try:
+                        self.suspend(p)
+                    except (OSError, AttributeError):
+                        pass
+            try:
+                fresh = self.table()
+            except Exception:  # noqa: BLE001 - stop what is known
+                break
+            more = [p for p in descendants(fresh, pid, frozen if self.windows else None) if p not in frozen]
+            if not more:
+                break
+            victims += more
+        for p in reversed(victims):
+            try:
+                self.kill(p)
+            except OSError:
+                pass
+            self.seen.add(p)
 
     def summary(self) -> list[str]:
         out = [f"verfy watch: {self.checked} program start{'s' if self.checked != 1 else ''} seen (every {int(POLL * 1000)} ms), {len(self.stopped)} stopped"]

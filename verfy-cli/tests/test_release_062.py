@@ -221,5 +221,37 @@ class Servers(unittest.TestCase):
             self.assertNotEqual(meta.stdout.strip(), "200", meta.stderr)
 
 
+class WatchOrphans(unittest.TestCase):
+    def test_a_child_whose_parent_ended_is_still_watched(self):
+        import io
+        from verfy import procwatch
+        pol = load_policy({"shell": {"allow": ["python", "bash"]}})
+        table = {100: (1, "bash"), 101: (100, "python run.py"), 102: (101, "ping -n 30 127.0.0.1")}
+        killed = []
+        import shlex
+        w = procwatch.Watcher(pol, table=lambda: table, command_line=lambda pid, info: info, kill=killed.append, out=io.StringIO(), windows=True)
+        with mock.patch.object(procwatch, "_windows_argv", shlex.split):  # the Windows rules for a command line, on any system
+            w.poll(100)
+            self.assertIn(102, killed)
+            # the parent ended; on Windows the child keeps its parent's id, and is still under the watch
+            table2 = {100: (1, "bash"), 103: (101, "ping -n 30 127.0.0.2")}
+            w.table = lambda: table2
+            w.poll(100)
+        self.assertIn(103, killed)
+
+    def test_what_starts_while_it_is_being_stopped_is_stopped_too(self):
+        import io
+        from verfy import procwatch
+        pol = load_policy({"shell": {"allow": ["bash"]}})
+        first = {100: (1, "bash"), 101: (100, "ping -n 30 127.0.0.1")}
+        later = {**first, 102: (101, "ping -n 30 127.0.0.3")}  # started between the read and the stop
+        reads = [first, later, later]
+        killed = []
+        w = procwatch.Watcher(pol, table=lambda: reads.pop(0) if reads else later, command_line=lambda pid, info: info, kill=killed.append,
+                              out=io.StringIO(), windows=False)
+        w.poll(100)
+        self.assertEqual(sorted(killed), [101, 102])
+
+
 if __name__ == "__main__":
     unittest.main()

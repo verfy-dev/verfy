@@ -38,7 +38,7 @@ class Polling(unittest.TestCase):
         w.poll(100)
         w.poll(100)  # each process is seen once
         self.assertEqual(sorted(killed), [102, 103])
-        self.assertEqual(w.checked, 4)
+        self.assertEqual(w.checked, 3)  # 0.62.0: 103 is stopped with 102, not checked on its own afterwards
         self.assertEqual([r["outcome"]["status"] for r in records].count("blocked"), 1)
         self.assertIn("stopped", w.summary()[0])
 
