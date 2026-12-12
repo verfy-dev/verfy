@@ -2,6 +2,20 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.62.0 (2026-12-12)
+
+Holding instead of asking: MCP servers and commands that cannot be read first run inside this system's sandbox; the
+window that has focus, remote servers and page code are checked more closely; and a red team for all of it on three
+systems.
+
+- **MCP servers in the sandbox.** `verfy proxy --contain` (and `verfy setup --contain-servers --write` for every local server) runs a server inside this system's sandbox with every program it starts checked. Linux: Landlock keeps its writes to the project and, from Linux 6.7, its connections to Verfy's proxy, under the watch. macOS: Seatbelt keeps writes to the project and lets it connect only to the proxy. Windows: low integrity in a job keeps writes to the project, its connections go through the proxy, and the watch outside follows everything inside (checked on Windows: a server's helper that reached for the cloud metadata address was stopped in 0.1 s, and its write outside the project refused). A Playwright MCP server's browser goes through the proxy too (`PLAYWRIGHT_MCP_PROXY_SERVER`).
+- **macOS: connections only through the proxy.** `verfy run --native-sandbox --proxy` on macOS has the kernel refuse any connection that does not go to Verfy's proxy, which checks each host against the policy before the connection is made (checked on a Mac in CI).
+- **Commands that cannot be read are held, not asked about** (opt in: `"scripts": {"contain": "on"}` in your own policy). When every finding is one of the asks for code Verfy cannot read first (code decoded or downloaded and run, machine code, a script piped into a shell, inline code it cannot follow, a program from a temporary folder), Claude Code runs the command inside the sandbox instead (`updatedInput`), and the receipt says `"sandbox": "verfy-contain"`. Anything blocked stays blocked, anything else still asks, and a project's policy cannot turn it on. On Windows only a plain command (no shell syntax) can be held, since Git Bash cannot start at low integrity; the rest still asks.
+- **The window that has focus.** For a computer-use call the hook asks the system which program has focus (Windows: the foreground window; macOS: the frontmost application, no permission needed; Linux with X11: `xdotool`). Text typed into a terminal is checked as a command even without Enter (VFY-WEB-005). It only adds findings; `VERFY_FOCUS=off` turns it off.
+- **Remote MCP servers.** What is handed to a remote server (`verfy bridge --url`) leaves this computer, so a key in its arguments is refused and personal data asks, as for any other send.
+- **Page code, harder to hide.** Bracket access (`document['cookie']`), aliases (`const f = fetch`), every way a page sends (images, beacons, sockets, `location`, `postMessage`), and names built while the code runs (`d['coo' + 'kie']`, `Reflect.get`, `atob`) or modules loaded from the network now count (VFY-WEB-004).
+- **`verfy bench surfaces`**, a new red team: 488 attacks on page code, the screen, remote servers and hidden code, built from parts, and 29 harmless inputs of the same shapes: 0 got through, 0 false alarms; the browser engine gives the same answer on every one. **Every red team now runs on Linux, macOS and Windows** nightly and on each release tag (`.github/workflows/adversarial.yml`). They are written by the people who write the rules, so they are not an independent test; `docs/ADVERSARIAL_TESTING.md` says how outside testers can try and report.
+
 ## 0.61.0 (2026-12-11)
 
 What an agent does on the screen and inside web pages, what an MCP server starts, and code that is hidden until it runs.

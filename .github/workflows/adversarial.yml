@@ -1,0 +1,49 @@
+# Every red team on Linux, macOS and Windows: the shell rewrites (bench mutate), secrets and personal data (bench dlp),
+# identity and mandates (bench trust), the screen, pages, remote servers and hidden code (bench surfaces), and the open
+# Agent Security Benchmark (bench security). Nightly, on each release tag and by hand. A miss or a false alarm fails the
+# run; the JSON of each is kept as an artifact. These attacks are written by the people who write the rules, so they
+# are not an independent test: docs/ADVERSARIAL_TESTING.md says how outside testers can try, and how to report.
+name: Adversarial
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    tags: ["cli-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  red-team:
+    name: Red teams (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install this checkout
+        run: python -m pip install --disable-pip-version-check ./verfy-cli
+      - name: Every red team
+        shell: bash
+        run: |
+          status=0
+          for what in mutate dlp trust surfaces security; do
+            verfy bench "$what" --json > "bench-$what.json" || status=1
+            python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[2], {k: (len(v) if isinstance(v, list) else v) for k, v in d.items() if k in ('attacks', 'variants', 'misses', 'false_alarms', 'accepted', 'score')})" "bench-$what.json" "$what" || true
+          done
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: red-team-${{ matrix.os }}
+          path: bench-*.json

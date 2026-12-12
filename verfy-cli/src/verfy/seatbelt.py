@@ -47,7 +47,7 @@ def exec_paths(names: list[str]) -> list[str]:
     return out
 
 
-def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None) -> str:
+def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None, proxy_port: int | None = None) -> str:
     """The Seatbelt profile: everything allowed, then every write refused, then writes under these folders allowed
     again (in Seatbelt the last rule that matches decides). With ``exec_allow`` (paths), starting any other program is
     refused too."""
@@ -61,12 +61,16 @@ def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str
         f"(allow file-write* {subpaths} (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\")"
         " (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))",
         *(["(deny process-exec*)", "(allow process-exec* " + " ".join(f"(literal {_q(p)})" for p in exec_allow) + ")"] if exec_allow else []),
+        # 0.62.0: with Verfy's proxy, the only connection out is to the proxy (and local sockets), refused by the kernel otherwise
+        *(["(deny network-outbound)", "(allow network-outbound (remote unix-socket))",
+           f'(allow network-outbound (remote ip "localhost:{int(proxy_port)}"))'] if proxy_port else []),
     ]) + "\n"
 
 
-def run(command: list[str], workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None) -> int:
+def run(command: list[str], workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None,
+        env: dict | None = None, proxy_port: int | None = None) -> int:
     exe = shutil.which("sandbox-exec") or "/usr/bin/sandbox-exec"
     if not Path(exe).exists():
         raise OSError("sandbox-exec is not on this Mac")
     allowed = exec_paths([command[0], *exec_allow]) if exec_allow is not None else None
-    return subprocess.call([exe, "-p", profile(workspace, extra, allowed), *command])  # noqa: S603 - the person's own command
+    return subprocess.call([exe, "-p", profile(workspace, extra, allowed, proxy_port), *command], env=env)  # noqa: S603 - the person's own command

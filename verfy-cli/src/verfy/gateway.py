@@ -65,6 +65,8 @@ class Gateway:
                  stdin: IO[bytes] | None = None, stdout: IO[bytes] | None = None,
                  log: Callable[[str], None] | None = None, team_transport: Callable | None = None, poll_seconds: float = 2.0):
         self.command = command
+        # 0.62.0: a remote server (verfy bridge --url): its arguments leave this computer, so secrets in them are refused
+        self.remote = "bridge" in command and "--url" in command
         self.server = server
         self.policy = policy
         self.policy_sha = policy_digest(policy)
@@ -228,7 +230,8 @@ class Gateway:
         from ._util import verfy_home
         control.live(self.policy, verfy_home())  # a grant revoked while the gateway runs ends here at once (0.49.0)
         decision = check(action, self.policy, {**totals, "tool": meta, "known_tools": list(self.tool_meta), "untrusted": self.outside,
-                                               "instructions": self.instructions, "agent": "mcp:" + self.server})
+                                               "instructions": self.instructions, "agent": "mcp:" + self.server,
+                                               **({"remote": True} if self.remote else {})})
         if name in self.imported:
             f = self.imported[name]
             decision["findings"] = [{"rule": "VFY-IMP-001", "verdict": "deny", "message": f"`{name}` is rated high by {f['source']} ({f['rule']}): {f['message'][:200]}"}, *decision.get("findings", [])]

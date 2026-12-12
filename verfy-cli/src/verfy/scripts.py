@@ -166,7 +166,10 @@ def settings(policy: dict) -> dict:
     read = s.get("read", "on")
     if read not in ("on", "off"):
         raise ValueError("scripts.read must be on or off")
-    return {"read": read}
+    contain = s.get("contain", "off")
+    if contain not in ("on", "off"):
+        raise ValueError("scripts.contain must be on or off")
+    return {"read": read, "contain": contain}
 
 
 def _base(name: str) -> str:

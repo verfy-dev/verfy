@@ -996,6 +996,11 @@ def cmd_bench(args) -> int:
         res = {"version": __version__, **speed.run(hook=not getattr(args, "no_hook", False))}
         print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + speed.report(res))
         return 1 if res["over_target"] else 0
+    if args.what == "surfaces":  # the screen, web pages, remote MCP servers and hidden code (0.62.0)
+        from . import surfacebench
+        res = {"version": __version__, **surfacebench.run()}
+        print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + surfacebench.report(res, show_all=args.missed))
+        return 1 if res["misses"] or res["false_alarms"] else 0
     if args.what == "trust":  # identity, mandates and messages between agents (0.54.0)
         from . import trustbench
         res = {"version": __version__, **trustbench.run()}
@@ -1732,7 +1737,7 @@ def register(sub, pol) -> None:
     p.set_defaults(fn=cmd_slo)
 
     p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks; `bench security` runs the Verfy Agent Security Benchmark")
-    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp", "trust", "speed"], help="speed: P50/P95/P99 of a decision in-process, in a Recorder and as a hook process; trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
+    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp", "trust", "speed", "surfaces"], help="surfaces: page code that steals cookies or tokens, text typed on the screen, keys handed to remote MCP servers, decoded code piped into an interpreter, and harmless inputs of the same shapes; speed: P50/P95/P99 of a decision in-process, in a Recorder and as a hook process; trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
     p.add_argument("--category", help="with security: only this category, such as ASI01")
     p.add_argument("--missed", action="store_true", help="with security: list each attack that got through and each false alarm")
     p.add_argument("--no-hook", dest="no_hook", action="store_true", help="with speed: skip timing the hook as its own process")

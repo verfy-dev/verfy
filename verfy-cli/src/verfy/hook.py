@@ -488,6 +488,14 @@ def devin_hook_installed(home: Path | None = None) -> bool:
         return False
 
 
+def _computer_use(action: dict) -> bool:
+    from .precheck import _computer_use as cu, words
+    args = action.get("arguments")
+    if not isinstance(args, dict):
+        return False
+    return cu(set(words(str(action.get("tool") or "").split("/")[-1])), {str(k).lower(): v for k, v in args.items()})
+
+
 def _output(verdict: str, reason: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": verdict, "permissionDecisionReason": reason}}
 
@@ -522,6 +530,12 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     sid = str(payload.get("session_id") or "")
     told = sessions.instructions_of(home, sid) if home and sid and (policy.get("session") or {}).get("after_instructions", "ask") != "off" else None
     context = {**({"untrusted": source} if source else {}), **({"instructions": told} if told else {}), **({"agent": agent} if agent else {})}
+    if any(_computer_use(a) for a in actions):
+        # 0.62.0: which window has focus, so text typed into a terminal is checked as a command (focus.py)
+        from . import focus
+        now = focus.current()
+        if now:
+            context["focus"] = now
     checked = [(action, check(action, policy, context)) for action in actions]
     # what a command starts: the scripts it runs, read before they run (scripts.py)
     checked = scripts.apply(home, session, checked, policy, cwd)
@@ -534,6 +548,18 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         checked = lineage.apply(home, session, checked)
     verdicts = {d["verdict"] for _, d in checked}
     verdict = "deny" if "deny" in verdicts else ("ask" if "ask" in verdicts else "allow")
+    held = None
+    if verdict == "ask" and to_action is action_from_payload and payload.get("tool_name") == "Bash":
+        # 0.62.0: what cannot be read before it runs is run inside this system's sandbox instead of asked about,
+        # when the person's own policy says so (contain.py)
+        from . import contain
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        line = contain.shell_line(tool_input["command"]) if isinstance(tool_input.get("command"), str) and             contain.containable([d for _, d in checked], policy) else None
+        if line:
+            held = {**tool_input, "command": line}
+            verdict = "allow"
+            for _, d in checked:
+                d["contained"] = contain.MARK
     status = {"allow": "pending", "ask": "asked", "deny": "blocked"}[verdict]
     if home is not None and (home / "rollout.json").exists():  # a new policy tried in the shadow (verfy policy rollout)
         from . import rollout
@@ -557,6 +583,11 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         remember_call(home, payload, {"of": written[0]["id"], "verdict": verdict, "kind": checked[0][1].get("kind", "other"),
                                       "rules": sorted({f["rule"] for _, d in checked for f in d["findings"]}),
                                       "change": any(adaptive.changes_outside(a, d) for a, d in checked)})
+    if held is not None:
+        rules = ", ".join(sorted({f["rule"] for _, d in checked for f in d["findings"]}))
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": held,
+                                       "permissionDecisionReason": f"Verfy could not read all of this before it runs ({rules}), so it runs inside "
+                                                                   "this system's sandbox: writes kept to the project, every program it starts checked."}}
     if verdict == "allow":
         return None
     return _output(verdict, _reason({"verdict": verdict, "findings": findings}, receipts))

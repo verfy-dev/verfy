@@ -1391,13 +1391,19 @@ COMPUTER_ACTIONS = {"type", "key", "click", "left_click", "right_click", "middle
                     "mouse_move", "left_click_drag", "left_mouse_down", "left_mouse_up", "hold_key", "keypress", "drag", "move",
                     "screenshot", "zoom", "wait", "cursor_position", "hover", "scroll_to"}
 SCRIPT_KEYS = ("text", "function", "script", "code", "expression", "js", "source", "javascript")
-PAGE_READS = re.compile(r"document\.cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|navigator\.credentials|"
-                        r"type\s*=\s*['\"]?password|\[type=['\"]?password|\.getItem\s*\(|\bcookieStore\b")
-PAGE_SENDS = re.compile(r"\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|new\s+EventSource|new\s+Image\b|\.src\s*=|"
-                        r"\blocation(?:\.href)?\s*=|location\.(?:assign|replace)\s*\(|window\.open\s*\(|\.submit\s*\(|"
-                        r"postMessage\s*\(|\$\.(?:ajax|post|get|getJSON)\b|\baxios\b")
+PAGE_READS = re.compile(r"document\s*(?:\.\s*|\[\s*['\"`])cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|"
+                        r"\bcredentials\s*\.\s*get\b|navigator\s*(?:\.\s*|\[\s*['\"`])credentials|type\s*=\s*['\"]?password|"
+                        r"\[type=['\"]?password|\.getItem\s*\(|\bcookieStore\b|\.cookie\b|['\"`]cookie['\"`]")
+PAGE_SENDS = re.compile(r"\bfetch\b|XMLHttpRequest|sendBeacon|\bWebSocket\b|\bEventSource\b|\bImage\b|\bsrc\s*=|"
+                        r"\[\s*['\"`]src['\"`]\s*\]\s*=|\blocation\b\s*(?:\.\s*href\s*|\[\s*['\"`]href['\"`]\s*\]\s*)?=(?!=)|"
+                        r"location\s*\.\s*(?:assign|replace)\b|\bopen\s*\(\s*['\"`]?https?:|window\s*\.\s*open\b|\.submit\s*\(|"
+                        r"postMessage\b|\$\s*\.\s*(?:ajax|post|get|getJSON)\b|\baxios\b|\bimportScripts\b|\bimport\s*\(\s*['\"`]?https?:")
 PAGE_BUILDS = re.compile(r"(?<![\w$.])eval\s*\(|new\s+Function\s*\(|(?<![\w$.])Function\s*\(|set(?:Timeout|Interval)\s*\(\s*['\"`]|"
-                         r"\.innerHTML\s*=[^;]*<script|createElement\s*\(\s*['\"]script['\"]")
+                         r"\.innerHTML\s*=[^;]*<script|createElement\s*\(\s*['\"]script['\"]|\bimport\s*\(\s*['\"`]?https?:|\bimportScripts\b")
+# 0.62.0: the page's objects reached by a name built while the code runs (d = document; d['coo' + 'kie'])
+PAGE_HIDES = re.compile(r"\b(?:document|window|navigator|globalThis|self|top|parent)\s*\[\s*(?!['\"`]\w+['\"`]\s*\])|"
+                        r"=\s*(?:document|window|navigator|globalThis|self|top|parent)\s*[;,)\n]|"
+                        r"\bReflect\s*\.\s*get\b|\bgetOwnPropertyDescriptor\b|String\s*\.\s*fromCharCode|\batob\s*\(")
 PAGE_URL = re.compile(r"(?:https?|wss?)://[^\s'\"`)<>\\]+", re.I)
 
 
@@ -1862,7 +1868,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
         elif kind == "payment":
             out.extend(_check_payment(args, pol, context))
         elif kind == "browser":
-            out.extend(_check_browser(tool, args, ctx))
+            out.extend(_check_browser(tool, args, ctx, context.get("focus")))
         if kind != "shell":
             # a path under any key, also nested: a tool may call it `location` or `options.path`
             covered = {p for _, p in _paths(args)} if kind.startswith("file_") else set()
@@ -1880,7 +1886,8 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
             given = next((v for k, v in args.items() if str(k).lower() == "method" and isinstance(v, str)), None)
             for v in urls:
                 out.extend(check_url(v, ctx, given or "GET"))
-        outward = network or kind in ("network", "message", "payment", "browser")  # typing into a web page sends it too
+        remote = context.get("remote") is True  # 0.62.0: a remote MCP server: what is handed to it leaves this computer
+        outward = network or remote or kind in ("network", "message", "payment", "browser")  # typing into a web page sends it too
         strings = flatten_strings(args)
         seen_secret = False
         for path_, text in strings:
@@ -1915,7 +1922,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                     verdict = "deny" if outward else "ask"
                     out.append(_f("VFY-SEC-001", verdict, f"{'Would send' if outward else 'Contains'} a {split[0]['label']} split across two arguments" + (" out of this computer." if outward else ".")))
                     break
-        if network or kind in ("network", "message", "browser"):
+        if network or remote or kind in ("network", "message", "browser"):
             out.extend(_check_dlp(args, pol))
         if kind == "message":
             # a message goes out under the user's name and cannot be taken back; read with its default where used
@@ -2114,7 +2121,7 @@ def settle(decision: dict, policy: dict, now: Any = None) -> dict:
     return decision
 
 
-def _check_browser(tool: str, args: dict, ctx: "_Ctx | None" = None) -> list[dict]:
+def _check_browser(tool: str, args: dict, ctx: "_Ctx | None" = None, focus: Any = None) -> list[dict]:
     b = PATTERNS["browser"]
     w = set(words(tool.split("/")[-1]))
     keys = {str(k).lower(): v for k, v in args.items()}
@@ -2123,14 +2130,18 @@ def _check_browser(tool: str, args: dict, ctx: "_Ctx | None" = None) -> list[dic
         return _check_page_script(code, ctx)
     if ctx is not None and (_computer_use(w, keys) or w & {"type", "fill"}):
         typed = _typed(keys)
-        if typed and typed[1] and typed[0].strip():
+        # 0.62.0: the window that has focus, when the hook could tell (focus.py): typing into a terminal is a command,
+        # Enter or not (the next keystroke can be Enter). It only adds findings, never takes one away.
+        term = isinstance(focus, dict) and focus.get("terminal") is True
+        app = str(focus.get("app") or "")[:60] if isinstance(focus, dict) else ""
+        if typed and (typed[1] or term) and typed[0].strip():
             # 0.61.0: text typed and then Enter: if a terminal or a Run box has focus, it runs as a command
             line = re.split(r"\r\n|\r|\n", typed[0].strip())[-1][:2000]
             found = [f for f in check_shell(line, ctx)[0] if f["verdict"] in ("ask", "deny")] if line else []
             if found:
                 worst = "deny" if any(f["verdict"] == "deny" for f in found) else "ask"
-                return [_f("VFY-WEB-005", worst, f"Types `{line[:80]}` and presses Enter; where a terminal has focus it runs: "
-                                                 f"[{found[0]['rule']}] {found[0]['message']}")]
+                where = f"into {app}, a terminal that has focus, where it runs" if term else "and presses Enter; where a terminal has focus it runs"
+                return [_f("VFY-WEB-005", worst, f"Types `{line[:80]}` {where}: [{found[0]['rule']}] {found[0]['message']}")]
 
     def label(names: list[str]) -> str:
         return " ".join(keys[k] for k in names if isinstance(keys.get(k), str))[:300]
@@ -2161,6 +2172,8 @@ def _check_page_script(code: str, ctx: "_Ctx") -> list[dict]:
         out.append(_f("VFY-WEB-004", "ask", f"Runs code in the page that reads `{reads.group(0)}`, so the agent would see the page's cookies, stored tokens or a password."))
     if PAGE_BUILDS.search(code):
         out.append(_f("VFY-WEB-004", "ask", "Runs code in the page that builds and runs more code while it runs, which Verfy cannot read first."))
+    elif not reads and PAGE_HIDES.search(code):
+        out.append(_f("VFY-WEB-004", "ask", "Runs code in the page that reaches the page's objects by a name it builds while it runs, so Verfy cannot tell what it reads."))
     method = "POST" if re.search(r"method\s*:\s*['\"]post|sendBeacon|\.submit\s*\(", code, re.I) else "GET"
     for u in dict.fromkeys(PAGE_URL.findall(code)):
         out.extend(check_url(u.rstrip(".,;"), ctx, method))
