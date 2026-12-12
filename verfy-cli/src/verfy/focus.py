@@ -30,7 +30,7 @@ TERMINALS = {
 
 
 def is_terminal(app: str) -> bool:
-    name = re.split(r"[\/]", app.strip().strip('"'))[-1].lower()  # a Windows path read on any system
+    name = re.split(r"[\\/]", app.strip().strip('"'))[-1].lower()  # a Windows path read on any system
     for suffix in (".exe", ".app"):
         name = name.removesuffix(suffix)
     return name in TERMINALS or name.replace(" ", "") in TERMINALS
