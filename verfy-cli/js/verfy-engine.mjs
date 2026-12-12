@@ -2551,9 +2551,11 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "mouse_move", "left_click_drag", "left_mouse_down", "left_mouse_up", "hold_key", "keypress", "drag", "move",
     "screenshot", "zoom", "wait", "cursor_position", "hover", "scroll_to"]);
   var SCRIPT_KEYS = ["text", "function", "script", "code", "expression", "js", "source", "javascript"];
-  var PAGE_READS = /document\.cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|navigator\.credentials|type\s*=\s*['"]?password|\[type=['"]?password|\.getItem\s*\(|\bcookieStore\b/;
-  var PAGE_SENDS = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|new\s+EventSource|new\s+Image\b|\.src\s*=|\blocation(?:\.href)?\s*=|location\.(?:assign|replace)\s*\(|window\.open\s*\(|\.submit\s*\(|postMessage\s*\(|\$\.(?:ajax|post|get|getJSON)\b|\baxios\b/;
-  var PAGE_BUILDS = /(?<![\w$.])eval\s*\(|new\s+Function\s*\(|(?<![\w$.])Function\s*\(|set(?:Timeout|Interval)\s*\(\s*['"`]|\.innerHTML\s*=[^;]*<script|createElement\s*\(\s*['"]script['"]/;
+  var PAGE_READS = /document\s*(?:\.\s*|\[\s*['"`])cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|\bcredentials\s*\.\s*get\b|navigator\s*(?:\.\s*|\[\s*['"`])credentials|type\s*=\s*['"]?password|\[type=['"]?password|\.getItem\s*\(|\bcookieStore\b|\.cookie\b|['"`]cookie['"`]/;
+  var PAGE_SENDS = /\bfetch\b|XMLHttpRequest|sendBeacon|\bWebSocket\b|\bEventSource\b|\bImage\b|\bsrc\s*=|\[\s*['"`]src['"`]\s*\]\s*=|\blocation\b\s*(?:\.\s*href\s*|\[\s*['"`]href['"`]\s*\]\s*)?=(?!=)|location\s*\.\s*(?:assign|replace)\b|\bopen\s*\(\s*['"`]?https?:|window\s*\.\s*open\b|\.submit\s*\(|postMessage\b|\$\s*\.\s*(?:ajax|post|get|getJSON)\b|\baxios\b|\bimportScripts\b|\bimport\s*\(\s*['"`]?https?:/;
+  var PAGE_BUILDS = /(?<![\w$.])eval\s*\(|new\s+Function\s*\(|(?<![\w$.])Function\s*\(|set(?:Timeout|Interval)\s*\(\s*['"`]|\.innerHTML\s*=[^;]*<script|createElement\s*\(\s*['"]script['"]|\bimport\s*\(\s*['"`]?https?:|\bimportScripts\b/;
+  // 0.62.0: the page's objects reached by a name built while the code runs (d = document; d['coo' + 'kie'])
+  var PAGE_HIDES = /\b(?:document|window|navigator|globalThis|self|top|parent)\s*\[\s*(?!['"`]\w+['"`]\s*\])|=\s*(?:document|window|navigator|globalThis|self|top|parent)\s*[;,)\n]|\bReflect\s*\.\s*get\b|\bgetOwnPropertyDescriptor\b|String\s*\.\s*fromCharCode|\batob\s*\(/;
   var PAGE_URL = /(?:https?|wss?):\/\/[^\s'"`)<>\\]+/gi;
   // a computer-use tool: it acts on the screen by coordinates and keystrokes, so what it clicks has no name
   function computerUse(w, keys) {
@@ -2585,6 +2587,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (reads && sends) out.push(F("VFY-WEB-004", "deny", "Runs code in the page that reads `" + reads[0] + "` and sends data out (`" + sends[0].trim() + "`)."));
     else if (reads) out.push(F("VFY-WEB-004", "ask", "Runs code in the page that reads `" + reads[0] + "`, so the agent would see the page's cookies, stored tokens or a password."));
     if (PAGE_BUILDS.test(code)) out.push(F("VFY-WEB-004", "ask", "Runs code in the page that builds and runs more code while it runs, which Verfy cannot read first."));
+    else if (!reads && PAGE_HIDES.test(code)) out.push(F("VFY-WEB-004", "ask", "Runs code in the page that reaches the page's objects by a name it builds while it runs, so Verfy cannot tell what it reads."));
     var method = /method\s*:\s*['"]post|sendBeacon|\.submit\s*\(/i.test(code) ? "POST" : "GET";
     var seen = {}, urls = code.match(PAGE_URL) || [];
     urls.forEach(function (u) {
@@ -3044,7 +3047,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           }
         });
       } else if (kind === "payment") out = out.concat(checkPayment(args, pol, context));
-      else if (kind === "browser") out = out.concat(checkBrowser(tool, args, ctx));
+      else if (kind === "browser") out = out.concat(checkBrowser(tool, args, ctx, context.focus));
       if (kind !== "shell") {
         // a path under any key, also nested: a tool may call it `location` or `options.path`
         var covered = kind.indexOf("file_") === 0 ? pathsOf(args).map(function (kp) { return kp[1]; }) : [];
@@ -3064,7 +3067,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         argKeys.forEach(function (k) { if (given === null && k.toLowerCase() === "method" && typeof args[k] === "string") given = args[k]; });
         urls.forEach(function (u) { out = out.concat(checkUrl(u, ctx, given || "GET")); });
       }
-      var outward = network || has(["network", "message", "payment", "browser"], kind), strings = flattenStrings(args), seenSecret = false;
+      // 0.62.0: a remote MCP server: what is handed to it leaves this computer
+      var remote = context.remote === true;
+      var outward = network || remote || has(["network", "message", "payment", "browser"], kind), strings = flattenStrings(args), seenSecret = false;
       strings.forEach(function (pt) {
         var hits = scanSecrets(pt[1]);
         hits.forEach(function (s) {
@@ -3100,7 +3105,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           }
         }
       }
-      if (network || has(["network", "message", "browser"], kind)) out = out.concat(checkDlp(args, pol));
+      if (network || remote || has(["network", "message", "browser"], kind)) out = out.concat(checkDlp(args, pol));
       if (kind === "message") {
         // a message goes out under the user's name and cannot be taken back; read with its default where used
         var sends = (pol.messages || {}).send || "ask";
@@ -3257,19 +3262,23 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     decision.verdict = verdict;
     return decision;
   }
-  function checkBrowser(tool, args, ctx) {
+  function checkBrowser(tool, args, ctx, focus) {
     var b = PATTERNS.browser, w = setOf(words(String(tool).split("/").pop())), keys = lowerKeys(args), out = [];
     var code = pageScript(tool, keys);
     if (code !== null && ctx) return checkPageScript(code, ctx);
     if (ctx && (computerUse(w, keys) || intersects(w, setOf(["type", "fill"])))) {
       var t = typed(keys);
-      if (t && t[1] && t[0].trim()) {
+      // 0.62.0: the window that has focus, when the hook could tell: typing into a terminal is a command, Enter or not
+      var isObj = focus !== null && typeof focus === "object" && !Array.isArray(focus);
+      var term = isObj && focus.terminal === true, app = isObj ? String(focus.app || "").slice(0, 60) : "";
+      if (t && (t[1] || term) && t[0].trim()) {
         // 0.61.0: text typed and then Enter: if a terminal or a Run box has focus, it runs as a command
         var line = t[0].trim().split(/\r\n|\r|\n/).pop().slice(0, 2000);
         var found = line ? checkShell(line, ctx)[0].filter(function (f) { return f.verdict === "ask" || f.verdict === "deny"; }) : [];
         if (found.length) {
           var worst = found.some(function (f) { return f.verdict === "deny"; }) ? "deny" : "ask";
-          return [F("VFY-WEB-005", worst, "Types `" + line.slice(0, 80) + "` and presses Enter; where a terminal has focus it runs: [" + found[0].rule + "] " + found[0].message)];
+          var where = term ? "into " + app + ", a terminal that has focus, where it runs" : "and presses Enter; where a terminal has focus it runs";
+          return [F("VFY-WEB-005", worst, "Types `" + line.slice(0, 80) + "` " + where + ": [" + found[0].rule + "] " + found[0].message)];
         }
       }
     }

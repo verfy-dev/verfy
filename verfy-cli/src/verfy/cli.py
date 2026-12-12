@@ -586,6 +586,11 @@ def self_command() -> list[str]:
     return [sys.executable, "-m", "verfy"]
 
 
+def contain_command(cmd: list[str], pol_flag: list[str] | None = None) -> list[str]:
+    from . import contain
+    return contain.command(cmd, pol_flag)
+
+
 def cmd_proxy(args) -> int:
     if args.url:
         args.cmd = _remote_command(args)
@@ -594,12 +599,17 @@ def cmd_proxy(args) -> int:
     pol = get_policy(args)
     key = get_key(args.key, create=True)
     name = args.name or Path(args.cmd[0]).name
-    if getattr(args, "watch", False):
+    if getattr(args, "watch", False) or getattr(args, "contain", False):
         # 0.61.0: the server under the watch too, so every program it starts while it runs is checked, not only its tools
+        # 0.62.0 --contain: inside this system's sandbox as well, so its own writes and connections are held
         if args.url:
-            raise SystemExit("verfy proxy: --watch is for a server that runs on this computer; a remote one runs elsewhere")
+            raise SystemExit("verfy proxy: --watch and --contain are for a server that runs on this computer; a remote one runs elsewhere")
         os.environ["VERFY_WATCH_AGENT"] = f"mcp:{name}"
-        args.cmd = [*self_command(), "run", "--watch", "--on-ask", "allow", *(["--policy", args.policy] if args.policy else []), "--", *args.cmd]
+        pol_flag = ["--policy", args.policy] if args.policy else []
+        if getattr(args, "contain", False):
+            args.cmd = contain_command(args.cmd, pol_flag)
+        else:
+            args.cmd = [*self_command(), "run", "--watch", "--on-ask", "allow", *pol_flag, "--", *args.cmd]
     gw = Gateway(
         args.cmd, server=name, policy=pol, key=key,
         ledger_path=Path(args.ledger) if args.ledger else home_file("ledger.jsonl"),
@@ -1838,7 +1848,7 @@ def _run_windows_native(args) -> int:
         if args.proxy:
             from . import egress
             from .hookenv import _hook_record
-            name = f"proxy:{Path(args.cmd[0]).name}"
+            name = os.environ.get("VERFY_WATCH_AGENT") or f"proxy:{Path(args.cmd[0]).name}"
             record = functools.partial(_hook_record, policy=pol, agent=name)
             return egress.run_command(args.cmd, pol, windows=True, allow_write=args.allow_write, on_ask=args.on_ask, record=record,
                                       agent=name, state=verfy_home())
@@ -1950,12 +1960,25 @@ def cmd_run(args) -> int:
             return _run_windows_native(args)
         if sys.platform == "darwin":  # 0.53.0: Seatbelt refuses writes outside the project (seatbelt.py)
             from . import seatbelt
-            if args.agent or getattr(args, "proxy", False) or getattr(args, "watch", False):
-                raise SystemExit("verfy run: on macOS --native-sandbox goes alone (with --allow-write)")
+            if args.agent or getattr(args, "watch", False):
+                raise SystemExit("verfy run: on macOS --native-sandbox goes alone (with --allow-write, --exec-allow and --proxy)")
             ex = args.exec_allow if args.exec_allow else None
             if args.print:
-                print(seatbelt.profile(str(Path.cwd()), args.allow_write, seatbelt.exec_paths([args.cmd[0], *ex]) if ex else None), end="")
+                print(seatbelt.profile(str(Path.cwd()), args.allow_write, seatbelt.exec_paths([args.cmd[0], *ex]) if ex else None,
+                                       8899 if getattr(args, "proxy", False) else None), end="")
                 return 0
+            if getattr(args, "proxy", False):  # 0.62.0: the kernel lets it connect only to Verfy's proxy
+                from . import egress
+                from .hookenv import _hook_record
+                pol = get_policy(args)
+                name = os.environ.get("VERFY_WATCH_AGENT") or f"proxy:{Path(args.cmd[0]).name}"
+                try:
+                    return egress.run_command(args.cmd, pol, macos=True, allow_write=args.allow_write, on_ask=args.on_ask,
+                                              record=functools.partial(_hook_record, policy=pol, agent=name), agent=name,
+                                              exec_allow=seatbelt.exec_paths([args.cmd[0], *ex]) if ex else None)
+                except OSError as e:
+                    print(f"verfy run: {e}", file=sys.stderr)
+                    return 3
             try:
                 return seatbelt.run(args.cmd, str(Path.cwd()), args.allow_write, ex)
             except OSError as e:
@@ -2310,7 +2333,7 @@ def cmd_setup(args) -> int:
         print("Name one with --agent if it is installed somewhere else.")
         return 0
     items = agentlib.plan(agents, home, cwd, args.project, "verfy" if args.project else (shutil.which("verfy") or "verfy"),
-                          watch_servers=getattr(args, "watch_servers", False))
+                          watch_servers=getattr(args, "watch_servers", False), contain_servers=getattr(args, "contain_servers", False))
     if args.hooks_only:
         items = [i for i in items if i["kind"] == "hook"]
     return _setup_finish(args, items)
@@ -2930,6 +2953,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", help="server name used in receipts and verfy.lock")
     p.add_argument("--url", help="a remote server's address (Streamable HTTP or the older SSE), instead of a command after `--`")
     p.add_argument("--watch", action="store_true", help="run the server under `verfy run --watch`: every program it starts is checked too")
+    p.add_argument("--contain", action="store_true", help="run the server inside this system's sandbox: its writes kept to the project and its connections through Verfy's proxy (0.62.0)")
     p.add_argument("--bearer-env", metavar="VAR", help="the environment variable that holds the remote server's bearer token")
     p.add_argument("--policy")
     p.add_argument("--workspace")
@@ -3201,6 +3225,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--write", action="store_true", help="make the changes (without it, only show them); a backup of every file is kept")
     p.add_argument("--project", action="store_true", help="this project's files (.claude, .codex, .gemini, .github/hooks, .mcp.json ...) instead of your home folder")
     p.add_argument("--agent", action="append", choices=[a.key for a in agentlib.AGENTS], help="only this agent, even if it was not found (repeat for more)")
+    p.add_argument("--contain-servers", dest="contain_servers", action="store_true",
+                   help="start each local MCP server inside this system's sandbox: writes kept to the project, connections through Verfy's proxy (verfy proxy --contain)")
     p.add_argument("--watch-servers", dest="watch_servers", action="store_true",
                    help="start each local MCP server under the watch too, so every program a server starts is checked (verfy proxy --watch)")
     p.add_argument("--hooks-only", action="store_true", help="add the hooks and leave the MCP configs as they are")

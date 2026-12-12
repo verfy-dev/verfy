@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.61.0
+    rev: cli-v0.62.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.61.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.62.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -860,7 +860,10 @@ The whole agent then runs under the watch, so every program it or anything it st
 ## What a server, a page or the screen does
 
 - `verfy setup --watch-servers --write` starts each local MCP server under the watch (`verfy proxy --watch`): every program
-  a server starts is checked too, and receipts name the server.
+  a server starts is checked too, and receipts name the server. `--contain-servers` runs each inside this system's sandbox
+  as well: writes kept to the project, connections through Verfy's proxy (a Playwright browser too).
+- With `"scripts": {"contain": "on"}` in your policy, a command Verfy cannot read first runs inside the sandbox instead of
+  asking you.
 - Code an agent runs in a web page is read: cookies, stored tokens or a password field sent out are refused, and the hosts in
   the code follow your policy.
 - Computer use: a key typed on the screen is refused, and text typed with Enter is checked as the command it would be.

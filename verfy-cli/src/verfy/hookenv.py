@@ -98,7 +98,7 @@ def _hook_record(*, action: dict, decision: dict, session: str, policy: dict, ou
                          outcome=outcome, policy_sha256=policy_digest(policy),
                          include_args=bool((policy.get("receipts") or {}).get("include_args", False)),
                          fields=(policy.get("receipts") or {}).get("field_hashes") is True,
-                         sandbox=_sandboxes().running_in() or ("claude-code" if not agent and _sandboxes().effective(Path.cwd(), Path.home())["enabled"] is True else None))
+                         sandbox=decision.get("contained") or _sandboxes().running_in() or ("claude-code" if not agent and _sandboxes().effective(Path.cwd(), Path.home())["enabled"] is True else None))
     home = verfy_home()
     if (home / "team.json").exists():  # the team module (and its HTTP client) only for an enrolled device
         from . import team as teamlib

@@ -39,9 +39,12 @@ def wrap_spec(spec: dict, name: str, exe: str, extra: list[str], skip_signin: bo
     """Change one server's entry in place. Returns why it was left alone, or None when it was wrapped."""
     if is_wrapped(spec, exe):
         args = spec.get("args")
-        if "--watch" in extra and isinstance(args, list) and args[:1] == ["proxy"] and "--" in args and "--url" not in args[:args.index("--")] \
-                and "--watch" not in args[:args.index("--")]:
-            spec["args"] = [*args[:args.index("--")], "--watch", *args[args.index("--"):]]  # 0.61.0: add the watch to a wrapped server
+        flag = next((f for f in ("--contain", "--watch") if f in extra), None)
+        if flag and isinstance(args, list) and args[:1] == ["proxy"] and "--" in args and "--url" not in args[:args.index("--")] \
+                and flag not in args[:args.index("--")]:
+            # 0.61.0: add the watch to a wrapped server; 0.62.0: or the sandbox, which takes the watch's place
+            head = [a for a in args[:args.index("--")] if a not in ("--watch", "--contain")]
+            spec["args"] = [*head, flag, *args[args.index("--"):]]
             return None
         return "already behind the gateway"
     if "command" not in spec:
@@ -55,7 +58,7 @@ def wrap_spec(spec: dict, name: str, exe: str, extra: list[str], skip_signin: bo
         for key in REMOTE_KEYS:
             spec.pop(key, None)
         spec["command"] = exe
-        spec["args"] = ["proxy", "--name", name, *[x for x in extra if x != "--watch"], "--", exe, "bridge", "--url", str(url)]
+        spec["args"] = ["proxy", "--name", name, *[x for x in extra if x not in ("--watch", "--contain")], "--", exe, "bridge", "--url", str(url)]
         if headers:
             spec["env"] = {**(spec.get("env") or {}), HEADERS_ENV: json.dumps(headers)}
         return None

@@ -72,7 +72,7 @@ rows = [
         "shell": cell(N, "only MCP tools pass the gateway"), "file": cell(N, "only MCP tools pass the gateway"),
         "network": cell(P, "URLs in a tool's arguments"), "browser": cell(P, "a browser MCP server's tool calls"),
         "mcp": cell(P, "every tool call and every tool list (a tool that changes in secret is stopped)"),
-        "process": cell(D, "with `verfy proxy --watch` (`verfy setup --watch-servers`, 0.61.0) every program a local server starts is checked: before it runs on Linux, stopped within about 50 ms on Windows and macOS; code inside the server's own process is not seen"), "payment": cell(P, "payment tools and their amounts"),
+        "process": cell(D, "with `verfy proxy --watch` (`verfy setup --watch-servers`, 0.61.0) every program a local server starts is checked: before it runs on Linux, stopped within about 50 ms on Windows and macOS; with `--contain` (0.62.0) the server's own writes are held to the project and its connections go through Verfy's proxy (held by the kernel on Linux 6.7+ and macOS)"), "payment": cell(P, "payment tools and their amounts"),
         "delegation": cell(N, "not seen"), "a2a": cell(R, "an A2A call made as an MCP tool is recorded and checked like any tool"),
         "memory": cell(P, "a memory server's tool calls; their results are read for instructions and secrets")}},
     {"id": "acs", "name": "Any framework with an OWASP ACS adapter (`verfy acs serve`)", "group": "agent",

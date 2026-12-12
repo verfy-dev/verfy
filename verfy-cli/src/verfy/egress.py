@@ -331,6 +331,7 @@ def proxy_env(env: dict, port: int) -> dict:
         out[k] = url
     out["NO_PROXY"] = out["no_proxy"] = "localhost,127.0.0.1,::1"
     out["NODE_USE_ENV_PROXY"] = "1"  # Node 24 and later send fetch and http through the variables with this
+    out["PLAYWRIGHT_MCP_PROXY_SERVER"] = url  # 0.62.0: the browser a Playwright MCP server starts goes through the proxy too
     out["VERFY_PROXY"] = url
     return out
 
@@ -338,7 +339,7 @@ def proxy_env(env: dict, port: int) -> dict:
 def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow_write: Iterable[str] = (),
                 allow_ports: Iterable[int] = (), on_ask: str = "deny", record: Callable[..., Any] | None = None,
                 agent: str | None = None, port: int = 0, out: Any = None, windows: bool = False, state: Path | None = None,
-                watch: bool = False) -> int:
+                watch: bool = False, macos: bool = False, exec_allow: list[str] | None = None) -> int:
     """Run ``command`` with its connections through the proxy (and, with ``kernel``, held there by Landlock, with UDP
     and raw sockets closed by seccomp); its exit code. With ``windows`` it runs in winsandbox.py's sandbox, where the
     network is not held. A summary of the hosts goes to ``out`` (stderr) when it ends."""
@@ -356,7 +357,8 @@ def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow
     server = serve(gate, port)
     bound = server.server_address[1]
     env = proxy_env(dict(os.environ), bound)
-    print(f"verfy egress: on 127.0.0.1:{bound}" + (" (the kernel lets the command connect only there"
+    print(f"verfy egress: on 127.0.0.1:{bound}" + (" (the kernel lets the command connect only there)" if macos else "")
+          + (" (the kernel lets the command connect only there"
           + (f" and to ports {', '.join(str(p) for p in allow_ports)}" if allow_ports else "") + ", over TCP)" if kernel else ""), file=out)
     try:
         if watch:  # every program the command starts checked too (watch.py), inside Landlock when asked
@@ -373,6 +375,9 @@ def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow
         elif windows:
             from . import winsandbox
             code = winsandbox.run(command, Path.cwd(), state or Path.home() / ".verfy", allow_write, env=env, policy=policy, out=out)
+        elif macos:  # 0.62.0: Seatbelt lets the command connect only to the proxy, so each connection is checked before it is made
+            from . import seatbelt
+            code = seatbelt.run(command, str(Path.cwd()), list(allow_write), exec_allow, env=env, proxy_port=bound)
         else:
             code = subprocess.call(command, env=env)
     finally:

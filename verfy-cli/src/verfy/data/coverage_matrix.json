@@ -410,7 +410,7 @@
     "process": {
      "level": "detect-stop",
      "receipt": true,
-     "how": "with `verfy proxy --watch` (`verfy setup --watch-servers`, 0.61.0) every program a local server starts is checked: before it runs on Linux, stopped within about 50 ms on Windows and macOS; code inside the server's own process is not seen"
+     "how": "with `verfy proxy --watch` (`verfy setup --watch-servers`, 0.61.0) every program a local server starts is checked: before it runs on Linux, stopped within about 50 ms on Windows and macOS; with `--contain` (0.62.0) the server's own writes are held to the project and its connections go through Verfy's proxy (held by the kernel on Linux 6.7+ and macOS)"
     },
     "payment": {
      "level": "prevent",

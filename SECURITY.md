@@ -22,6 +22,8 @@ Verfy has not had a professional penetration test yet, so we ask everyone to try
 - a receipt chain that `verfy verify` accepts after it was edited;
 - a way to read or change another organization's data in Verfy Cloud.
 
+More targets (web pages, the screen, remote MCP servers, hidden code, servers under the watch or the sandbox), and the red teams Verfy runs on Linux, macOS and Windows every night, are in [`docs/ADVERSARIAL_TESTING.md`](docs/ADVERSARIAL_TESTING.md).
+
 The limits in [`docs/SECURITY_LIMITATIONS.md`](docs/SECURITY_LIMITATIONS.md) are known and not bypasses (for example, code that is built or downloaded while it runs). Ideas for closing them are welcome as issues. There is no cash reward yet: you get the credit below, and our thanks.
 
 ## Hall of fame
