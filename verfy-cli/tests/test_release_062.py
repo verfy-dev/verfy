@@ -228,13 +228,15 @@ class WatchOrphans(unittest.TestCase):
         pol = load_policy({"shell": {"allow": ["python", "bash"]}})
         table = {100: (1, "bash"), 101: (100, "python run.py"), 102: (101, "ping -n 30 127.0.0.1")}
         killed = []
+        import shlex
         w = procwatch.Watcher(pol, table=lambda: table, command_line=lambda pid, info: info, kill=killed.append, out=io.StringIO(), windows=True)
-        w.poll(100)
-        self.assertIn(102, killed)
-        # the parent ended; on Windows the child keeps its parent's id, and is still under the watch
-        table2 = {100: (1, "bash"), 103: (101, "ping -n 30 127.0.0.2")}
-        w.table = lambda: table2
-        w.poll(100)
+        with mock.patch.object(procwatch, "_windows_argv", shlex.split):  # the Windows rules for a command line, on any system
+            w.poll(100)
+            self.assertIn(102, killed)
+            # the parent ended; on Windows the child keeps its parent's id, and is still under the watch
+            table2 = {100: (1, "bash"), 103: (101, "ping -n 30 127.0.0.2")}
+            w.table = lambda: table2
+            w.poll(100)
         self.assertIn(103, killed)
 
     def test_what_starts_while_it_is_being_stopped_is_stopped_too(self):
