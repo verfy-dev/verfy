@@ -14,6 +14,7 @@ of the check, not a proof of where the keystrokes will land.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,7 @@ TERMINALS = {
 
 
 def is_terminal(app: str) -> bool:
-    name = Path(app.strip().strip('"')).name.lower()
+    name = re.split(r"[\/]", app.strip().strip('"'))[-1].lower()  # a Windows path read on any system
     for suffix in (".exe", ".app"):
         name = name.removesuffix(suffix)
     return name in TERMINALS or name.replace(" ", "") in TERMINALS
