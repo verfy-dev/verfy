@@ -2,6 +2,20 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.64.0 (2026-12-14)
+
+One enforcement model on Linux, macOS and Windows; the App Control policy from plan to removal; remote MCP servers
+pinned by their key and checked again while they run; results of the open corpus anyone can check; release notes and
+the site held to the changelog's words.
+
+- **`verfy run --isolate`: the same four limits on every system.** Writes only in the project, the credential folders unreadable, connections only through Verfy's proxy (none on Windows), and every program the command starts checked, each held by that system's own kernel: Landlock (writes, reads and, from Linux 6.7, TCP) with seccomp checking each program before it runs on Linux; Seatbelt (writes, reads, connections only to the proxy) under the watch on macOS; an AppContainer (writes, none of your folders, no network) under the watch on Windows. Checked on Windows 11: a file in the project was read, a connection to the internet was refused by the kernel, and the watch outside saw every program start. `verfy enforce parity` prints what each system holds and where one falls short (macOS and Windows see a program within about 50 ms of its start, Linux before). See `docs/ENFORCEMENT_MODEL.md`.
+- **The credential folders, unreadable on Linux and macOS too.** `--hide-secrets` (with `--landlock` or `--native-sandbox`) keeps `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.verfy` and the rest from being read: Landlock grants reading everywhere beside them (it can only grant), Seatbelt refuses them. Windows' sandboxes already closed them.
+- **`verfy enforce status`**: every layer of Verfy on this computer in one place, in the order it acts (intercept: agent hooks, the MCP gateway, the browser and screen; decide: the rules; hold: held commands, the OS sandbox, App Control; record: receipts), and whether each is on.
+- **The App Control policy, from plan to removal.** `verfy enforce windows plan` writes the policy in audit mode and remembers it; planning again keeps its id and raises its version, as Windows needs for an update. `deploy --yes` puts it in force with Windows' own CiTool, from an administrator's terminal only, and refuses a refusing policy that never ran in audit mode here. `status` says whether it is in force (readable without an administrator), `events` what it refused or would have, `promote` writes the refusing version after audit mode, and `remove --yes` takes it out. Verfy runs none of these by itself.
+- **Remote MCP servers pinned by their key, and checked again.** `verfy attest server --url` now pins the server's public key (the certificate's SubjectPublicKeyInfo), so a renewed certificate for the same key still matches and one for another key does not, and records the TLS version. Under `verfy proxy --attest`, a pinned remote server is checked again every ten minutes while the gateway runs; when its key stops matching, the gateway stops.
+- **Corpus results anyone can check.** `verfy bench corpus FILE --sign OUT` writes the result signed with this computer's key, with the corpus file's SHA-256, so a researcher can publish what they found and anyone can check it with `--check-result OUT` (and the file). Every corpus in the repository now runs in the nightly red team on all three systems, and a form for sending public techniques as corpus lines is on GitHub (a new bypass is still reported privately).
+- **Release notes and the site say the changelog's words.** The release check (`scripts/release_consistency.py`) now also checks that the GitHub release notes and verfy.dev's changelog carry this version's section of CHANGELOG.md, not only its number.
+
 ## 0.63.0 (2026-12-14)
 
 Windows holds files and the network in the kernel without an administrator, and can refuse programs before they

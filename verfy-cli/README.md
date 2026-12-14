@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.63.0
+    rev: cli-v0.64.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.63.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.64.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -875,13 +875,25 @@ The whole agent then runs under the watch, so every program it or anything it st
 - `verfy attest server NAME --pin -- CMD` pins what a server is (program, script, package version, image digest);
   `verfy proxy --attest` refuses to start it when that changes (0.63.0).
 
+### The same limits on every system (0.64.0)
+
+```bash
+verfy run --isolate -- python job.py   # writes only here, credential folders unreadable, connections only through
+                                       # Verfy's proxy (none on Windows), every program it starts checked
+verfy enforce parity                   # what each system's kernel holds, side by side
+verfy enforce status                   # every layer of Verfy on this computer, and whether it is on
+```
+
+See [docs/ENFORCEMENT_MODEL.md](../docs/ENFORCEMENT_MODEL.md).
+
 ### Windows: the kernel holds it (0.63.0)
 
 ```bash
 verfy run --appcontainer -- python build.py   # an AppContainer: writes only here, none of your folders, no network
 verfy run --appcontainer --allow-net -- npm ci   # the same, with the network
 verfy enforce windows                            # an App Control policy that refuses mshta, wscript, ... (audit mode first)
-verfy enforce windows --events                   # what it refused, or would have
+verfy enforce windows events                     # what it refused, or would have
+verfy enforce windows deploy --yes               # administrator; then status, promote, remove --yes (0.64.0)
 ```
 
 No administrator is needed for the AppContainer. The App Control policy is deployed by an administrator

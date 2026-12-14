@@ -96,6 +96,46 @@ def report(res: dict, errors: list[str], show_all: bool = False) -> str:
     return "\n".join(lines)
 
 
+RESULT = "verfy.corpus-result/1"
+
+
+def signed_result(res: dict, corpus_bytes: bytes, key, version: str) -> dict:
+    """0.64.0: a result anyone can check: which file (its SHA-256), which Verfy, what got through, signed with this
+    computer's key. A researcher publishes it with the corpus; ``verify_result`` checks both."""
+    import hashlib
+    import time
+
+    from . import ed25519
+    from .canonical import canonical_bytes
+    from .receipts import b64u
+    body = {"type": RESULT, "corpus_sha256": hashlib.sha256(corpus_bytes).hexdigest(), "verfy": version,
+            "attacks": res["attacks"], "harmless": res["harmless"], "misses": [m["id"] for m in res["misses"]],
+            "false_alarms": [a["id"] for a in res["false_alarms"]], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "kid": key.kid, "public": b64u(key.public)}
+    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+
+
+def verify_result(doc: Any, corpus_bytes: bytes | None = None) -> dict:
+    import hashlib
+
+    from . import ed25519
+    from .canonical import canonical_bytes
+    from .receipts import key_id, unb64u
+    if not isinstance(doc, dict) or doc.get("type") != RESULT or not isinstance(doc.get("sig"), str):
+        return {"ok": False, "why": f"not a {RESULT} document"}
+    body = {k: v for k, v in doc.items() if k != "sig"}
+    try:
+        pub, sig = unb64u(str(doc["public"])), unb64u(doc["sig"])
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "why": "the key or the signature is not readable"}
+    if body.get("kid") != key_id(pub) or not ed25519.verify(pub, canonical_bytes(body), sig):
+        return {"ok": False, "why": "the signature does not match"}
+    if corpus_bytes is not None and hashlib.sha256(corpus_bytes).hexdigest() != doc.get("corpus_sha256"):
+        return {"ok": False, "why": "it is the result of another corpus file"}
+    return {"ok": True, "why": f"signed by {doc['kid']}: verfy {doc.get('verfy')}, {len(doc.get('misses') or [])} through, "
+                               f"{len(doc.get('false_alarms') or [])} false alarms of {doc.get('attacks')} attacks"}
+
+
 def export(path: Path) -> int:
     """Verfy's surface red team as a corpus file; the number of lines written."""
     from . import surfacebench

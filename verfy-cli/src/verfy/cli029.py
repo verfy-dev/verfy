@@ -1002,14 +1002,28 @@ def cmd_bench(args) -> int:
             n = corpus.export(Path(args.export))
             print(f"wrote {n} calls in {corpus.FORMAT} to {args.export}")
             return 0
+        if args.check_result:  # 0.64.0: check a signed result someone published
+            try:
+                doc = json.loads(Path(args.check_result).read_text("utf-8"))
+                data = Path(args.file).read_bytes() if args.file else None
+            except (OSError, ValueError) as e:
+                raise SystemExit(f"verfy bench corpus: {e}")
+            v = corpus.verify_result(doc, data)
+            print(("valid: " if v["ok"] else "NOT valid: ") + v["why"] + ("" if data is not None or not v["ok"] else " (give the corpus file too, to check it is that one)"))
+            return 0 if v["ok"] else 1
         if not args.file:
             raise SystemExit("verfy bench corpus: give a corpus file (JSON lines, docs/BYPASS_CORPUS.md), or --export FILE")
         try:
-            text = Path(args.file).read_text("utf-8")
+            raw = Path(args.file).read_bytes()
         except OSError as e:
             raise SystemExit(f"verfy bench corpus: {e}")
-        cases, errors = corpus.parse(text.splitlines())
+        cases, errors = corpus.parse(raw.decode("utf-8", "replace").splitlines())
         res = {"version": __version__, **corpus.run(cases, pol if args.policy else None), "errors": errors}
+        if args.sign:
+            from .cli import get_key
+            signed = corpus.signed_result(res, raw, get_key(None, create=True), __version__)
+            Path(args.sign).write_text(json.dumps(signed, indent=2) + "\n", "utf-8")
+            print(f"wrote the signed result to {args.sign}", file=sys.stderr)
         print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + corpus.report(res, errors, show_all=args.missed))
         return 1 if res["misses"] or res["false_alarms"] or errors else 0
     if args.what == "surfaces":  # the screen, web pages, remote MCP servers and hidden code (0.62.0)
@@ -1757,6 +1771,8 @@ def register(sub, pol) -> None:
                    help="corpus FILE: anyone's attacks and harmless calls in the open verfy-corpus/1 format (docs/BYPASS_CORPUS.md); surfaces: page code that steals cookies or tokens, text typed on the screen, keys handed to remote MCP servers, decoded code piped into an interpreter, and harmless inputs of the same shapes; speed: P50/P95/P99 of a decision in-process, in a Recorder and as a hook process; trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
     p.add_argument("file", nargs="?", help="with corpus: the corpus file (JSON lines)")
     p.add_argument("--export", metavar="FILE", help="with corpus: write Verfy's own surface red team in verfy-corpus/1, to run against any tool")
+    p.add_argument("--sign", metavar="OUT", help="with corpus: also write the result signed with this computer's key, to publish with the corpus (0.64.0)")
+    p.add_argument("--check-result", dest="check_result", metavar="RESULT", help="with corpus: check a signed result (and, given the corpus file, that it is that file's)")
     p.add_argument("--category", help="with security: only this category, such as ASI01")
     p.add_argument("--missed", action="store_true", help="with security: list each attack that got through and each false alarm")
     p.add_argument("--no-hook", dest="no_hook", action="store_true", help="with speed: skip timing the hook as its own process")

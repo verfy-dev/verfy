@@ -1955,8 +1955,41 @@ def _run_appcontainer(args) -> int:
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if getattr(args, "isolate", False):
+        # 0.64.0: the same four limits on every system, each held by that system's kernel (enforcement.py)
+        from . import enforcement
+        if args.agent or args.sandbox or args.landlock or getattr(args, "native_sandbox", False) or getattr(args, "container", None) \
+                or getattr(args, "appcontainer", False):
+            raise SystemExit("verfy run: --isolate chooses the sandbox itself; use it alone (with --allow-write, --allow-net on Windows)")
+        sysname = enforcement.system()
+        if sysname in ("win32", "darwin"):
+            # the sandbox inside, the watch outside: every program the command starts is checked there too (as contain.py)
+            from .contain import self_command
+            me, pol_flag = self_command(), (["--policy", args.policy] if args.policy else [])
+            inner = ["--appcontainer", *(["--allow-net"] if args.allow_net else [])] if sysname == "win32" else ["--native-sandbox", "--proxy", "--hide-secrets"]
+            writes = [x for w in args.allow_write for x in ("--allow-write", w)]
+            outer = [*me, "run", "--watch", "--on-ask", args.on_ask, *pol_flag, "--", *me, "run", *inner, *writes, *pol_flag, "--", *args.cmd]
+            if args.print:
+                print(" ".join(outer))
+                return 0
+            import subprocess
+            return subprocess.call(outer)  # noqa: S603 - this Verfy, around the person's own command
+        try:
+            for k, v in enforcement.isolate_flags().items():
+                setattr(args, k, v)
+        except OSError as e:
+            print(f"verfy run: {e}", file=sys.stderr)
+            return 3
     if getattr(args, "appcontainer", False):
         return _run_appcontainer(args)
+    if getattr(args, "hide_secrets", False):
+        # 0.64.0: the credential folders cannot be read (Landlock on Linux, Seatbelt on macOS; Windows' sandboxes close them anyway)
+        if not (args.landlock or getattr(args, "native_sandbox", False)):
+            raise SystemExit("verfy run: --hide-secrets goes with --landlock or --native-sandbox (or use --isolate)")
+        from . import enforcement, landlock, seatbelt
+        paths = enforcement.secret_paths(Path.home(), get_policy(args))
+        landlock.HIDDEN[:] = paths
+        seatbelt.HIDDEN[:] = [str(p) for p in paths]
     if getattr(args, "allow_net", False):
         raise SystemExit("verfy run: --allow-net goes with --appcontainer")
     if getattr(args, "container", None):  # 0.56.0: a throwaway container (container.py)
@@ -1997,7 +2030,7 @@ def cmd_run(args) -> int:
             ex = args.exec_allow if args.exec_allow else None
             if args.print:
                 print(seatbelt.profile(str(Path.cwd()), args.allow_write, seatbelt.exec_paths([args.cmd[0], *ex]) if ex else None,
-                                       8899 if getattr(args, "proxy", False) else None), end="")
+                                       8899 if getattr(args, "proxy", False) else None, seatbelt.HIDDEN or None), end="")
                 return 0
             if getattr(args, "proxy", False):  # 0.62.0: the kernel lets it connect only to Verfy's proxy
                 from . import egress
@@ -3295,6 +3328,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Windows (0.63.0): run it in an AppContainer: the kernel lets it write only in this folder and --allow-write paths, "
                         "read none of your own folders, and connect nowhere; no administrator needed")
     p.add_argument("--allow-net", dest="allow_net", action="store_true", help="with --appcontainer: let it connect (the internetClient capability)")
+    p.add_argument("--isolate", action="store_true",
+                   help="0.64.0: the same limits on every system, held by its kernel: writes only here, the credential folders unreadable, "
+                        "connections only through Verfy's proxy (none on Windows), every program it starts checked (`verfy enforce parity`)")
+    p.add_argument("--hide-secrets", dest="hide_secrets", action="store_true",
+                   help="0.64.0, with --landlock or --native-sandbox: the credential folders (~/.ssh, ~/.aws, ~/.verfy, ...) cannot be read")
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")
     p.add_argument("--container", metavar="IMAGE", help="run it in a throwaway Docker or Podman container: no network, read-only root, no capabilities, this folder at /work the only place it writes")
     p.add_argument("--container-network", dest="container_network", choices=["none", "bridge"], default="none", help="with --container: none (default) or bridge")
