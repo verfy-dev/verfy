@@ -82,6 +82,39 @@ def _first_operand(args: list[str]) -> str | None:
     return None
 
 
+def _tlv(b: bytes, i: int) -> tuple[int, int, int]:
+    """One DER element at ``i``: (tag, where its content starts, where it ends)."""
+    tag, ln = b[i], b[i + 1]
+    i += 2
+    if ln & 0x80:
+        n = ln & 0x7F
+        if not 0 < n <= 4:
+            raise ValueError("a DER length this parser does not read")
+        ln = int.from_bytes(b[i:i + n], "big")
+        i += n
+    if i + ln > len(b):
+        raise ValueError("a DER element longer than the certificate")
+    return tag, i, i + ln
+
+
+def spki(der: bytes) -> bytes:
+    """The certificate's SubjectPublicKeyInfo, as DER (0.64.0). Pinning it pins the server's key: a renewed certificate
+    for the same key still matches, a certificate for another key (another server, or a stolen name) does not."""
+    tag, s, _ = _tlv(der, 0)  # Certificate
+    tag2, i, _ = _tlv(der, s)  # tbsCertificate
+    if tag != 0x30 or tag2 != 0x30:
+        raise ValueError("not an X.509 certificate")
+    t, _, end = _tlv(der, i)
+    if t == 0xA0:  # [0] version
+        i = end
+    for _ in range(5):  # serialNumber, signature, issuer, validity, subject
+        _, _, i = _tlv(der, i)
+    t, _, end = _tlv(der, i)
+    if t != 0x30:
+        raise ValueError("no SubjectPublicKeyInfo where it belongs")
+    return der[i:end]
+
+
 def tls_fingerprint(url: str, timeout: float = 5.0) -> dict | None:
     """The SHA-256 of the certificate a remote server shows, with its subject and issuer; None when it cannot be read."""
     u = urlparse(url)
@@ -94,12 +127,18 @@ def tls_fingerprint(url: str, timeout: float = 5.0) -> dict | None:
             with ctx.wrap_socket(raw, server_hostname=u.hostname) as s:
                 der = s.getpeercert(binary_form=True)
                 info = s.getpeercert() or {}
+                version = s.version()
     except (OSError, ssl.SSLError, ValueError):
         return None
+
     def name(field: str) -> str:
         return ", ".join(f"{k}={v}" for rdn in info.get(field, ()) for k, v in rdn)[:200]
-    return {"sha256": hashlib.sha256(der).hexdigest(), "subject": name("subject"), "issuer": name("issuer"),
-            "not_after": info.get("notAfter")}
+    try:
+        key = hashlib.sha256(spki(der)).hexdigest()
+    except (ValueError, IndexError):
+        key = None
+    return {"sha256": hashlib.sha256(der).hexdigest(), "spki_sha256": key, "subject": name("subject"), "issuer": name("issuer"),
+            "not_after": info.get("notAfter"), "tls": version}
 
 
 def identity(command: list[str] | None = None, url: str | None = None, cwd: str | None = None, fetch_tls: bool = True) -> dict:
@@ -112,7 +151,8 @@ def identity(command: list[str] | None = None, url: str | None = None, cwd: str 
         if tls:
             parts["tls"] = tls
         unpinned.append("a remote server: what runs there is its operator's; the certificate ties only the name")
-        digest_of = {"url": url, "tls": (tls or {}).get("sha256")}
+        # 0.64.0: the server's key, not its certificate, so a renewal for the same key does not break the pin
+        digest_of = {"url": url, "key": (tls or {}).get("spki_sha256") or (tls or {}).get("sha256")}
     else:
         if not command:
             raise ValueError("no command to attest")

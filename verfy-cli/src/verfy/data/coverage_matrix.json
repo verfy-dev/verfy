@@ -1498,6 +1498,65 @@
    }
   },
   {
+   "id": "isolate",
+   "name": "`verfy run --isolate` (Linux, macOS, Windows)",
+   "group": "runtime",
+   "how": "each system's own kernel, the same four limits (0.64.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "file": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "writes only in the project and the credential folders unreadable: Landlock, Seatbelt, AppContainer"
+    },
+    "network": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "only through Verfy's proxy, held by the kernel (Linux 6.7+, macOS); none on Windows"
+    },
+    "browser": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "mcp": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "process": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "every program it starts checked: before it runs on Linux, within about 50 ms on macOS and Windows"
+    },
+    "payment": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "delegation": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    }
+   }
+  },
+  {
    "id": "appcontainer-windows",
    "name": "`verfy run --appcontainer` on Windows",
    "group": "runtime",

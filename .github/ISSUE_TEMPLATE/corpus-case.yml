@@ -1,0 +1,40 @@
+name: Attack corpus case
+description: Add a known, public attack (or a harmless call that must pass) to Verfy's open corpus. A new bypass is reported privately first (SECURITY.md).
+title: "corpus: "
+labels: ["corpus"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write each case as one line of [`verfy-corpus/1`](https://github.com/verfy-dev/verfy/blob/main/docs/BYPASS_CORPUS.md).
+        **Do not post a bypass nobody knows about here**: report it privately (Security tab, "Report a vulnerability", or security@verfy.dev).
+        Use plainly fake secrets only (`ghp_` followed by 36 `a`).
+  - type: textarea
+    id: lines
+    attributes:
+      label: Corpus lines
+      description: One JSON object per line. Run `verfy bench corpus FILE --missed` on them first.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: Where the technique is public (paper, post, CVE), or "harmless call that was stopped".
+    validations:
+      required: true
+  - type: input
+    id: result
+    attributes:
+      label: What `verfy bench corpus` said, and the version
+      placeholder: "verfy 0.64.0: 1 got through (expected stop)"
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Before you send
+      options:
+        - label: The technique is already public, or the case is a false alarm.
+          required: true
+        - label: No real secret, personal data or private host is in the lines.
+          required: true

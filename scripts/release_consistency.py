@@ -39,7 +39,19 @@ def get(url: str, raw: bool = False) -> object:
     raise RuntimeError(f"{url}: {last}")
 
 
-def versions() -> dict[str, str]:
+def section(version: str) -> str:
+    """This version's section of CHANGELOG.md, without its heading."""
+    text = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text("utf-8")
+    m = re.search(rf"^## {re.escape(version)} .*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return m.group(1).strip() if m else ""
+
+
+def _plain(text: str) -> str:
+    import html
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text)).replace("`", "").replace("*", "")).strip()
+
+
+def versions(want: str | None = None) -> dict[str, str]:
     out: dict[str, str] = {}
 
     def put(name: str, fn) -> None:
@@ -86,12 +98,32 @@ def versions() -> dict[str, str]:
             raise ValueError("no GitHub release for " + ", ".join(missing))
         return versions[-1]
     put("GitHub releases for the last ten versions", every_release)
+
+    # 0.64.0: the words, not only the number: the release notes and the site's changelog carry this version's section
+    sec = section(want) if want else ""
+    titles = [_plain(t) for t in re.findall(r"\*\*(.+?)\*\*", sec)][:3]
+
+    def notes() -> str:
+        body = _plain(get(f"https://api.github.com/repos/verfy-dev/verfy/releases/tags/cli-v{want}")["body"] or "")
+        missing = [t for t in titles if t not in body]
+        if not titles or missing:
+            raise ValueError("the release notes do not have " + (", ".join(missing) or "a CHANGELOG section"))
+        return want
+    def site_text() -> str:
+        page = _plain(get("https://verfy.dev/changelog", raw=True))
+        missing = [t for t in titles if t not in page]
+        if not titles or missing:
+            raise ValueError("the changelog page does not have " + (", ".join(missing) or "a CHANGELOG section"))
+        return want
+    if want:
+        put("GitHub release notes = CHANGELOG.md", notes)
+        put("verfy.dev changelog = CHANGELOG.md", site_text)
     return out
 
 
 def main(argv: list[str]) -> int:
     want = argv[1] if len(argv) > 1 else re.search(r'^version = "([^"]+)"', (Path(__file__).resolve().parents[1] / "verfy-cli" / "pyproject.toml").read_text("utf-8"), re.M).group(1)
-    found = versions()
+    found = versions(want)
     bad = {k: v for k, v in found.items() if v != want}
     for k, v in found.items():
         print(f"{'ok ' if v == want else 'BAD'}  {k:40} {v}")

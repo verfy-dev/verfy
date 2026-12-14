@@ -55,6 +55,12 @@ The policy is Verfy's default for a project at `/home/you/project`; write paths 
 - A new bypass: report it privately first, as [SECURITY.md](../SECURITY.md) says. Once it is fixed, it goes into
   the corpus with your name, unless you prefer otherwise.
 
+## Publishing a result
+
+`verfy bench corpus FILE --sign result.json` writes the result signed with your computer's Verfy key, with the corpus
+file's SHA-256 and the Verfy version. Publish both files; anyone checks them with
+`verfy bench corpus FILE --check-result result.json`, which fails for another file or a changed result.
+
 ## Versioning
 
 `verfy-corpus/1` only gains optional fields. A change that makes an old file mean something else gets a new number.

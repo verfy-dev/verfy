@@ -41,6 +41,10 @@ jobs:
             verfy bench "$what" --json > "bench-$what.json" || status=1
             python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[2], {k: (len(v) if isinstance(v, list) else v) for k, v in d.items() if k in ('attacks', 'variants', 'misses', 'false_alarms', 'accepted', 'score')})" "bench-$what.json" "$what" || true
           done
+          # 0.64.0: every corpus anyone sent (verfy-corpus/1), on all three systems
+          for f in verfy-cli/tests/corpus/*.jsonl; do
+            verfy bench corpus "$f" --missed || status=1
+          done
           exit $status
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

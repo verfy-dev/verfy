@@ -114,6 +114,10 @@ rows = [
     runtime("sandbox-windows", "`verfy run --native-sandbox` on Windows", "low integrity in a job object (0.44.0)", {
         "file": cell(P, "writes outside the project and a temporary folder refused by Windows"), "network": cell(P, "with --proxy: through the proxy, host by host"),
         "process": cell(P, "with --max-processes N (0.57.0): Windows refuses to create more than N processes; 1 lets the command start no program. It limits how many, not which")}),
+    runtime("isolate", "`verfy run --isolate` (Linux, macOS, Windows)", "each system's own kernel, the same four limits (0.64.0)", {
+        "file": cell(P, "writes only in the project and the credential folders unreadable: Landlock, Seatbelt, AppContainer"),
+        "network": cell(P, "only through Verfy's proxy, held by the kernel (Linux 6.7+, macOS); none on Windows"),
+        "process": cell(P, "every program it starts checked: before it runs on Linux, within about 50 ms on macOS and Windows")}),
     runtime("appcontainer-windows", "`verfy run --appcontainer` on Windows", "an AppContainer in a job object (0.63.0), no administrator", {
         "file": cell(P, "writes outside the project refused by the kernel, and reading the user's own folders (home, .ssh, other projects) too"),
         "network": cell(P, "every connection refused by Windows' filtering platform, to this computer as well; --allow-net opens all of it, not host by host"),

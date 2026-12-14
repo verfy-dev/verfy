@@ -97,6 +97,45 @@ def writable_roots(workspace: Path, extra: Iterable[str] = ()) -> list[Path]:
     return out
 
 
+# 0.64.0 (`verfy run --hide-secrets`, `--isolate`): paths the command may not read. Set by the command line before a
+# run; empty means reading is not limited (as before).
+HIDDEN: list[Path] = []
+
+
+def readable(hidden: Iterable[Path], root: Path = Path("/")) -> list[Path]:
+    """Every path on this computer except the hidden ones, as few paths as cover it: the entries of each folder on the
+    way to a hidden path, without the hidden one itself. Landlock only grants, so to refuse reading ~/.ssh it grants
+    reading everything beside it."""
+    hide = []
+    for h in hidden:
+        try:
+            hide.append(Path(os.path.realpath(h)))
+        except OSError:
+            continue
+    out: list[Path] = []
+
+    def under(p: Path, root: Path) -> bool:
+        return p == root or root in p.parents
+
+    def walk(d: Path) -> None:
+        try:
+            entries = sorted(os.scandir(d), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            p = Path(e.path)
+            real = Path(os.path.realpath(p))
+            if any(under(real, h) for h in hide):
+                continue  # a hidden path, or a link to one
+            if any(h != real and under(h, real) for h in hide) and e.is_dir(follow_symlinks=False):
+                walk(p)  # a folder on the way to a hidden path: its other entries are granted one by one
+            else:
+                out.append(p)
+    if hide:
+        walk(root)
+    return out
+
+
 def ruleset(roots: list[Path], connect_ports: Iterable[int] | None = None) -> int:
     """Build the ruleset and return its file descriptor; nothing is restricted yet (restrict_self does that). With
     ``connect_ports`` (a list, maybe empty), TCP connections are held too: only those ports may be connected to."""
@@ -111,7 +150,9 @@ def ruleset(roots: list[Path], connect_ports: Iterable[int] | None = None) -> in
     create, add, _restrict = SYSCALLS[platform.machine()]
     libc = _libc()
     _ = libc.prctl  # looked up here, not in the child
-    handled = write_access(version)
+    writes = write_access(version)
+    reads = readable(HIDDEN) if HIDDEN else []
+    handled = writes | (READ_FILE if HIDDEN else 0)
     attr = _RulesetAttr(handled) if ports is None else _RulesetAttrNet(handled, NET_CONNECT_TCP)
     fd = libc.syscall(create, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint32(0))
     if fd < 0:
@@ -120,9 +161,22 @@ def ruleset(roots: list[Path], connect_ports: Iterable[int] | None = None) -> in
         for root in roots:
             pfd = os.open(str(root), os.O_PATH | os.O_CLOEXEC)
             try:
-                rule = _PathBeneath(handled, pfd)
+                # a writable root is readable too, unless it holds a hidden path (then its entries were granted one by one)
+                hid = [Path(os.path.realpath(h)) for h in HIDDEN]
+                own = writes | (READ_FILE if HIDDEN and not any(h == root or root in h.parents for h in hid) else 0)
+                rule = _PathBeneath(own, pfd)
                 if libc.syscall(add, ctypes.c_int(fd), ctypes.c_int(RULE_PATH_BENEATH), ctypes.byref(rule), ctypes.c_uint32(0)) != 0:
                     raise LandlockError(ctypes.get_errno(), f"landlock_add_rule failed for {root}")
+            finally:
+                os.close(pfd)
+        for p in reads:  # 0.64.0: reading everywhere but the hidden paths
+            try:
+                pfd = os.open(str(p), os.O_PATH | os.O_CLOEXEC)
+            except OSError:
+                continue  # gone since it was listed
+            try:
+                rule = _PathBeneath(READ_FILE, pfd)
+                libc.syscall(add, ctypes.c_int(fd), ctypes.c_int(RULE_PATH_BENEATH), ctypes.byref(rule), ctypes.c_uint32(0))
             finally:
                 os.close(pfd)
         dev = os.open("/dev", os.O_PATH | os.O_CLOEXEC)

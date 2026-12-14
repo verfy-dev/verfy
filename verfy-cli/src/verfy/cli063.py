@@ -7,46 +7,82 @@ import sys
 from pathlib import Path
 
 
-def cmd_enforce_windows(args) -> int:
+def _events(args) -> int:
     from . import wdac
-    if args.events:
-        rows = wdac.events(args.limit)
-        if rows is None:
-            print("verfy enforce: cannot read the CodeIntegrity log here (Windows only; some systems need an administrator to read it)", file=sys.stderr)
-            return 3
-        if args.json:
-            print(json.dumps(rows, indent=2))
-        elif not rows:
-            print("No program was refused, or would have been, by an App Control policy.")
-        else:
-            for r in rows:
-                print(f"{r['time']}  {'REFUSED' if r['refused'] else 'would refuse'}  {r['text'][:160]}")
-        return 0
+    rows = wdac.events(args.limit)
+    if rows is None:
+        print("verfy enforce: cannot read the CodeIntegrity log here (Windows only; some systems need an administrator to read it)", file=sys.stderr)
+        return 3
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    elif not rows:
+        print("No program was refused, or would have been, by an App Control policy.")
+    else:
+        for r in rows:
+            print(f"{r['time']}  {'REFUSED' if r['refused'] else 'would refuse'}  {r['text'][:160]}")
+    return 0
+
+
+def cmd_enforce_windows(args) -> int:
+    """0.63.0 wrote a policy; 0.64.0 keeps it through plan, deploy, status, promote and remove (appctl.py)."""
+    from . import appctl, wdac
+    action = "events" if args.events else (args.action or "plan")
+    if action == "events":
+        return _events(args)
+    try:
+        if action == "status":
+            st = appctl.status()
+            print(json.dumps(st, indent=2) if args.json else f"App Control: {st['summary']}")
+            return 0
+        if action == "deploy":
+            st = appctl.deploy(yes=args.yes, skip_audit=args.skip_audit)
+            print(f"App Control policy {st['policy_id']} version {st['version']} is in force ({st['mode']}).")
+            print("  what it refuses or would refuse:  verfy enforce windows events")
+            print("  take it out again:                verfy enforce windows remove --yes")
+            return 0
+        if action == "remove":
+            st = appctl.remove(yes=args.yes)
+            print(f"App Control policy {st['policy_id']} taken out. Windows applies that at once (some systems at the next restart).")
+            return 0
+        if action == "promote":
+            res = appctl.promote(Path(args.out))
+            print(f"The refusing version {res['version']} of policy {res['policy_id']} is written ({res['audit_events']} audit event(s) so far: "
+                  "check `verfy enforce windows events` for programs you need first).")
+            print("  put it in force (administrator):  verfy enforce windows deploy --yes")
+            return 0 if res.get("compile_error") is None else 1
+    except appctl.AppControlError as e:
+        print(f"verfy enforce windows {action}: {e}", file=sys.stderr)
+        return 3
     deny = ([] if args.no_defaults else list(wdac.DEFAULT_DENY)) + list(args.deny)
     if not deny and not args.deny_path:
         raise SystemExit("verfy enforce windows: nothing to deny (give --deny PROGRAM or --deny-path PATH, or leave the defaults on)")
-    xml, pid = wdac.policy(deny, args.deny_path, audit=not args.enforce)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    xml_path = out / "verfy-app-control.xml"
-    xml_path.write_text(xml, "utf-8")
-    cip = out / f"{pid}.cip"
-    made = None
-    if sys.platform == "win32" and not args.xml_only:
-        made = wdac.compile_policy(xml_path, cip)
+    res = appctl.plan(Path(args.out), deny, args.deny_path, enforce=args.enforce, compile_it=sys.platform == "win32" and not args.xml_only)
     mode = "refuses them" if args.enforce else "audit mode: Windows starts them and logs each one it would refuse (event 3076)"
-    print(f"App Control policy {pid}: allows everything else, denies {len(deny)} program(s)"
+    print(f"App Control policy {res['policy_id']} version {res['version']}: allows everything else, denies {len(deny)} program(s)"
           + (f" and programs in {len(args.deny_path)} folder(s)" if args.deny_path else "") + f"; {mode}.")
-    print(f"  policy:  {xml_path}")
+    print(f"  policy:  {res['xml']}")
     if sys.platform == "win32" and not args.xml_only:
-        print(f"  binary:  {cip}" if made is None else f"  binary:  not made ({made}); make it with ConvertFrom-CIPolicy")
-    print("Verfy does not deploy it. As an administrator:")
-    print(f"  deploy:      CiTool --update-policy \"{cip}\"")
-    print(f"  take it out: CiTool --remove-policy \"{pid}\"")
-    print("  what it refused or would refuse:  verfy enforce windows --events")
+        print(f"  binary:  {res['cip']}" if res["compile_error"] is None else f"  binary:  not made ({res['compile_error']}); make it with ConvertFrom-CIPolicy")
+    print("Verfy does not deploy it by itself. Next, from an administrator's terminal:")
+    print("  verfy enforce windows deploy --yes      (CiTool --update-policy)")
+    print("  verfy enforce windows status            (is it in force, and how)")
     if not args.enforce:
-        print("When the events show nothing you need, write it again with --enforce and deploy that one.")
-    return 0 if made is None else 1
+        print("  verfy enforce windows promote           (after audit mode: the refusing version, then deploy again)")
+    return 0 if res["compile_error"] is None or not (sys.platform == "win32" and not args.xml_only) else 1
+
+
+def cmd_enforce_status(args) -> int:
+    from . import enforcement
+    from .cli import get_policy
+    res = enforcement.status(get_policy(args))
+    print(json.dumps(res, indent=2) if args.json else enforcement.report(res))
+    return 0
+
+
+def cmd_enforce_parity(args) -> int:
+    from . import enforcement
+    print(json.dumps(enforcement.PARITY, indent=2) if args.json else enforcement.parity_report())
+    return 0
 
 
 def cmd_attest_server(args) -> int:
@@ -111,7 +147,37 @@ def proxy_attest(name: str, cmd: list[str] | None, url: str | None, key, sandbox
     (d / f"{serverattest_safe(name)}.json").write_text(json.dumps(doc, indent=2) + "\n", "utf-8")
     for u in ident["unpinned"]:
         print(f"verfy proxy: {name}: not pinned: {u}", file=sys.stderr)
+    if url and serverattest.load_pins(Path.cwd())["servers"].get(name):
+        recheck(name, url, Path.cwd())
     return None
+
+
+RECHECK_SECONDS = 600
+
+
+def recheck(name: str, url: str, folder: Path, every: float = RECHECK_SECONDS, stop=None) -> None:
+    """0.64.0: a pinned remote server is checked again while the gateway runs: when its key stops matching, the gateway
+    stops, so a server swapped out in the middle of a session is not used further."""
+    import os
+    import threading
+    from . import serverattest
+
+    waiter = stop or threading.Event()
+
+    def loop() -> None:
+        while not waiter.wait(every):
+            try:
+                ident = serverattest.identity(None, url=url)
+                if (ident["parts"].get("tls") or {}).get("sha256") is None:
+                    continue  # unreachable now: the next request fails on its own
+                why = serverattest.check_pin(folder, name, ident)
+            except (OSError, ValueError):
+                continue
+            if why:
+                print(f"verfy proxy: stopped {name}: {why}", file=sys.stderr)
+                os._exit(3)  # noqa: SLF001 - the whole gateway stops, whatever thread is serving
+
+    threading.Thread(target=loop, name=f"verfy-recheck-{name}", daemon=True).start()
 
 
 def serverattest_safe(name: str) -> str:
@@ -122,7 +188,19 @@ def serverattest_safe(name: str) -> str:
 def register(sub) -> None:
     p = sub.add_parser("enforce", help="have the operating system refuse programs before they start (Windows: an App Control policy)")
     es = p.add_subparsers(dest="enforce_cmd", metavar="system", required=True)
-    x = es.add_parser("windows", help="write an App Control for Business (WDAC) policy that denies programs agents misuse; you deploy it")
+    x = es.add_parser("status", help="every layer of Verfy on this computer (hooks, gateway, sandbox, App Control) and whether it is on")
+    x.add_argument("--policy")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_enforce_status)
+    x = es.add_parser("parity", help="what `verfy run --isolate` holds on Linux, macOS and Windows, side by side")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_enforce_parity)
+    x = es.add_parser("windows", help="an App Control for Business (WDAC) policy that refuses programs agents misuse: plan, deploy, status, promote, remove")
+    x.add_argument("action", nargs="?", choices=["plan", "deploy", "status", "promote", "remove", "events"],
+                   help="plan (default): write it in audit mode; deploy: put it in force (administrator, --yes); status; "
+                        "promote: the refusing version after audit mode; remove (administrator, --yes); events: what it refused")
+    x.add_argument("--yes", action="store_true", help="with deploy or remove: do it")
+    x.add_argument("--skip-audit", dest="skip_audit", action="store_true", help="with deploy: allow a refusing policy that never ran in audit mode here")
     x.add_argument("--deny", action="append", default=[], metavar="PROGRAM", help="a program to refuse, by its file name (repeat)")
     x.add_argument("--deny-path", dest="deny_path", action="append", default=[], metavar="PATH",
                    help="a folder no program may start from, such as %%OSDRIVE%%\\Users\\*\\AppData\\Local\\Temp\\* (repeat)")
@@ -130,7 +208,7 @@ def register(sub) -> None:
     x.add_argument("--enforce", action="store_true", help="refuse them; by default the policy is in audit mode and only logs")
     x.add_argument("--out", default="verfy-app-control", help="the folder to write to (default ./verfy-app-control)")
     x.add_argument("--xml-only", dest="xml_only", action="store_true", help="write only the XML, not the binary policy")
-    x.add_argument("--events", action="store_true", help="list what an App Control policy refused, or would have, on this computer")
+    x.add_argument("--events", action="store_true", help="the same as the events action (0.63.0)")
     x.add_argument("--limit", type=int, default=50)
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_enforce_windows)
