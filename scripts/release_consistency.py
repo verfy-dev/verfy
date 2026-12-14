@@ -92,8 +92,14 @@ def versions(want: str | None = None) -> dict[str, str]:
         """Each of PyPI's last ten versions has its GitHub release (a release job can fail after PyPI took the files)."""
         versions = sorted((v for v, files in get("https://pypi.org/pypi/verfy/json")["releases"].items() if files and re.fullmatch(r"\d+\.\d+\.\d+", v)),
                           key=lambda v: tuple(int(x) for x in v.split(".")))[-10:]
-        tags = {r["tag_name"] for r in get("https://api.github.com/repos/verfy-dev/verfy/releases?per_page=40")}
-        missing = [v for v in versions if f"cli-v{v}" not in tags]
+        # one small request per version: the list of 40 releases with their notes is about 750 KB, and a connection that
+        # drops part of it made this check fail on a release that was fine (0.67.0)
+        missing = []
+        for v in versions:
+            try:
+                get(f"https://api.github.com/repos/verfy-dev/verfy/releases/tags/cli-v{v}")
+            except RuntimeError:
+                missing.append(v)
         if missing:
             raise ValueError("no GitHub release for " + ", ".join(missing))
         return versions[-1]
