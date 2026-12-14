@@ -82,7 +82,7 @@ jobs:
         working-directory: verfy-cli
         env:
           VERFY_ADMIN_TESTS: "1"
-        run: python -m unittest -v tests.test_release_065.WindowsNetwork tests.test_release_065.NoExecTemp tests.test_release_063.AppContainer
+        run: python -m unittest -v tests.test_release_065.WindowsNetwork tests.test_release_065.NoExecTemp tests.test_release_063.AppContainer tests.test_release_067.NetworkScript tests.test_release_066.WindowsNewProgram
 
   integrations:
     name: Framework integrations

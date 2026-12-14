@@ -23,7 +23,8 @@ receipts, every surface by the way it came in; `verfy completeness` names every 
 | Credential folders unreadable | Landlock (everything else granted) | Seatbelt | AppContainer (none of your folders at all) |
 | Connections | TCP only to Verfy's proxy, which checks each host (Linux 6.7+); UDP closed by seccomp | only to Verfy's proxy, which checks each host | only to Verfy's proxy after an administrator's one-time `verfy enforce windows network-setup --yes` (0.65.0), else none |
 | Programs from the temporary folders or Downloads (0.65.0) | refused before they start (Landlock) | refused before they start (Seatbelt) | refused before they start (no execute right on the container's temp) |
-| Programs written during the run (0.66.0) | refused before they start (the watch) | stopped within about 50 ms (the watch) | refused before they start (no execute right on new files) |
+| Programs written during the run (0.66.0, macOS 0.67.0) | refused before they start (the watch) | refused before they start (Seatbelt allows only the programs that were there) | refused before they start (no execute right on new files) |
+| Scripts written during the run, `--no-run-new` (0.67.0) | refused before they run (the watch) | stopped within about 50 ms | stopped within about 50 ms |
 | Other programs it starts | checked before they run (seccomp user notification) | stopped within about 50 ms (the watch); before they run only with `--exec-allow` | stopped within about 50 ms (the watch); before they run only with an App Control policy an administrator deploys |
 
 The differences that remain are the systems' own: macOS gives programs other than Apple's no way to check each

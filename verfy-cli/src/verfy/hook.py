@@ -584,6 +584,8 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         remember_call(home, payload, {"of": written[0]["id"], "verdict": verdict, "kind": checked[0][1].get("kind", "other"),
                                       "rules": sorted({f["rule"] for _, d in checked for f in d["findings"]}),
                                       "change": any(adaptive.changes_outside(a, d) for a, d in checked)})
+    if home is not None and written:
+        index_call(home, payload, agent or "claude-code")  # 0.67.0: verfy completeness matches calls by their id
     if held is not None:
         rules = ", ".join(sorted({f["rule"] for _, d in checked for f in d["findings"]}))
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": held,
@@ -601,6 +603,36 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
 # action and decision, and an outcome with the salted hash of the response, ok or error, how long it took, and
 # ``of``, the id of the PreToolUse receipt it completes. Calls are matched by Claude Code's tool_use_id, or else by the
 # session, the tool and its input; they wait in ``~/.verfy/calls.json`` for at most six hours.
+
+CALL_INDEX = "call-index.jsonl"
+CALL_ID_KEYS = ("tool_use_id", "call_id", "toolCallId", "tool_call_id", "callId")
+CALL_INDEX_MAX = 4 * 1024 * 1024
+
+
+def call_id_hash(call_id: str) -> str:
+    import hashlib
+    return hashlib.sha256(("verfy-call:" + call_id).encode("utf-8")).hexdigest()[:32]
+
+
+def index_call(home: Path, payload: dict, agent: str) -> None:
+    """0.67.0: the hash of the call's own id (Claude Code's tool_use_id, Codex's call_id, Gemini's tool call id), with
+    the agent, in ~/.verfy/call-index.jsonl, so `verfy completeness` can match each call in an agent's transcript to
+    a receipt whatever shape its arguments took. Never raises: a missing entry only means a call is matched another way."""
+    import time
+    cid = next((payload[k] for k in CALL_ID_KEYS if isinstance(payload.get(k), str) and payload[k]), None)
+    if cid is None:
+        return
+    path = home / CALL_INDEX
+    try:
+        line = json.dumps({"call": call_id_hash(cid), "agent": agent, "at": round(time.time(), 3)}) + "\n"
+        with path.open("a", encoding="utf-8") as f:
+            f.write(line)
+        if path.stat().st_size > CALL_INDEX_MAX:  # keep the newer half
+            kept = path.read_text("utf-8").splitlines()[-20000:]
+            path.write_text("\n".join(kept) + "\n", "utf-8")
+    except OSError:
+        pass
+
 
 CALLS_FILE = "calls.json"
 CALLS_KEPT = 500

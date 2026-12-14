@@ -2,6 +2,19 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.67.0 (2026-12-14)
+
+macOS holds programs written during a run before they start too, so all three systems now do; scripts written during a
+run can be held as well; every agent's calls can be matched to their receipts; and the contained network on Windows
+can be deployed to many computers at once.
+
+- **macOS: a program written during the run is refused before it starts.** Under `verfy run --isolate` (or `--native-sandbox --no-exec-new`), Seatbelt is given the programs that were in the project when the run started, by their exact paths, and refuses every other program there before it runs: one the agent compiles, downloads or unpacks during the run cannot start. Linux (the watch, 0.66.0) and Windows (the AppContainer, 0.66.0) already did this, so the three systems now hold it the same way. A project with more than 20,000 programs is not held this way (the profile would be too large) and says so.
+- **Scripts written during the run (`--no-run-new`).** With `--watch`, a script written during the run that an interpreter is asked to run (`python new.py`, `node new.js`) is refused before it runs on Linux and stopped within about 50 ms on Windows and macOS (VFY-SCRIPT-006). It is the strictest setting, for code nobody may run unread, and it is off by default: an agent that writes a script and runs it is ordinary work, and Verfy already reads such a script before it runs. Checked on Windows 11: a script written by the command and run with Python was stopped before it could write its file.
+- **Every agent's calls matched to their receipts.** The hooks now record a hash of each call's own id (Claude Code's `tool_use_id`, Codex's `call_id`, Gemini CLI's tool call id) in `~/.verfy/call-index.jsonl`, and `verfy completeness` reads Codex and Gemini CLI transcripts too, matching each call by that id. A call made before an agent's hook sent its first id is counted apart (`not_matched`), not reported as unseen.
+- **The contained network, for many computers.** `verfy enforce windows network-script` prints the setup as a PowerShell script an administrator deploys with Intune, Group Policy or any tool that runs a script as SYSTEM; the container's identity comes from its name, so the same script works on every computer. Tested as an administrator on a GitHub Windows runner.
+- **Open formats.** `docs/spec/server-attestation.md` and `docs/spec/completeness.md` specify the server attestation, the pin file and the completeness result, next to the other formats; verfy.dev/spec lists them all.
+- **The installers' changelog is kept in step.** `CHANGELOG.md` in verfy-releases, the first one many people read, had stopped at 0.32.0; it now follows every release, and the release check (`scripts/release_consistency.py`) checks it.
+
 ## 0.66.0 (2026-12-14)
 
 A program written while a command runs is refused before it starts, on Linux and Windows.

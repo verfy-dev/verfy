@@ -115,6 +115,15 @@ def versions(want: str | None = None) -> dict[str, str]:
         if not titles or missing:
             raise ValueError("the changelog page does not have " + (", ".join(missing) or "a CHANGELOG section"))
         return want
+    def releases_changelog() -> str:
+        """0.67.0: the changelog in the installers' repository, the one people read first, had stopped at 0.32.0."""
+        text = get("https://raw.githubusercontent.com/verfy-dev/verfy-releases/main/CHANGELOG.md", raw=True)
+        m = re.search(r"^## (\d+\.\d+\.\d+) ", text, re.M)
+        if not m:
+            raise ValueError("no version in verfy-releases/CHANGELOG.md")
+        return m.group(1)
+    put("verfy-releases CHANGELOG.md (newest entry)", releases_changelog)
+
     if want:
         put("GitHub release notes = CHANGELOG.md", notes)
         put("verfy.dev changelog = CHANGELOG.md", site_text)

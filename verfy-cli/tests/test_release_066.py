@@ -50,8 +50,8 @@ class NewProgram(unittest.TestCase):
 
     def test_where_it_is_offered(self):
         with mock.patch.object(cli.sys, "platform", "darwin"):
-            code, _, err = run_cli(["run", "--native-sandbox", "--no-exec-new", "--", "true"])
-        self.assertEqual(code, 2)
+            code, _, err = run_cli(["run", "--no-exec-new", "--", "true"])
+        self.assertEqual(code, 2)  # 0.67.0: on macOS it goes with --native-sandbox
         with mock.patch.object(cli.sys, "platform", "linux"):
             code, _, err = run_cli(["run", "--landlock", "--no-exec-new", "--", "true"])
         self.assertEqual(code, 2)  # it needs the watch

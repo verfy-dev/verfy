@@ -261,3 +261,24 @@ def network_status() -> dict[str, Any]:
     why = "" if ready else ("the rule is missing: an administrator runs `verfy enforce windows network-setup --yes`" if not data.get("rule")
                             else "the rule is off" if not data.get("enabled") else "Windows Firewall is off, so the rule does nothing")
     return {"ready": ready, "why": why, **data}
+
+
+def network_script(sid: str | None = None) -> str:
+    """0.67.0: the same setup as network_setup, as a PowerShell script an administrator deploys to many computers (Intune,
+    Group Policy, any tool that runs a script as SYSTEM). The container's SID comes from its name, so it is the same on
+    every computer."""
+    sid = sid or _net_sid()
+    addrs = ",".join(f"'{a}'" for a in NOT_LOOPBACK)
+    return "\n".join([
+        "# Verfy: contained programs connect only through Verfy's proxy (verfy run --appcontainer --proxy, --isolate).",
+        "# Run as an administrator or as SYSTEM. Undo: CheckNetIsolation.exe LoopbackExempt -d -p=<SID>; Remove-NetFirewallRule -DisplayName <name>",
+        "$ErrorActionPreference = 'Stop'",
+        f"$sid = '{sid}'",
+        f"$name = \"{FW_NAME}\"",
+        "CheckNetIsolation.exe LoopbackExempt -a -p=$sid | Out-Null",
+        "Remove-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue",
+        f"New-NetFirewallRule -DisplayName $name -Direction Outbound -Action Block -Package $sid -RemoteAddress @({addrs}) -Profile Any | Out-Null",
+        "if (-not (Get-NetFirewallProfile | Where-Object { $_.Enabled -eq 'True' })) { Write-Warning 'Windows Firewall is off: the rule does nothing until it is on.' }",
+        "Write-Output 'Verfy contained network: set up'",
+        "",
+    ])

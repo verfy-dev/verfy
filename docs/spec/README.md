@@ -32,6 +32,9 @@ What Verfy sees and stops for each agent, framework and runtime is published as 
 | Verfy Passport, task mandates | An agent's identity as a W3C Verifiable Credential (`eddsa-jcs-2022`); a task, budget and limits the owner signs for one agent key | [passport.md](passport.md) |
 | `verfy.a2a/1` | A message from one agent key to another: signed, for one receiver, until a set time, once | [a2a.md](a2a.md) |
 | `verfy.mandaterevoke/1`, the mandate ledger | Withdrawing mandates on every machine; one budget shared and counted once per payment, with merchants and currency; public passport revocation lists | [ledger.md](ledger.md) |
+| `verfy.server-attestation/1`, `verfy-attest/1` | What an MCP server is, signed; the pin `verfy proxy --attest` holds it to | [server-attestation.md](server-attestation.md) |
+| `verfy.completeness/1` | Every tool call matched to its receipt, and the ledger checked against its earlier heads | [completeness.md](completeness.md) |
+| `verfy-corpus/1` | Attacks and harmless calls in one open format, to run against any guard | [../BYPASS_CORPUS.md](../BYPASS_CORPUS.md) |
 
 Four implementations check these formats, tested against each other on shared vectors:
 

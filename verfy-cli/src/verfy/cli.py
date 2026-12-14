@@ -1988,7 +1988,8 @@ def cmd_run(args) -> int:
                 inner = ["--appcontainer", *net, *(["--allow-exec-temp"] if args.allow_exec_temp else []),
                          *([] if args.allow_exec_new else ["--no-exec-new"])]
             else:
-                inner = ["--native-sandbox", "--proxy", "--hide-secrets", *([] if args.allow_exec_temp else ["--no-exec-temp"])]
+                inner = ["--native-sandbox", "--proxy", "--hide-secrets", *([] if args.allow_exec_temp else ["--no-exec-temp"]),
+                         *([] if args.allow_exec_new else ["--no-exec-new"])]
             writes = [x for w in args.allow_write for x in ("--allow-write", w)]
             outer = [*me, "run", "--watch", "--on-ask", args.on_ask, *pol_flag, "--", *me, "run", *inner, *writes, *pol_flag, "--", *args.cmd]
             if args.print:
@@ -2013,14 +2014,27 @@ def cmd_run(args) -> int:
         landlock.HIDDEN[:] = paths
         seatbelt.HIDDEN[:] = [str(p) for p in paths]
     if getattr(args, "no_exec_new", False) and not getattr(args, "allow_exec_new", False):
-        # 0.66.0: a program whose file was written during the run is refused before it starts (the watch, on Linux)
-        if not sys.platform.startswith("linux"):
-            raise SystemExit("verfy run: --no-exec-new is held before a program starts on Linux (with --watch) and on Windows "
-                             "(with --appcontainer); macOS offers no way to do that, so it is not offered there")
-        if not getattr(args, "watch", False):
+        # 0.66.0: a program whose file was written during the run is refused before it starts (the watch, on Linux);
+        # 0.67.0: on macOS Seatbelt lets only the programs that were in the project when the run started start there
+        if sys.platform == "darwin":
+            if not getattr(args, "native_sandbox", False):
+                raise SystemExit("verfy run: on macOS --no-exec-new goes with --native-sandbox (or use --isolate)")
+            from . import seatbelt
+            seatbelt.NOEXEC_NEW[:] = [os.path.realpath(p) for p in [str(Path.cwd()), *args.allow_write] if os.path.isdir(p)]
+        elif not sys.platform.startswith("linux"):
+            raise SystemExit("verfy run: --no-exec-new is held before a program starts on Linux (with --watch), macOS "
+                             "(with --native-sandbox) and Windows (with --appcontainer)")
+        elif not getattr(args, "watch", False):
             raise SystemExit("verfy run: --no-exec-new goes with --watch (or use --isolate)")
         from . import watch as watchmod
         watchmod.NO_EXEC_NEW = True
+    if getattr(args, "no_run_new", False):
+        # 0.67.0: a script written during the run is not run by an interpreter either (before it runs on Linux, stopped
+        # within about 50 ms on Windows and macOS); the strictest setting, for code nobody may run unread
+        if not getattr(args, "watch", False):
+            raise SystemExit("verfy run: --no-run-new goes with --watch")
+        from . import watch as watchmod
+        watchmod.NO_RUN_NEW = True
     if getattr(args, "no_exec_temp", False) and not getattr(args, "allow_exec_temp", False):
         # 0.65.0: no program may start from a temporary folder or Downloads, refused by the kernel before it runs
         if not (args.landlock or getattr(args, "native_sandbox", False)):
@@ -3372,6 +3386,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-exec-new", dest="no_exec_new", action="store_true",
                    help="0.66.0: a program whose file was written or changed while the command runs is refused before it starts "
                         "(Linux with --watch, Windows with --appcontainer; --isolate does it there)")
+    p.add_argument("--no-run-new", dest="no_run_new", action="store_true",
+                   help="0.67.0, with --watch: a script written during the run is not run by an interpreter either (python new.py); "
+                        "refused before it runs on Linux, stopped within about 50 ms on Windows and macOS")
     p.add_argument("--allow-exec-new", dest="allow_exec_new", action="store_true",
                    help="with --isolate: let programs built during the run start (cargo test, make check and the like need it)")
     p.add_argument("--no-exec-temp", dest="no_exec_temp", action="store_true",

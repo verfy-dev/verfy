@@ -35,6 +35,9 @@ def cmd_enforce_windows(args) -> int:
             print(json.dumps(st, indent=2) if args.json else
                   ("Contained network: ready (an AppContainer connects only through Verfy's proxy)" if st["ready"] else f"Contained network: not ready: {st['why']}"))
             return 0 if st["ready"] else 1
+        if action == "network-script":  # 0.67.0: for Intune, Group Policy or any tool that runs a script as SYSTEM
+            print(appctl.network_script())
+            return 0
         if action == "network-setup":
             st = appctl.network_setup(yes=args.yes)
             print(f"Contained network set up for {st['net_sid'][:24]}...: `verfy run --appcontainer --proxy` (and --isolate) now connect only "
@@ -111,6 +114,7 @@ def cmd_completeness(args) -> int:
     key = get_key(args.key, create=False)
     receipts = read_ledger(args.ledger or home_file("ledger.jsonl"))
     calls = completeness.transcript_calls(Path(args.transcripts) if args.transcripts else None, days=args.days)
+    calls += completeness.codex_calls(days=args.days) + completeness.gemini_calls(days=args.days)  # 0.67.0
     res = completeness.run(receipts, key, verfy_home(), calls, public_from(args.public) if args.public else None)
     if args.sign:
         Path(args.sign).write_text(json.dumps(completeness.sign(res, key), indent=2) + "\n", "utf-8")
@@ -240,7 +244,7 @@ def register(sub) -> None:
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_enforce_parity)
     x = es.add_parser("windows", help="an App Control for Business (WDAC) policy that refuses programs agents misuse: plan, deploy, status, promote, remove")
-    x.add_argument("action", nargs="?", choices=["plan", "deploy", "status", "promote", "remove", "events", "network-setup", "network-remove", "network-status"],
+    x.add_argument("action", nargs="?", choices=["plan", "deploy", "status", "promote", "remove", "events", "network-setup", "network-remove", "network-status", "network-script"],
                    help="plan (default): write it in audit mode; deploy: put it in force (administrator, --yes); status; "
                         "promote: the refusing version after audit mode; remove (administrator, --yes); events: what it refused; "
                         "network-setup / network-remove (administrator, --yes): let an AppContainer connect only through Verfy's proxy; network-status")
