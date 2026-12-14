@@ -29,6 +29,34 @@ def supported() -> bool:
 HIDDEN: list[str] = []
 # 0.65.0 (`--no-exec-temp`, `--isolate`): folders no program may be started from, refused before it runs
 NOEXEC: list[str] = []
+# 0.67.0 (`--no-exec-new`, `--isolate`): folders where only the programs that were there when the run started may start
+NOEXEC_NEW: list[str] = []
+MAX_EXISTING = 20000
+
+
+def existing_programs(roots: list[str], limit: int = MAX_EXISTING) -> list[str] | None:
+    """Every program file under the roots now (executable or Mach-O), as the paths the kernel may see; None when there are
+    more than ``limit`` (the profile would be too large, so the caller does not hold new programs and says so)."""
+    out: list[str] = []
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            for f in filenames:
+                full = os.path.join(dirpath, f)
+                try:
+                    st = os.stat(full)
+                    if not (st.st_mode & 0o111):
+                        with open(full, "rb") as fh:
+                            if fh.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xce\xfa\xed\xfe"):
+                                continue
+                except OSError:
+                    continue
+                for q in (full, os.path.realpath(full)):
+                    if q not in out:
+                        out.append(q)
+                if len(out) > limit:
+                    return None
+    return out
 
 
 def _q(path: str) -> str:
@@ -54,7 +82,8 @@ def exec_paths(names: list[str]) -> list[str]:
 
 
 def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None, proxy_port: int | None = None,
-            hidden: list[str] | None = None, noexec: list[str] | None = None) -> str:
+            hidden: list[str] | None = None, noexec: list[str] | None = None, noexec_new: list[str] | None = None,
+            existing: list[str] | None = None) -> str:
     """The Seatbelt profile: everything allowed, then every write refused, then writes under these folders allowed
     again (in Seatbelt the last rule that matches decides). With ``exec_allow`` (paths), starting any other program is
     refused too."""
@@ -73,6 +102,10 @@ def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str
            f'(allow network-outbound (remote ip "localhost:{int(proxy_port)}"))'] if proxy_port else []),
         # 0.64.0 (--hide-secrets): the credential folders cannot be read or written, last so no rule above lets them
         *([f"(deny file-read* file-write* (subpath {_q(os.path.realpath(p))}))" for p in dict.fromkeys(hidden)] if hidden else []),
+        # 0.67.0: in the project, only the programs that were there when the run started may start; one written while it
+        # runs is refused by the kernel before it runs
+        *(["(deny process-exec* " + " ".join(f"(subpath {_q(os.path.realpath(p))})" for p in dict.fromkeys(noexec_new)) + ")",
+           *(["(allow process-exec* " + " ".join(f"(literal {_q(p)})" for p in existing) + ")"] if existing else [])] if noexec_new else []),
         # 0.65.0: a program in a temporary folder or Downloads (where a download lands) is refused before it runs
         *(["(deny process-exec* " + " ".join(f"(subpath {_q(os.path.realpath(p))})" for p in dict.fromkeys(noexec)) + ")"] if noexec else []),
     ]) + "\n"
@@ -84,4 +117,14 @@ def run(command: list[str], workspace: str, extra: list[str] | None = None, exec
     if not Path(exe).exists():
         raise OSError("sandbox-exec is not on this Mac")
     allowed = exec_paths([command[0], *exec_allow]) if exec_allow is not None else None
-    return subprocess.call([exe, "-p", profile(workspace, extra, allowed, proxy_port, hidden if hidden is not None else HIDDEN, NOEXEC or None), *command], env=env)  # noqa: S603 - the person's own command
+    new_roots, existing = None, None
+    if NOEXEC_NEW:
+        existing = existing_programs(NOEXEC_NEW)
+        if existing is None:
+            import sys
+            print(f"verfy run: more than {MAX_EXISTING} programs in the project, so programs written during the run are not held "
+                  "before they start here (the watch still sees them)", file=sys.stderr)
+        else:
+            new_roots = NOEXEC_NEW
+    prof = profile(workspace, extra, allowed, proxy_port, hidden if hidden is not None else HIDDEN, NOEXEC or None, new_roots, existing)
+    return subprocess.call([exe, "-p", prof, *command], env=env)  # noqa: S603 - the person's own command

@@ -193,6 +193,8 @@ class Watcher:
         # 0.62.0: freeze a refused program first, so nothing it starts in the meantime gets away (only with the real kill)
         self.suspend = (_windows_suspend if win else _posix_suspend) if kill is None else (lambda pid: None)
         self.seen: set[int] = set()
+        import time
+        self.since = time.time() - 1.0  # 0.67.0 (--no-run-new): what is written after this was written during the run
         self.checked = 0
         self.stopped: list[tuple[str, str]] = []
 
@@ -219,6 +221,20 @@ class Watcher:
                 continue
             self.checked += 1
             d = judge(line, self.policy, self.agent)
+            from . import watch as watchmod
+            if watchmod.NO_RUN_NEW or watchmod.NO_EXEC_NEW:
+                # 0.67.0: a program or script written during the run is stopped once seen (before it runs only on Linux)
+                raw = self.command_line(pid, table[pid][1]) or ""
+                try:
+                    argv = _windows_argv(raw) if self.windows else shlex.split(raw)
+                except ValueError:
+                    argv = []
+                fresh = watchmod.written_since(argv[0] if argv else "", argv, str(self.policy.get("workspace") or os.getcwd()), self.since,
+                                               watchmod.NO_RUN_NEW) if argv else None
+                if fresh:
+                    d = {**d, "verdict": "deny", "findings": [{"rule": "VFY-SCRIPT-006", "verdict": "deny",
+                                                               "message": f"`{fresh[:80]}` was written while this command ran; nobody has read it"},
+                                                              *d.get("findings", [])]}
             refuse = d["verdict"] == "deny" or (d["verdict"] == "ask" and self.on_ask == "deny")
             if refuse:
                 self._stop(pid, table)

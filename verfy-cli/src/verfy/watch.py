@@ -45,6 +45,33 @@ MAX_ARGS, MAX_ARG = 4096, 65536
 
 # 0.66.0: set by the command line (--no-exec-new, --isolate): refuse a program whose file was written during the run
 NO_EXEC_NEW = False
+# 0.67.0 (--no-run-new): also a script written during the run that an interpreter is asked to run (python new.py)
+NO_RUN_NEW = False
+
+
+def written_since(path: str, argv: list[str], cwd: str, since: float, scripts_too: bool) -> str | None:
+    """The program, or with ``scripts_too`` the script an interpreter is given, when its file was made or changed at or
+    after ``since``; None when neither was."""
+    candidates = [path]
+    if scripts_too:
+        from .scripts import _base, _target, interpreter
+        name = os.path.basename(path or (argv[0] if argv else ""))
+        lang = interpreter(name)
+        if lang:
+            t = _target(lang, _base(name), list(argv[1:]))
+            if t and t[0] == "file":
+                candidates.append(t[1])
+    for c in candidates:
+        if not c:
+            continue
+        full = c if os.path.isabs(c) else os.path.join(cwd, c)
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        if max(st.st_mtime, st.st_ctime) >= since:
+            return c
+    return None
 
 
 class WatchError(OSError):
@@ -266,9 +293,11 @@ class Supervisor:
             return False, errno.EPERM
         line = command_line(path, argv, cwd, str(self.policy.get("workspace") or ""))
         name = Path(path).name or path
-        if self.no_exec_new and self._new(path, cwd):
-            why = (f"[VFY-SCRIPT-006] `{_short(path)}` was written or changed while this command ran, so nobody has read it; "
-                   "a program made during the run is not started (--no-exec-new)")
+        fresh = written_since(path, argv, cwd, self.since, NO_RUN_NEW) if (self.no_exec_new or NO_RUN_NEW) else None
+        if fresh and (self.no_exec_new or fresh != path):
+            why = (f"[VFY-SCRIPT-006] `{_short(fresh)}` was written or changed while this command ran, so nobody has read it; "
+                   + ("a program made during the run is not started (--no-exec-new)" if fresh == path else
+                      "a script made during the run is not run (--no-run-new)"))
             if (name, "new") not in self.decided:
                 self.decided[(name, "new")] = {}
                 self.refused.append((line, why))

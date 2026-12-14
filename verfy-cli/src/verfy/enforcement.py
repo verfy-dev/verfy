@@ -39,7 +39,7 @@ PARITY: dict[str, dict[str, dict[str, str]]] = {
         "writes": {"level": "kernel", "how": "Seatbelt: only the project and the temporary folders"},
         "reads": {"level": "kernel", "how": "Seatbelt (0.64.0): the credential folders refused"},
         "network": {"level": "kernel", "how": "Seatbelt: connections only to Verfy's proxy, which checks each host"},
-        "programs": {"level": "after", "how": "Seatbelt refuses any program in the temporary folders or Downloads before it runs (0.65.0); others the watch checks within about 50 ms (before they run only with --exec-allow, which needs the list)"},
+        "programs": {"level": "after", "how": "Seatbelt refuses, before it runs, any program in the temporary folders or Downloads (0.65.0) and any program in the project that was not there when the run started (0.67.0); others the watch checks within about 50 ms"},
     },
     "win32": {
         "writes": {"level": "kernel", "how": "AppContainer: only the project and --allow-write paths"},
@@ -89,7 +89,7 @@ def isolate_flags(sysname: str | None = None, abi: int | None = None) -> dict[st
     if sysname == "win32":
         return {"appcontainer": True}
     if sysname == "darwin":
-        return {"native_sandbox": True, "proxy": True, "hide_secrets": True, "no_exec_temp": True}
+        return {"native_sandbox": True, "proxy": True, "hide_secrets": True, "no_exec_temp": True, "no_exec_new": True}
     if abi is None:
         from . import landlock
         abi = landlock.abi()
