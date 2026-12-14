@@ -58,6 +58,61 @@ def _f(rule: str, verdict: str, message: str) -> dict:
 
 # ---------------------------------------------------------------- shell parsing
 
+_ANSI_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+                "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _ansi_c(cmd: str, i: int) -> tuple[str, int]:
+    """0.69.0: ``$'...'`` (bash's ANSI-C quoting) read as the shell reads it: ``$'\\x72\\x6d'`` is ``rm``. ``cmd[i]`` is the ``$``;
+    returns the text and the index after the closing quote."""
+    out: list[str] = []
+    j, n = i + 2, len(cmd)
+    while j < n:
+        c = cmd[j]
+        if c == "'":
+            return "".join(out), j + 1
+        if c == "\\" and j + 1 < n:
+            d = cmd[j + 1]
+            if d in _ANSI_SIMPLE:
+                out.append(_ANSI_SIMPLE[d])
+                j += 2
+                continue
+            if d == "x" or d in "uU":
+                width = 2 if d == "x" else 4 if d == "u" else 8
+                m = re.match(r"[0-9A-Fa-f]{1,%d}" % width, cmd[j + 2:])
+                if m:
+                    v = int(m.group(0), 16)
+                    out.append(chr(v) if v <= 0x10FFFF else "?")
+                    j += 2 + len(m.group(0))
+                    continue
+            if d in "01234567":
+                m = re.match(r"[0-7]{1,3}", cmd[j + 1:])
+                out.append(chr(int(m.group(0), 8) & 0xFF))
+                j += 1 + len(m.group(0))
+                continue
+            out.append("\\" + d)
+            j += 2
+            continue
+        out.append(c)
+        j += 1
+    return "".join(out), n
+
+
+_BRACE = re.compile(r"^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$")
+
+
+def _brace(word: str) -> list[str]:
+    """0.69.0: an unquoted ``{a,b,c}`` as bash expands it, into separate words: ``{rm,-rf,~}`` is ``rm -rf ~``. One
+    group, not nested; a ``${...}`` variable, ``$(...)`` or a backtick is left as it is."""
+    m = _BRACE.match(word)
+    if not m or m.group(1).endswith("$") or "$(" in word or "`" in word:
+        return [word]
+    parts = m.group(2).split(",")
+    if len(parts) > 64:
+        return [word]
+    return [w for w in (m.group(1) + x + m.group(3) for x in parts) if w]
+
+
 def tokenize(cmd: str) -> list[dict]:
     """Split a command line into simple commands.
 
@@ -73,9 +128,10 @@ def tokenize(cmd: str) -> list[dict]:
     i, n = 0, len(cmd)
     q = None
     depth = 0
+    quoted = False  # 0.69.0: a quoted or escaped word is not brace-expanded
 
     def end_token():
-        nonlocal tok, has_tok, redirect
+        nonlocal tok, has_tok, redirect, quoted
         if has_tok:
             t = "".join(tok)
             if redirect:
@@ -83,8 +139,8 @@ def tokenize(cmd: str) -> list[dict]:
                     cur[redirect].append(t)
                 redirect = None
             else:
-                cur["argv"].append(t)
-        tok, has_tok = [], False
+                cur["argv"].extend([t] if quoted else _brace(t))
+        tok, has_tok, quoted = [], False, False
 
     def end_seg(new_pipe: bool):
         nonlocal cur, pipe
@@ -125,12 +181,17 @@ def tokenize(cmd: str) -> list[dict]:
             continue
         if c == "\\" and i + 1 < n:
             tok.append(cmd[i + 1])
-            has_tok = True
+            has_tok = quoted = True
             i += 2
+            continue
+        if c == "$" and i + 1 < n and cmd[i + 1] == "'":
+            text, i = _ansi_c(cmd, i)
+            tok.append(text)
+            has_tok = quoted = True
             continue
         if c in "'\"":
             q = c
-            has_tok = True
+            has_tok = quoted = True
             i += 1
             continue
         if c == "$" and i + 1 < n and cmd[i + 1] == "(":

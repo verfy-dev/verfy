@@ -1970,6 +1970,28 @@ def _run_appcontainer(args) -> int:
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if getattr(args, "snapshot", False) and not args.print:
+        # 0.69.0: the whole folder kept before the command starts, so `verfy undo` puts back what it wrote unnamed too
+        from . import journal
+        sid = time.strftime("run-%Y%m%d-%H%M%S")
+        try:
+            got = journal.snapshot(verfy_home(), sid, os.getcwd())
+        except (journal.SnapshotError, OSError) as e:
+            print(f"verfy run --snapshot: not started: {e}", file=sys.stderr)
+            return 3
+        how = "cloned" if got["clone"] and not got["copy"] else "copied" if not got["clone"] else "cloned or copied"
+        print(f"verfy: snapshot {got['session']} of {got['files']} file(s) {how}; "
+              f"`verfy undo {got['session']}` shows what it would put back", file=sys.stderr)
+        try:
+            return _cmd_run(args)
+        except SystemExit as e:
+            if isinstance(e.code, str):  # the options were refused and nothing ran: no snapshot to keep
+                journal.drop(verfy_home(), got["session"])
+            raise
+    return _cmd_run(args)
+
+
+def _cmd_run(args) -> int:
     if getattr(args, "isolate", False):
         # 0.64.0: the same four limits on every system, each held by that system's kernel (enforcement.py)
         from . import enforcement
@@ -2126,6 +2148,9 @@ def cmd_run(args) -> int:
         raise SystemExit("verfy run: --allow-port goes with --landlock --proxy")
     if getattr(args, "watch", False) and not args.landlock:
         return _run_watched(args, None)
+    if getattr(args, "snapshot", False) and not args.landlock and not args.sandbox:
+        import subprocess
+        return subprocess.call(args.cmd)  # noqa: S603 - the person's own command, with only the snapshot around it
     if args.landlock == args.sandbox:
         raise SystemExit("verfy run: choose one: --sandbox (the sandbox runtime), --landlock (Linux kernel write limits) or --proxy (Verfy's network proxy)")
     if args.landlock:
@@ -3391,6 +3416,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-exec-new", dest="no_exec_new", action="store_true",
                    help="0.66.0: a program whose file was written or changed while the command runs is refused before it starts "
                         "(Linux with --watch, Windows with --appcontainer; --isolate does it there)")
+    p.add_argument("--snapshot", action="store_true",
+                   help="0.69.0: keep this whole folder before the command starts (cloned where the file system can), so "
+                        "`verfy undo` puts back everything it changed, also files it wrote without naming them; up to 20,000 files and 2 GB")
     p.add_argument("--no-run-new", dest="no_run_new", action="store_true",
                    help="0.67.0, with --watch: a script written during the run is not run by an interpreter either (python new.py); "
                         "refused before it runs on Linux, stopped within about 50 ms on Windows and macOS")

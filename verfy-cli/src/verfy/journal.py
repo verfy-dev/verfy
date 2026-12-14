@@ -11,6 +11,12 @@ Limits, by design: only files the call names are kept, so a program that writes 
 line (a build, a script) is not journaled; a file over 20 MB, a folder of over 5,000 files or 100 MB, and anything
 outside the project and the home folder are not kept. Nothing outside this computer can be undone: a message sent, a
 payment made, a push or a database change. ``"journal": "off"`` in the policy turns it off. Entries are kept 7 days.
+
+``verfy run --snapshot`` (0.69.0) keeps the whole folder before the command starts, so what a build or a script
+writes without naming it is put back too: every file to its state before the run, files the run deleted brought
+back, files it made removed with ``--remove-new``. Files are cloned where the file system can (FICLONE on Btrfs and
+XFS, clonefile on APFS: no extra space until a file changes) and copied elsewhere; no administrator is needed. Up to
+20,000 files and 2 GB; a larger folder is refused before the command runs, not half kept.
 """
 
 from __future__ import annotations
@@ -29,6 +35,141 @@ MAX_TREE_FILES = 5000
 MAX_TREE_BYTES = 100 * 1024 * 1024
 KEEP = 7 * 86400
 DIR = "journal"
+SNAP_FILES = 20000
+SNAP_BYTES = 2 * 1024 ** 3
+
+
+class SnapshotError(Exception):
+    pass
+
+
+def _clone(src: Path, dst: Path) -> str:
+    """Copy one file, sharing its blocks where the file system can: ``clone`` or ``copy``."""
+    import sys
+    try:
+        if sys.platform.startswith("linux"):
+            import fcntl
+            with open(src, "rb") as a, open(dst, "wb") as b:
+                fcntl.ioctl(b.fileno(), 0x40049409, a.fileno())  # FICLONE
+            shutil.copystat(src, dst)
+            return "clone"
+        if sys.platform == "darwin":
+            import ctypes
+            libc = ctypes.CDLL(None, use_errno=True)
+            if libc.clonefile(os.fsencode(src), os.fsencode(dst), 0) == 0:
+                return "clone"
+    except (OSError, AttributeError, ImportError):
+        try:
+            dst.unlink()
+        except OSError:
+            pass
+    shutil.copy2(src, dst)
+    return "copy"
+
+
+def _walk(root: Path) -> list[Path]:
+    """Every file and link under ``root``, without following links to folders; ``~/.verfy`` is never in it."""
+    out = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not (d == ".verfy" and Path(dirpath) == Path.home())]
+        for d in dirs:
+            if os.path.islink(os.path.join(dirpath, d)):
+                out.append(Path(dirpath, d))
+        out += [Path(dirpath, f) for f in files]
+    return out
+
+
+def snapshot(home: Path, session: str, root: str, max_files: int = SNAP_FILES, max_bytes: int = SNAP_BYTES) -> dict:
+    """Keep the whole folder ``root`` as it is now. Raises SnapshotError, before anything is kept, when it is too large
+    or the journal would be inside it."""
+    r = Path(root).resolve()
+    jr = _root(home).resolve()
+    if jr == r or r in jr.parents:
+        raise SnapshotError(f"{r} holds Verfy's own journal; run it from the project folder")
+    files = _walk(r)
+    if len(files) > max_files:
+        raise SnapshotError(f"{r} has over {max_files:,} files; a snapshot keeps up to {max_files:,} (run it from a smaller folder)")
+    size = sum(f.lstat().st_size for f in files)
+    if size > max_bytes:
+        raise SnapshotError(f"{r} holds {size / 1024 ** 3:.1f} GB; a snapshot keeps up to {max_bytes / 1024 ** 3:.0f} GB")
+    d = _root(home) / _sid(session)
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = f"{time.time():.6f}".replace(".", "")
+    tree = d / f"{stamp}.snap"
+    manifest: dict[str, list] = {}
+    methods = {"clone": 0, "copy": 0}
+    for f in files:
+        rel = f.relative_to(r).as_posix()
+        dst = tree / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        st = f.lstat()
+        if os.path.islink(f):
+            os.symlink(os.readlink(f), dst)
+            manifest[rel] = ["link", os.readlink(f)]
+            continue
+        methods[_clone(f, dst)] += 1
+        manifest[rel] = [st.st_size, st.st_mtime_ns]
+    dirs = sorted({p.relative_to(r).as_posix() for p in r.rglob("*") if p.is_dir() and not p.is_symlink()})
+    entry = {"path": str(r), "type": "snapshot", "existed": True, "blob": tree.name, "files": len(manifest),
+             "bytes": size, "dirs": dirs, "manifest": manifest, "tool": "verfy run --snapshot", "at": round(time.time(), 3),
+             "session": session[:80], "cloned": methods["clone"], "copied": methods["copy"]}
+    (d / f"{stamp}.json").write_text(json.dumps(entry), "utf-8")
+    return {"session": _sid(session), "files": len(manifest), "bytes": size, **methods}
+
+
+def drop(home: Path, session: str) -> None:
+    """Remove a journaled session (a snapshot taken for a run that never started)."""
+    d = _root(home) / session
+    if not (re.fullmatch(r"[0-9a-f]{16}", session) and d.is_dir()):
+        d = _root(home) / _sid(session)
+    if d.is_dir():
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _same(p: Path, want: list) -> bool:
+    try:
+        if want[0] == "link":
+            return os.path.islink(p) and os.readlink(p) == want[1]
+        st = p.lstat()
+    except OSError:
+        return False
+    return not os.path.islink(p) and p.is_file() and st.st_size == want[0] and st.st_mtime_ns == want[1]
+
+
+def _restore_snapshot(e: dict, remove_new: bool, dry_run: bool) -> dict:
+    r = Path(e["path"])
+    tree = Path(e["_dir"]) / e["blob"]
+    manifest = e.get("manifest") or {}
+    changed = [rel for rel, want in manifest.items() if not _same(r / rel, want)]
+    now = {f.relative_to(r).as_posix() for f in _walk(r)} if r.is_dir() else set()
+    new = sorted(now - set(manifest))
+    gone_dirs = [x for x in e.get("dirs") or [] if not (r / x).is_dir()]
+    if not dry_run:
+        for rel in changed:
+            dst, src = r / rel, tree / rel
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            elif dst.exists() or dst.is_symlink():
+                dst.unlink()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if manifest[rel][0] == "link":
+                os.symlink(manifest[rel][1], dst)
+            else:
+                shutil.copy2(src, dst)
+        for x in gone_dirs:
+            (r / x).mkdir(parents=True, exist_ok=True)
+        if remove_new:
+            for rel in new:
+                p = r / rel
+                if p.is_symlink() or p.is_file():
+                    p.unlink()
+            keep = set(e.get("dirs") or [])
+            for p in sorted((q for q in r.rglob("*") if q.is_dir() and not q.is_symlink()), key=lambda q: -len(q.parts)):
+                if p.relative_to(r).as_posix() not in keep and not any(p.iterdir()):
+                    p.rmdir()
+    why = f"{len(changed)} file(s) put back, " + (f"{len(new)} made by the run removed" if remove_new else
+                                                   f"{len(new)} made by the run kept (--remove-new removes them)")
+    return {"path": str(r), "action": "restore snapshot", "why": why, "changed": changed, "new": new}
 
 
 def _root(home: Path) -> Path:
@@ -179,11 +320,22 @@ def undo(home: Path, session: str, last: int | None = None, remove_new: bool = F
     todo = entries(home, session)
     if last is not None:
         todo = todo[:last]
+    done = []
+    # 0.69.0: a snapshot of a folder is its state before the run: entries inside it from after it are covered by it
+    snaps: dict[str, dict] = {}
+    for e in reversed(todo):
+        if e.get("type") == "snapshot":
+            snaps.setdefault(e["path"], e)
+    for e in snaps.values():
+        done.append(_restore_snapshot(e, remove_new, dry_run))
+
+    def covered(e: dict) -> bool:
+        return any(_inside(e["path"], [root]) and float(s.get("at") or 0) <= float(e.get("at") or 0) for root, s in snaps.items())
     # the earliest entry of a path is its state before the session touched it: undo restores to that
     earliest: dict[str, dict] = {}
     for e in reversed(todo):
-        earliest.setdefault(e["path"], e)
-    done = []
+        if e.get("type") != "snapshot" and not covered(e):
+            earliest.setdefault(e["path"], e)
     for path, e in earliest.items():
         p = Path(path)
         action = "skip"

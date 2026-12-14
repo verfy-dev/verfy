@@ -347,4 +347,12 @@ def cmd_undo(args) -> int:
     print(f"{verb}, session {match[0]['id']}:")
     for p in plan:
         print(f"  {p['action']:<26} {p['path']}" + (f"  ({p['why']})" if p["why"] else ""))
+        if p["action"] == "restore snapshot":
+            for rel in p["changed"][:20]:
+                print(f"      {'put back':<9} {rel}")
+            for rel in p["new"][:20]:
+                print(f"      {'remove' if args.remove_new else 'keep':<9} {rel}")
+            more = len(p["changed"]) + len(p["new"]) - min(len(p["changed"]), 20) - min(len(p["new"]), 20)
+            if more > 0:
+                print(f"      and {more} more")
     return 0
