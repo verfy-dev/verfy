@@ -1945,6 +1945,8 @@ def _run_appcontainer(args) -> int:
                           "network": "anywhere (--allow-net)" if args.allow_net else "none: Windows refuses every connection",
                           "job": "everything it starts stays in the container and stops with it"}, indent=2))
         return 0
+    if getattr(args, "no_exec_new", False) and not getattr(args, "allow_exec_new", False):
+        appcontainer.NO_EXEC_NEW = True  # 0.66.0: a program written during the run is not started
     try:
         if getattr(args, "proxy", False):
             # 0.65.0: connections through Verfy's proxy, the rest refused by Windows' firewall (an administrator set it up once)
@@ -1983,7 +1985,8 @@ def cmd_run(args) -> int:
                 # 0.65.0: through the proxy when an administrator set up the contained network, else none
                 from . import appctl
                 net = ["--allow-net"] if args.allow_net else ["--proxy"] if appctl.network_status()["ready"] else []
-                inner = ["--appcontainer", *net, *(["--allow-exec-temp"] if args.allow_exec_temp else [])]
+                inner = ["--appcontainer", *net, *(["--allow-exec-temp"] if args.allow_exec_temp else []),
+                         *([] if args.allow_exec_new else ["--no-exec-new"])]
             else:
                 inner = ["--native-sandbox", "--proxy", "--hide-secrets", *([] if args.allow_exec_temp else ["--no-exec-temp"])]
             writes = [x for w in args.allow_write for x in ("--allow-write", w)]
@@ -2009,6 +2012,15 @@ def cmd_run(args) -> int:
         paths = enforcement.secret_paths(Path.home(), get_policy(args))
         landlock.HIDDEN[:] = paths
         seatbelt.HIDDEN[:] = [str(p) for p in paths]
+    if getattr(args, "no_exec_new", False) and not getattr(args, "allow_exec_new", False):
+        # 0.66.0: a program whose file was written during the run is refused before it starts (the watch, on Linux)
+        if not sys.platform.startswith("linux"):
+            raise SystemExit("verfy run: --no-exec-new is held before a program starts on Linux (with --watch) and on Windows "
+                             "(with --appcontainer); macOS offers no way to do that, so it is not offered there")
+        if not getattr(args, "watch", False):
+            raise SystemExit("verfy run: --no-exec-new goes with --watch (or use --isolate)")
+        from . import watch as watchmod
+        watchmod.NO_EXEC_NEW = True
     if getattr(args, "no_exec_temp", False) and not getattr(args, "allow_exec_temp", False):
         # 0.65.0: no program may start from a temporary folder or Downloads, refused by the kernel before it runs
         if not (args.landlock or getattr(args, "native_sandbox", False)):
@@ -3357,6 +3369,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--isolate", action="store_true",
                    help="0.64.0: the same limits on every system, held by its kernel: writes only here, the credential folders unreadable, "
                         "connections only through Verfy's proxy (none on Windows), every program it starts checked (`verfy enforce parity`)")
+    p.add_argument("--no-exec-new", dest="no_exec_new", action="store_true",
+                   help="0.66.0: a program whose file was written or changed while the command runs is refused before it starts "
+                        "(Linux with --watch, Windows with --appcontainer; --isolate does it there)")
+    p.add_argument("--allow-exec-new", dest="allow_exec_new", action="store_true",
+                   help="with --isolate: let programs built during the run start (cargo test, make check and the like need it)")
     p.add_argument("--no-exec-temp", dest="no_exec_temp", action="store_true",
                    help="0.65.0, with --landlock or --native-sandbox: no program may start from a temporary folder or Downloads (--isolate and --appcontainer do this already)")
     p.add_argument("--allow-exec-temp", dest="allow_exec_temp", action="store_true",

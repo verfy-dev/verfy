@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.65.0
+    rev: cli-v0.66.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.65.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.66.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -881,6 +881,7 @@ The whole agent then runs under the watch, so every program it or anything it st
 verfy run --isolate -- python job.py   # writes only here, credential folders unreadable, connections only through
                                        # Verfy's proxy (none on Windows), every program it starts checked
 verfy enforce parity                   # what each system's kernel holds, side by side
+verfy run --watch --no-exec-new -- make   # Linux: a program built during the run is refused before it starts (0.66.0)
 verfy enforce status                   # every layer of Verfy on this computer, and whether it is on
 verfy enforce report                   # every surface by the way it reached Verfy, from the receipts (0.65.0)
 verfy completeness                     # every tool call matched to its receipt; a ledger cut short is named (0.65.0)

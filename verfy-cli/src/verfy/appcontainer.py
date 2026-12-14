@@ -48,6 +48,11 @@ STARTF_USESTDHANDLES = 0x100
 INTERNET_CLIENT = "S-1-15-3-1"
 SE_GROUP_ENABLED = 0x4
 WRITE = "(OI)(CI)(M)"
+FOLDERS = "(CI)(M)"  # this folder and the folders under it
+NEW_FILES = "(OI)(IO)(RD,WD,AD,REA,WEA,RA,WA,D,RC,S)"  # the files in them: no execute
+# 0.66.0: set by the command line (--no-exec-new, --isolate)
+NO_EXEC_NEW = False
+IMAGES = ["*.exe", "*.dll", "*.pyd", "*.node", "*.com", "*.scr"]  # what Windows maps as a program or a library
 NOEXEC_RIGHTS = "RD,WD,AD,REA,WEA,RA,WA,D,DC,RC,S"  # read, write, delete, attributes; no execute
 READ = "(OI)(CI)(RX)"
 
@@ -173,12 +178,17 @@ def _icacls(path: Path, *args: str) -> bool:
     return r.returncode == 0
 
 
-def grant(path: Path, sid: str, rights: str) -> bool:
-    return _icacls(path, "/grant", f"*{sid}:{rights}")
+def grant(path: Path, sid: str, rights: str, tree: bool = False) -> bool:
+    return _icacls(path, "/grant", f"*{sid}:{rights}", *(["/T", "/C"] if tree else []))
 
 
-def revoke(path: Path, sid: str) -> bool:
-    return _icacls(path, "/remove:g", f"*{sid}")
+def revoke(path: Path, sid: str, tree: bool = False) -> bool:
+    return _icacls(path, "/remove:g", f"*{sid}", *(["/T", "/C"] if tree else []))
+
+
+def _there(g: dict) -> bool:
+    p = Path(g["path"])
+    return (p.parent if g.get("tree") else p).exists()
 
 
 def readable_by_containers(path: Path) -> bool:
@@ -220,7 +230,7 @@ def recover(state: Path) -> list[str]:
         pid = j.get("pid")
         if isinstance(pid, int) and pid != os.getpid() and _alive(pid):
             continue  # that run is still going
-        bad = [g["path"] for g in j.get("grants", []) if Path(g["path"]).exists() and not revoke(Path(g["path"]), j["sid"])]
+        bad = [g["path"] for g in j.get("grants", []) if _there(g) and not revoke(Path(g["path"]), j["sid"], bool(g.get("tree")))]
         if bad:
             left += bad
         else:
@@ -313,11 +323,12 @@ def _start(argv: list[str], exe: str, cwd: Path, env: dict, sid: str, network: b
 
 def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[str] = (), env: dict | None = None,
         network: bool = False, out=None, keep_profile: bool = False, noexec_temp: bool = True, name: str | None = None,
-        proxied: bool = False) -> int:
+        proxied: bool = False, no_exec_new: bool | None = None) -> int:
     """Run ``command`` in an AppContainer; its exit code. Raises ContainerError rather than run it outside one.
     0.65.0: ``noexec_temp``: no program may start from the container's temporary folder (a deny-execute entry, so the
     kernel refuses it before it runs). ``name``: a fixed container (the network one, NET_NAME), kept after the run."""
     out = out or sys.stderr
+    no_exec_new = NO_EXEC_NEW if no_exec_new is None else no_exec_new
     if not available():
         raise ContainerError(0, "AppContainers are a Windows feature; on Linux use --landlock, on macOS --native-sandbox")
     if not command:
@@ -341,10 +352,10 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
     jfile.parent.mkdir(parents=True, exist_ok=True)
     journal = {"pid": os.getpid(), "sid": sid, "name": name, "grants": []}
 
-    def give(path: Path, rights: str) -> None:
-        journal["grants"].append({"path": str(path), "rights": rights})
+    def give(path: Path, rights: str, tree: bool = False) -> None:
+        journal["grants"].append({"path": str(path), "rights": rights, **({"tree": True} if tree else {})})
         jfile.write_text(json.dumps(journal, indent=1), "utf-8")
-        if not grant(path, sid, rights):
+        if not grant(path, sid, rights, tree):
             raise ContainerError(5, f"cannot grant the container access to {path}")
 
     from .winsandbox import _job
@@ -354,7 +365,15 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
     try:
         writes = [workspace] + [Path(p).expanduser().resolve() for p in allow_write if Path(p).expanduser().exists()]
         for w in writes:
-            give(w, WRITE)
+            if no_exec_new:
+                # 0.66.0: folders as before; files it makes get every right but execute, so a program written during the
+                # run cannot be started (Windows refuses to map it), while the programs already here keep execute
+                give(w, FOLDERS)
+                give(w, NEW_FILES)
+                for pattern in IMAGES:
+                    give(w / pattern, "(RX)", tree=True)
+            else:
+                give(w, WRITE)
         for d in program_dirs(exe):
             if d.is_dir() and not any(_within(d, w) for w in writes) and not readable_by_containers(d):
                 give(d, READ)
@@ -377,7 +396,8 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
         print(f"verfy run: {Path(command[0]).name} runs in an AppContainer: it may write only in {workspace}"
               + "".join(f", {w}" for w in writes[1:]) + ", read none of your own folders, and "
               + ("connect only through Verfy's proxy" if proxied else "connect anywhere (--allow-net)" if network else "connect nowhere")
-              + (", and start no program from its temporary folder" if noexec_temp else ""), file=out)
+              + (", and start no program from its temporary folder" if noexec_temp else "")
+              + (" or any program written while it runs" if no_exec_new else ""), file=out)
         k32.ResumeThread(pi.hThread)
         while True:
             try:
@@ -397,7 +417,7 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
         own_temp = folder(sid)
         if noexec_temp and own_temp and (own_temp / "Temp").exists():
             _icacls(own_temp / "Temp", "/reset", "/T")  # back to what the container's folder gives it
-        bad = [g["path"] for g in journal["grants"] if Path(g["path"]).exists() and not revoke(Path(g["path"]), sid)]
+        bad = [g["path"] for g in journal["grants"] if _there(g) and not revoke(Path(g["path"]), sid, bool(g.get("tree")))]
         if bad:
             print("verfy run: could not take back the container's access to " + ", ".join(bad[:5])
                   + "; the next `verfy run --appcontainer` tries again", file=out)

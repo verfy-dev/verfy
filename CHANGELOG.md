@@ -2,6 +2,13 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.66.0 (2026-12-14)
+
+A program written while a command runs is refused before it starts, on Linux and Windows.
+
+- **Write or execute, not both.** With `--no-exec-new` (and by default under `verfy run --isolate`), a program whose file was written or changed during the run is refused before it starts: the program an agent compiles, downloads or unpacks and then runs is the code nobody has read. On Linux the watch checks each program start before it runs (seccomp) and refuses one whose file is newer than the run (VFY-SCRIPT-006, with a signed receipt). On Windows the AppContainer gets every right on the project's new files except execute, so Windows refuses to start a program written there, while the programs that were already in the project keep execute. Checked on Windows 11: a program copied into the project during the run was refused (access denied) while one that was there before ran, a Python child process ran, and no grant was left behind; on Linux in CI: a binary copied and made executable during the run was refused (exit 126) and one that was there before ran. A script run by its interpreter (`python new.py`) is read by Verfy's script reader, not refused. `--allow-exec-new` turns it off for builds that run what they build (`cargo test`, `make check`).
+- **macOS is not covered before a program starts**: Seatbelt cannot tell a new file from an old one, and checking each program start before it runs needs Apple's Endpoint Security entitlement. There, programs from the temporary folders and Downloads are still refused before they start (0.65.0), and the watch stops others within about 50 ms. `verfy enforce parity` says so.
+
 ## 0.65.0 (2026-12-14)
 
 Programs refused before they start on all three systems where a downloaded or written payload lands; an AppContainer
