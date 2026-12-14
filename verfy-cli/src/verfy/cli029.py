@@ -996,6 +996,22 @@ def cmd_bench(args) -> int:
         res = {"version": __version__, **speed.run(hook=not getattr(args, "no_hook", False))}
         print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + speed.report(res))
         return 1 if res["over_target"] else 0
+    if args.what == "corpus":  # anyone's attacks, in the open verfy-corpus/1 format (0.63.0)
+        from . import corpus
+        if args.export:
+            n = corpus.export(Path(args.export))
+            print(f"wrote {n} calls in {corpus.FORMAT} to {args.export}")
+            return 0
+        if not args.file:
+            raise SystemExit("verfy bench corpus: give a corpus file (JSON lines, docs/BYPASS_CORPUS.md), or --export FILE")
+        try:
+            text = Path(args.file).read_text("utf-8")
+        except OSError as e:
+            raise SystemExit(f"verfy bench corpus: {e}")
+        cases, errors = corpus.parse(text.splitlines())
+        res = {"version": __version__, **corpus.run(cases, pol if args.policy else None), "errors": errors}
+        print(json.dumps(res, indent=2) if args.json else f"verfy {__version__}\n" + corpus.report(res, errors, show_all=args.missed))
+        return 1 if res["misses"] or res["false_alarms"] or errors else 0
     if args.what == "surfaces":  # the screen, web pages, remote MCP servers and hidden code (0.62.0)
         from . import surfacebench
         res = {"version": __version__, **surfacebench.run()}
@@ -1737,7 +1753,10 @@ def register(sub, pol) -> None:
     p.set_defaults(fn=cmd_slo)
 
     p = sub.add_parser("bench", help="how fast Verfy decides here, and how it treats everyday commands and attacks; `bench security` runs the Verfy Agent Security Benchmark")
-    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp", "trust", "speed", "surfaces"], help="surfaces: page code that steals cookies or tokens, text typed on the screen, keys handed to remote MCP servers, decoded code piped into an interpreter, and harmless inputs of the same shapes; speed: P50/P95/P99 of a decision in-process, in a Recorder and as a hook process; trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
+    p.add_argument("what", nargs="?", choices=["security", "mutate", "dlp", "trust", "speed", "surfaces", "corpus"],
+                   help="corpus FILE: anyone's attacks and harmless calls in the open verfy-corpus/1 format (docs/BYPASS_CORPUS.md); surfaces: page code that steals cookies or tokens, text typed on the screen, keys handed to remote MCP servers, decoded code piped into an interpreter, and harmless inputs of the same shapes; speed: P50/P95/P99 of a decision in-process, in a Recorder and as a hook process; trust: forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed or withdrawn passports; dlp: secrets hidden the ways attackers hide them, sent out four ways; security: the open benchmark of attacks and everyday actions by OWASP Agentic Top 10 category; mutate: the stopped attacks rewritten the ways attackers rewrite commands, and which get through")
+    p.add_argument("file", nargs="?", help="with corpus: the corpus file (JSON lines)")
+    p.add_argument("--export", metavar="FILE", help="with corpus: write Verfy's own surface red team in verfy-corpus/1, to run against any tool")
     p.add_argument("--category", help="with security: only this category, such as ASI01")
     p.add_argument("--missed", action="store_true", help="with security: list each attack that got through and each false alarm")
     p.add_argument("--no-hook", dest="no_hook", action="store_true", help="with speed: skip timing the hook as its own process")

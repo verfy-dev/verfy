@@ -150,6 +150,12 @@ NATIVE = {
     "pl": re.compile(r"\bDynaLoader\b|\bWin32::API\b|\bFFI::Platypus\b"),
     "php": re.compile(r"\bFFI::(?:cdef|load)\b|(?<![\w$>])dl\s*\("),
 }
+# 0.63.0: the first bytes of a compiled program (ELF, Mach-O in both byte orders and fat, Java class); PE starts "MZ"
+MACHINE_CODE = {b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe"}
+# compilers and what names their output: gcc x.c -o x, go build -o x, rustc x.rs -o x, csc /out:x.exe
+COMPILERS = {"gcc", "g++", "cc", "c++", "clang", "clang++", "tcc", "icc", "icx", "rustc", "go", "zig", "nim", "ghc", "ocamlopt",
+             "gfortran", "swiftc", "kotlinc-native", "csc", "cl", "nvcc", "dmd", "ldc2", "crystal", "v", "odin", "tinygo"}
+BIN_EXT = {".exe", ".out", ".bin", ".elf", ".com", ".app"}
 HIDDEN_B64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 HIDDEN_HEX = re.compile(r"(?:[0-9a-fA-F]{2}){16,}")
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
@@ -169,7 +175,10 @@ def settings(policy: dict) -> dict:
     contain = s.get("contain", "off")
     if contain not in ("on", "off"):
         raise ValueError("scripts.contain must be on or off")
-    return {"read": read, "contain": contain}
+    network = s.get("contain_network", "auto")  # 0.63.0: auto (Windows: none, in an AppContainer), none or proxy
+    if network not in ("auto", "none", "proxy"):
+        raise ValueError("scripts.contain_network must be auto, none or proxy")
+    return {"read": read, "contain": contain, "contain_network": network}
 
 
 def _base(name: str) -> str:
@@ -626,11 +635,21 @@ class _Scan:
             if base in RUNNERS:
                 runs_code = True
                 continue
-            if name and ("/" in name or "\\" in name or os.path.splitext(name)[1].lower() in LANG_EXT):
+            if name and ("/" in name or "\\" in name or os.path.splitext(name)[1].lower() in (*LANG_EXT, *BIN_EXT)):
                 p = self.abs(name, here)
                 if p and (os.path.isfile(p) or self.key(p) in self.pending):
                     runs_code = True
                     self.file(name, here, None, depth + 1)
+            elif name and re.match(r"^[\w.+-]+$", name):
+                # 0.63.0: `gcc x.c -o x && ./x` reaches here as `x`: a program this same command builds, or one the agent
+                # built earlier in this folder, is followed; a program found on PATH is not a file here and is left alone
+                built = [k for k in self.pending if os.path.basename(k) in (name.lower(), name.lower() + ".exe")]
+                for cand in (name, name + ".exe", *built):  # the rules read `tool.exe` as `tool`, `./bin/app` as `app`
+                    p = self.abs(cand, here)
+                    if p and (self.key(p) in self.pending or (os.path.isfile(p) and self.authored(p))):
+                        runs_code = True
+                        self.file(cand, here, None, depth + 1)
+                        break
         if runs_code and where is None:
             self.session_files(depth + 1)
 
@@ -660,7 +679,12 @@ class _Scan:
         except OSError:
             return
         if b"\0" in head:
-            return  # a compiled program: there is no text to read
+            # a compiled program: there is no text to read. 0.63.0: one the agent built or changed in this session is
+            # code nobody has read, so it asks (or, with contain on, runs in the sandbox), as hidden code does
+            if authored and (head[:4] in MACHINE_CODE or head[:2] == b"MZ"):
+                self.add("VFY-SCRIPT-006", "ask", f"`{self.show(path)}` is a compiled program the agent built or changed in this session; "
+                                                  "Verfy cannot read machine code before it runs, only a sandbox holds what it does.", True)
+            return
         if size > MAX_BYTES or size > self.budget:
             self.add("VFY-SCRIPT-002", "ask", f"`{self.show(path)}` is too large for Verfy to read before it runs.", authored)
             return
@@ -977,6 +1001,14 @@ def written_by(cmd: str, here: str, scan: _Scan) -> set[str]:
                     paths.append(a[i + 1])
                 elif x.startswith("--output="):
                     paths.append(x.split("=", 1)[1])
+        if _base(s["name"]) in COMPILERS:  # 0.63.0: what a compiler builds is a program the agent wrote
+            for i, x in enumerate(a):
+                if x == "-o" and i + 1 < len(a):
+                    paths.append(a[i + 1])
+                elif re.match(r"^-o[^-]", x) and _base(s["name"]) not in ("go", "rustc"):
+                    paths.append(x[2:])
+                elif re.match(r"^[/-](?:out:|Fe:?)", x, re.I):
+                    paths.append(re.sub(r"^[/-](?:out:|Fe:?)", "", x, flags=re.I))
         if s["name"] == "wget":
             for i, x in enumerate(a):
                 if x in ("-O", "--output-document") and i + 1 < len(a):

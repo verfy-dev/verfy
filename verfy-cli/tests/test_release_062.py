@@ -128,7 +128,7 @@ class Contain(unittest.TestCase):
 
     def test_the_new_command(self):
         with mock.patch.object(contain.sys, "platform", "win32"):
-            line = contain.shell_line("python build.py", windows=True)
+            line = contain.shell_line("python build.py", windows=True, network="proxy")  # 0.63.0: auto is an AppContainer
             self.assertIn("--native-sandbox", line)
             self.assertTrue(line.endswith("-- python build.py"))
             self.assertIsNone(contain.shell_line("python a.py | tee log", windows=True))  # Git Bash cannot start at low integrity

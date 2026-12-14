@@ -114,6 +114,12 @@ rows = [
     runtime("sandbox-windows", "`verfy run --native-sandbox` on Windows", "low integrity in a job object (0.44.0)", {
         "file": cell(P, "writes outside the project and a temporary folder refused by Windows"), "network": cell(P, "with --proxy: through the proxy, host by host"),
         "process": cell(P, "with --max-processes N (0.57.0): Windows refuses to create more than N processes; 1 lets the command start no program. It limits how many, not which")}),
+    runtime("appcontainer-windows", "`verfy run --appcontainer` on Windows", "an AppContainer in a job object (0.63.0), no administrator", {
+        "file": cell(P, "writes outside the project refused by the kernel, and reading the user's own folders (home, .ssh, other projects) too"),
+        "network": cell(P, "every connection refused by Windows' filtering platform, to this computer as well; --allow-net opens all of it, not host by host"),
+        "process": cell(P, "everything it starts stays in the container and the job; under `verfy run --watch` each program is checked within about 50 ms")}),
+    runtime("app-control-windows", "`verfy enforce windows` (an App Control policy)", "Windows code integrity, deployed by an administrator (0.63.0)", {
+        "process": cell(P, "the programs the policy denies (by the name in the program itself, or by folder) are refused by the kernel before they run, whoever starts them; audit mode only logs")}),
     runtime("sandbox-macos", "`verfy run --native-sandbox` on macOS", "Seatbelt (0.53.0)", {
         "file": cell(P, "writes outside the project and the temporary folders refused by the kernel"),
         "shell": cell(P, "with --exec-allow (0.57.0): only the command and the programs named may start, at any depth"),

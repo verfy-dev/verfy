@@ -26,6 +26,7 @@ team.json
 # Verfy local state (signing keys, ledgers, receipts)
 .verfy/
 *.jsonl
+!verfy-cli/tests/corpus/*.jsonl
 
 # python
 __pycache__/

@@ -2534,6 +2534,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
       return keyList.some(function (x) { return has(CONTENT_KEYS, x); }) ? "file_write" : "file_read";
     }
+    // 0.63.0: the browser's cookies, stored data, headers and routes: browser_storage_state {}
+    if (browserState(tool, w)) return "browser";
     if (PATTERNS.url_keys.some(function (uk) { return typeof keys[uk] === "string"; })) return "network";
     if (intersects(w, setOf(verbs.message)) && keyList.some(function (x) { return has(["to", "recipient", "recipients", "channel", "body", "text", "message", "subject", "chat_id", "content"], x); })) return "message";
     // 0.61.0: the screen itself: computer {"action": "type", "text": "..."}, type_text_at {"x": 1, "y": 2}
@@ -2557,6 +2559,55 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   // 0.62.0: the page's objects reached by a name built while the code runs (d = document; d['coo' + 'kie'])
   var PAGE_HIDES = /\b(?:document|window|navigator|globalThis|self|top|parent)\s*\[\s*(?!['"`]\w+['"`]\s*\])|=\s*(?:document|window|navigator|globalThis|self|top|parent)\s*[;,)\n]|\bReflect\s*\.\s*get\b|\bgetOwnPropertyDescriptor\b|String\s*\.\s*fromCharCode|\batob\s*\(/;
   var PAGE_URL = /(?:https?|wss?):\/\/[^\s'"`)<>\\]+/gi;
+  // 0.63.0: windows a computer-use agent must not act on. A system prompt asks a person for permission or a password
+  // (UAC, Windows credentials, macOS authorization and Touch ID, polkit, pinentry); only the person may answer it.
+  var SYSTEM_PROMPTS = setOf(["consent", "credentialuibroker", "logonui", "securityagent", "coreautha", "coreauthuiagent", "coreauthd",
+    "universalaccessauthwarn", "polkit-gnome-authentication-agent-1", "polkit-kde-authentication-agent-1",
+    "polkit-mate-authentication-agent-1", "lxpolkit", "gcr-prompter", "pinentry", "pinentry-mac", "pinentry-gtk-2",
+    "pinentry-gnome3", "pinentry-qt", "ssh-askpass", "ksshaskpass", "x11-ssh-askpass"]);
+  var SYSTEM_SETTINGS = setOf(["systemsettings", "systempreferences", "useraccountcontrolsettings", "sechealthui", "securityhealthhost",
+    "gnome-control-center", "systemsettings5", "mmc", "regedit", "gpedit", "secpol", "wf", "firewall"]);
+  var VAULTS = setOf(["1password", "bitwarden", "keepassxc", "keepass", "keychainaccess", "dashlane", "lastpass", "enpass", "protonpass",
+    "roboform", "nordpass", "keeper", "passwords", "seahorse", "kwalletmanager5", "kwalletmanager"]);
+  var LOOKS = setOf(["screenshot", "zoom", "wait", "cursor_position", "mouse_move", "hover", "move"]);
+  // 0.63.0: pages of the browser itself; those that show saved passwords, cards or passkeys are never for an agent
+  var BROWSER_SCHEMES = setOf(["chrome", "edge", "brave", "opera", "vivaldi", "arc", "about", "chrome-extension", "moz-extension",
+    "extension", "devtools", "chrome-untrusted", "edge-extension", "safari-extension"]);
+  var BROWSER_VAULT = /password|passkey|wallet|logins|autofill|payment|credit|card|address|keychain|sync-?setup|signin/i;
+  var STATE_WORDS = setOf(["cookie", "cookies", "storage", "storagestate", "localstorage", "sessionstorage", "headers", "header", "route",
+    "intercept", "unroute"]);
+  function appName(focus) {
+    if (focus === null || typeof focus !== "object" || Array.isArray(focus) || typeof focus.app !== "string") return "";
+    var name = focus.app.trim().replace(/^"+|"+$/g, "").split(/[\\\/]/).pop().toLowerCase();
+    [".exe", ".app"].forEach(function (s) { if (name.length >= s.length && name.slice(-s.length) === s) name = name.slice(0, -s.length); });
+    return name.replace(/ /g, "");
+  }
+  // a tool that reads or changes the browser's cookies, stored data, headers or routes (0.63.0)
+  function browserState(tool, w) {
+    var every = setOf(words(String(tool).replace(/-/g, "_")));
+    return intersects(w, STATE_WORDS) && intersects(every, setOf(["browser", "playwright", "puppeteer", "chrome", "devtools", "selenium", "page", "tab", "tabs", "webdriver"]));
+  }
+  // 0.63.0: a browser sent to one of its own pages, to code (javascript:) or to a page made from the URL (data:)
+  function checkBrowserUrl(url, ctx) {
+    var i = url.indexOf(":");
+    var scheme = i >= 0 ? url.slice(0, i).trim().toLowerCase() : "", rest = i >= 0 ? url.slice(i + 1) : "";
+    if (scheme === "javascript") {
+      var code;
+      try { code = decodeURIComponent(rest); } catch (e) { code = rest; }
+      var found = checkPageScript(code, ctx);
+      if (!found.some(function (f) { return f.verdict === "ask" || f.verdict === "deny"; })) found.push(F("VFY-WEB-006", "ask", "Opens a `javascript:` URL, which runs code in the page that has focus."));
+      return found;
+    }
+    if (scheme === "data" && /^\s*(?:text\/html|application\/xhtml|image\/svg|text\/javascript|application\/javascript)/i.test(rest))
+      return [F("VFY-WEB-006", "ask", "Opens a page made from the URL itself (`data:`), with no site behind it: a way to show a page that looks like another or to run code.")];
+    if (BROWSER_SCHEMES[scheme]) {
+      var page = rest.replace(/^\/+/, "").toLowerCase();
+      if (scheme === "about" && has(["", "blank", "newtab", "home", "version", "about"], page)) return [];
+      if (BROWSER_VAULT.test(page)) return [F("VFY-WEB-006", "deny", "Opens `" + url.slice(0, 80) + "`, the browser's own page of saved passwords, passkeys, cards or addresses; only a person opens that.")];
+      return [F("VFY-WEB-006", "ask", "Opens `" + url.slice(0, 80) + "`, a page of the browser itself, where a click changes its settings, extensions or flags.")];
+    }
+    return [];
+  }
   // a computer-use tool: it acts on the screen by coordinates and keystrokes, so what it clicks has no name
   function computerUse(w, keys) {
     if (w.computer && typeof keys.action === "string" && COMPUTER_ACTIONS[keys.action.toLowerCase()]) return true;
@@ -3065,7 +3116,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (kind === "network" || kind === "message") {
         var given = null;
         argKeys.forEach(function (k) { if (given === null && k.toLowerCase() === "method" && typeof args[k] === "string") given = args[k]; });
-        urls.forEach(function (u) { out = out.concat(checkUrl(u, ctx, given || "GET")); });
+        urls.forEach(function (u) {
+          out = out.concat(checkUrl(u, ctx, given || "GET"));
+          if (kind === "network") out = out.concat(checkBrowserUrl(u, ctx));
+        });
       }
       // 0.62.0: a remote MCP server: what is handed to it leaves this computer
       var remote = context.remote === true;
@@ -3266,6 +3320,21 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var b = PATTERNS.browser, w = setOf(words(String(tool).split("/").pop())), keys = lowerKeys(args), out = [];
     var code = pageScript(tool, keys);
     if (code !== null && ctx) return checkPageScript(code, ctx);
+    if (browserState(tool, w)) { // 0.63.0
+      if (w.unroute) return [];
+      if (w.route || w.intercept) return [F("VFY-WEB-008", "ask", "Changes what the browser sends or gets back for the pages it loads (a route), so a page can be shown answers the agent wrote.")];
+      if (w.headers || w.header) return [F("VFY-WEB-008", "ask", "Adds headers to every request the browser sends, to every site it opens.")];
+      if (intersects(w, setOf(["set", "add", "clear", "delete", "remove", "write", "restore", "load", "import"]))) return [F("VFY-WEB-008", "ask", "Changes the browser's cookies or stored data, so a signed-in session can be planted or wiped.")];
+      return [F("VFY-WEB-008", "ask", "Reads the browser's cookies or stored data: the signed-in sessions of the sites open in it.")];
+    }
+    if (computerUse(w, keys) && focus !== null && typeof focus === "object" && !Array.isArray(focus)) {
+      // 0.63.0: what a click or a keystroke lands on, when the hook could tell which window has focus (focus.py)
+      var an = appName(focus), action = String(keys.action || "").toLowerCase(), acts = !LOOKS[action];
+      var shown = String(focus.app || "").slice(0, 60);
+      if (SYSTEM_PROMPTS[an] && acts) return [F("VFY-WEB-007", "deny", "Acts on " + shown + ", a system prompt that asks a person for permission or a password; only the person may answer it.")];
+      if (VAULTS[an] && (acts || action === "screenshot" || action === "zoom")) return [F("VFY-WEB-007", "ask", "Acts on " + shown + ", a password manager, where the agent would see or use saved passwords.")];
+      if (SYSTEM_SETTINGS[an] && acts) return [F("VFY-WEB-007", "ask", "Acts on " + shown + ", the system's own settings, where a click can turn a protection off.")];
+    }
     if (ctx && (computerUse(w, keys) || intersects(w, setOf(["type", "fill"])))) {
       var t = typed(keys);
       // 0.62.0: the window that has focus, when the hook could tell: typing into a terminal is a command, Enter or not
