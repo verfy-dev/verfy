@@ -27,6 +27,8 @@ def supported() -> bool:
 
 # 0.64.0 (`verfy run --hide-secrets`, `--isolate`): paths the command may not read, set by the command line
 HIDDEN: list[str] = []
+# 0.65.0 (`--no-exec-temp`, `--isolate`): folders no program may be started from, refused before it runs
+NOEXEC: list[str] = []
 
 
 def _q(path: str) -> str:
@@ -52,7 +54,7 @@ def exec_paths(names: list[str]) -> list[str]:
 
 
 def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str] | None = None, proxy_port: int | None = None,
-            hidden: list[str] | None = None) -> str:
+            hidden: list[str] | None = None, noexec: list[str] | None = None) -> str:
     """The Seatbelt profile: everything allowed, then every write refused, then writes under these folders allowed
     again (in Seatbelt the last rule that matches decides). With ``exec_allow`` (paths), starting any other program is
     refused too."""
@@ -71,6 +73,8 @@ def profile(workspace: str, extra: list[str] | None = None, exec_allow: list[str
            f'(allow network-outbound (remote ip "localhost:{int(proxy_port)}"))'] if proxy_port else []),
         # 0.64.0 (--hide-secrets): the credential folders cannot be read or written, last so no rule above lets them
         *([f"(deny file-read* file-write* (subpath {_q(os.path.realpath(p))}))" for p in dict.fromkeys(hidden)] if hidden else []),
+        # 0.65.0: a program in a temporary folder or Downloads (where a download lands) is refused before it runs
+        *(["(deny process-exec* " + " ".join(f"(subpath {_q(os.path.realpath(p))})" for p in dict.fromkeys(noexec)) + ")"] if noexec else []),
     ]) + "\n"
 
 
@@ -80,4 +84,4 @@ def run(command: list[str], workspace: str, extra: list[str] | None = None, exec
     if not Path(exe).exists():
         raise OSError("sandbox-exec is not on this Mac")
     allowed = exec_paths([command[0], *exec_allow]) if exec_allow is not None else None
-    return subprocess.call([exe, "-p", profile(workspace, extra, allowed, proxy_port, hidden if hidden is not None else HIDDEN), *command], env=env)  # noqa: S603 - the person's own command
+    return subprocess.call([exe, "-p", profile(workspace, extra, allowed, proxy_port, hidden if hidden is not None else HIDDEN, NOEXEC or None), *command], env=env)  # noqa: S603 - the person's own command

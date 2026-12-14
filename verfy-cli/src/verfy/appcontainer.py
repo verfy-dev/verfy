@@ -48,6 +48,7 @@ STARTF_USESTDHANDLES = 0x100
 INTERNET_CLIENT = "S-1-15-3-1"
 SE_GROUP_ENABLED = 0x4
 WRITE = "(OI)(CI)(M)"
+NOEXEC_RIGHTS = "RD,WD,AD,REA,WEA,RA,WA,D,DC,RC,S"  # read, write, delete, attributes; no execute
 READ = "(OI)(CI)(RX)"
 
 
@@ -311,8 +312,11 @@ def _start(argv: list[str], exe: str, cwd: Path, env: dict, sid: str, network: b
 
 
 def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[str] = (), env: dict | None = None,
-        network: bool = False, out=None, keep_profile: bool = False) -> int:
-    """Run ``command`` in an AppContainer; its exit code. Raises ContainerError rather than run it outside one."""
+        network: bool = False, out=None, keep_profile: bool = False, noexec_temp: bool = True, name: str | None = None,
+        proxied: bool = False) -> int:
+    """Run ``command`` in an AppContainer; its exit code. Raises ContainerError rather than run it outside one.
+    0.65.0: ``noexec_temp``: no program may start from the container's temporary folder (a deny-execute entry, so the
+    kernel refuses it before it runs). ``name``: a fixed container (the network one, NET_NAME), kept after the run."""
     out = out or sys.stderr
     if not available():
         raise ContainerError(0, "AppContainers are a Windows feature; on Linux use --landlock, on macOS --native-sandbox")
@@ -331,7 +335,7 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
         argv, exe = [comspec, "/d", "/s", "/c", subprocess.list2cmdline([exe, *command[1:]])], comspec
     else:
         argv[0] = exe
-    name = name_for(workspace)
+    name = name or name_for(workspace)
     sid = profile(name)
     jfile = journal_dir(state) / f"appcontainer-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
     jfile.parent.mkdir(parents=True, exist_ok=True)
@@ -360,12 +364,20 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
             temp = own / "Temp"
             temp.mkdir(parents=True, exist_ok=True)
             env.update({"TEMP": str(temp), "TMP": str(temp)})
+            if noexec_temp:
+                # Windows gives a container the intersection of what its user may do and what the container's own SID
+                # may do; a deny entry for the container SID is not honoured there, so the container is given every
+                # right on its temporary folder but execute: a program written there cannot be started (0.65.0)
+                _icacls(temp, "/inheritance:d")
+                _icacls(temp, "/remove:g", f"*{sid}")
+                _icacls(temp, "/grant", f"*{sid}:(OI)(CI)({NOEXEC_RIGHTS})")
         env["VERFY_SANDBOX"] = "windows-appcontainer"
         job = _job()
         pi = _start(argv, exe, workspace, env, sid, network, job)
         print(f"verfy run: {Path(command[0]).name} runs in an AppContainer: it may write only in {workspace}"
               + "".join(f", {w}" for w in writes[1:]) + ", read none of your own folders, and "
-              + ("connect anywhere (--allow-net)" if network else "connect nowhere"), file=out)
+              + ("connect only through Verfy's proxy" if proxied else "connect anywhere (--allow-net)" if network else "connect nowhere")
+              + (", and start no program from its temporary folder" if noexec_temp else ""), file=out)
         k32.ResumeThread(pi.hThread)
         while True:
             try:
@@ -382,6 +394,9 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
             k32.CloseHandle(pi.hProcess)
         if job:
             k32.CloseHandle(job)  # whatever the command left running stops here
+        own_temp = folder(sid)
+        if noexec_temp and own_temp and (own_temp / "Temp").exists():
+            _icacls(own_temp / "Temp", "/reset", "/T")  # back to what the container's folder gives it
         bad = [g["path"] for g in journal["grants"] if Path(g["path"]).exists() and not revoke(Path(g["path"]), sid)]
         if bad:
             print("verfy run: could not take back the container's access to " + ", ".join(bad[:5])

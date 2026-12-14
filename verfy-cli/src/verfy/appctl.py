@@ -188,3 +188,76 @@ def status(home: Path | None = None) -> dict[str, Any]:
     else:
         out["summary"] = f"in force since {st.get('deployed_at') or 'unknown'} ({st.get('deployed_mode') or 'mode unknown'})"
     return out
+
+
+# ---------------------------------------------------------------- the network of an AppContainer (0.65.0)
+#
+# An AppContainer cannot connect to this computer, so it cannot use Verfy's proxy, and Windows offers it the network
+# whole (internetClient) or not at all. An administrator can change that once: a loopback exemption lets the one
+# container Verfy uses for this (NET_NAME) reach the proxy on this computer, and a Windows Firewall rule for that
+# container's SID blocks every other address. `verfy run --appcontainer --proxy` then runs a command in it: each host
+# it reaches is checked by the proxy against the policy, and a connection that skips the proxy is refused by Windows.
+
+NET_NAME = "verfy.sandbox.net"
+FW_NAME = "Verfy: contained programs connect only through Verfy's proxy"
+NOT_LOOPBACK = ["0.0.0.0-126.255.255.255", "128.0.0.0-255.255.255.255", "::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"]
+
+
+def _ps(script: str, timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,  # noqa: S603,S607
+                          timeout=timeout, stdin=subprocess.DEVNULL)
+
+
+def _net_sid() -> str:
+    from . import appcontainer
+    return appcontainer.profile(NET_NAME)
+
+
+def network_setup(home: Path | None = None, yes: bool = False) -> dict:
+    _check_person(yes, "Setting up the contained network")
+    sid = _net_sid()
+    r = subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-a", f"-p={sid}"], capture_output=True, text=True, timeout=60,  # noqa: S603,S607
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AppControlError("CheckNetIsolation could not exempt the container: " + (r.stdout + r.stderr).strip()[:200])
+    addrs = ",".join(f"'{a}'" for a in NOT_LOOPBACK)
+    script = (f"Remove-NetFirewallRule -DisplayName \"{FW_NAME}\" -ErrorAction SilentlyContinue; "
+              f"New-NetFirewallRule -DisplayName \"{FW_NAME}\" -Direction Outbound -Action Block -Package '{sid}' "
+              f"-RemoteAddress @({addrs}) -Profile Any | Out-Null")
+    r = _ps(script)
+    if r.returncode != 0:
+        raise AppControlError("the firewall rule was not made: " + (r.stderr or r.stdout).strip()[:300])
+    st = load(home)
+    st.update({"net_sid": sid, "net_setup_at": _now()})
+    save(home, st)
+    return st
+
+
+def network_remove(home: Path | None = None, yes: bool = False) -> dict:
+    _check_person(yes, "Removing the contained network")
+    sid = _net_sid()
+    subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-d", f"-p={sid}"], capture_output=True, text=True, timeout=60,  # noqa: S603,S607
+                   stdin=subprocess.DEVNULL)
+    _ps(f"Remove-NetFirewallRule -DisplayName \"{FW_NAME}\" -ErrorAction SilentlyContinue")
+    st = load(home)
+    st.update({"net_sid": None, "net_removed_at": _now()})
+    save(home, st)
+    return st
+
+
+def network_status() -> dict[str, Any]:
+    """Whether the firewall rule is there and on, and the firewall itself is on (readable without an administrator)."""
+    if not windows():
+        return {"ready": False, "why": "this is for Windows"}
+    script = (f"$r = Get-NetFirewallRule -DisplayName \"{FW_NAME}\" -ErrorAction SilentlyContinue; "
+              "$p = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' }).Count; "
+              "[pscustomobject]@{ rule = [bool]$r; enabled = [bool]($r -and $r.Enabled -eq 'True'); profiles = $p } | ConvertTo-Json -Compress")
+    try:
+        r = _ps(script, timeout=60)
+        data = json.loads(r.stdout.strip() or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"ready": False, "why": "could not read the firewall"}
+    ready = bool(data.get("rule")) and bool(data.get("enabled")) and int(data.get("profiles") or 0) > 0
+    why = "" if ready else ("the rule is missing: an administrator runs `verfy enforce windows network-setup --yes`" if not data.get("rule")
+                            else "the rule is off" if not data.get("enabled") else "Windows Firewall is off, so the rule does nothing")
+    return {"ready": ready, "why": why, **data}
