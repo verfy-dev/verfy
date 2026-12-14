@@ -173,8 +173,8 @@ def settings(policy: dict) -> dict:
     if read not in ("on", "off"):
         raise ValueError("scripts.read must be on or off")
     contain = s.get("contain", "off")
-    if contain not in ("on", "off"):
-        raise ValueError("scripts.contain must be on or off")
+    if contain not in ("on", "off", "all"):  # 0.68.0: all = every shell command in the sandbox, refused when it cannot be
+        raise ValueError("scripts.contain must be on, off or all")
     network = s.get("contain_network", "auto")  # 0.63.0: auto (Windows: none, in an AppContainer), none or proxy
     if network not in ("auto", "none", "proxy"):
         raise ValueError("scripts.contain_network must be auto, none or proxy")
@@ -888,6 +888,16 @@ class _Scan:
                 path = self._joined(parts, home)
                 if path:
                     commands.append((line_at(m.start()), ("rm -rf " if rec else "rm ") + shlex.quote(path)))
+        if lang == "py":
+            # 0.68.0: the same file read by Python's own parser, which sees through aliases, variables, getattr and
+            # __import__ (pyast.py); what the text reading already found is not added twice
+            from . import pyast
+            more, dynamic = pyast.read(text)
+            known = {c for _, c in commands}
+            commands += [(ln, c) for ln, c in more if c not in known]
+            for ln, what in dynamic:
+                self.add("VFY-SCRIPT-003", "ask", f"In {where}, line {ln}: the code calls {what} chosen by a name it builds while it "
+                                                  "runs, which Verfy cannot read before it runs.", authored)
         for ln, cmd in commands:
             loc = f"{where}, line {ln}"
             self.inner(loc, self.check_cmd(cmd), authored)
