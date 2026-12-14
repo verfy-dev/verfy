@@ -339,7 +339,7 @@ def proxy_env(env: dict, port: int) -> dict:
 def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow_write: Iterable[str] = (),
                 allow_ports: Iterable[int] = (), on_ask: str = "deny", record: Callable[..., Any] | None = None,
                 agent: str | None = None, port: int = 0, out: Any = None, windows: bool = False, state: Path | None = None,
-                watch: bool = False, macos: bool = False, exec_allow: list[str] | None = None) -> int:
+                watch: bool = False, macos: bool = False, exec_allow: list[str] | None = None, appcontainer: bool = False) -> int:
     """Run ``command`` with its connections through the proxy (and, with ``kernel``, held there by Landlock, with UDP
     and raw sockets closed by seccomp); its exit code. With ``windows`` it runs in winsandbox.py's sandbox, where the
     network is not held. A summary of the hosts goes to ``out`` (stderr) when it ends."""
@@ -372,6 +372,11 @@ def run_command(command: list[str], policy: dict, *, kernel: bool = False, allow
                     close()
         elif kernel:
             code = landlock.run(command, Path.cwd(), allow_write, env=env, connect_ports=[bound, *allow_ports], datagrams=False)
+        elif appcontainer:  # 0.65.0: Windows' firewall lets the container connect only to the proxy (appctl.network_setup)
+            from . import appcontainer as ac
+            from .appctl import NET_NAME
+            code = ac.run(command, Path.cwd(), state or Path.home() / ".verfy", allow_write, env=env, network=True, out=out,
+                          keep_profile=True, name=NET_NAME, proxied=True)
         elif windows:
             from . import winsandbox
             code = winsandbox.run(command, Path.cwd(), state or Path.home() / ".verfy", allow_write, env=env, policy=policy, out=out)

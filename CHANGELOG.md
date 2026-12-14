@@ -2,6 +2,17 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.65.0 (2026-12-14)
+
+Programs refused before they start on all three systems where a downloaded or written payload lands; an AppContainer
+that connects only through Verfy's proxy; one report for every surface; every tool call matched to its receipt, and
+a ledger cut short or rewritten named.
+
+- **Refused before it starts, on every system.** Under `verfy run --isolate` (or `--no-exec-temp` with `--landlock` or `--native-sandbox`), no program may be started from the temporary folders or Downloads, where a program an agent fetches or writes to run once lands: Landlock's execute right on Linux, Seatbelt on macOS, and on Windows an AppContainer given every right on its temporary folder but execute. The kernel refuses it before it runs. Checked on Windows 11: a copy of a system program in the container's temporary folder was refused (access denied) while the same program from Windows ran. `--allow-exec-temp` turns it off for tools that need it (`go run`). Every other program is still checked before it runs on Linux and within about 50 ms on macOS and Windows.
+- **Windows: an AppContainer whose network goes through Verfy's proxy.** An administrator runs `verfy enforce windows network-setup --yes` once: Windows lets Verfy's network container reach the proxy on this computer (a loopback exemption), and a Windows Firewall rule for that container refuses every other address. `verfy run --appcontainer --proxy` then runs a command in it: each host is checked by the proxy against the policy, and a connection that skips the proxy is refused by Windows. `--isolate` uses it when it is set up. `network-status` says whether it is ready (and whether the firewall is on); `network-remove --yes` takes it out. Tested on a GitHub Windows runner, as an administrator: a direct connection refused, a connection through the proxy made, the cloud metadata address refused.
+- **One report for every surface.** `verfy enforce report` reads the receipts and lays out shell, files, network, browser, MCP, subprocesses and dynamic code by the way each reached Verfy (agent hook, MCP gateway, egress proxy, watch), with what was allowed, asked, refused and held, and names the surfaces with no receipts at all.
+- **Every tool call matched to its receipt.** `verfy completeness` remakes, from Claude Code's own transcripts, the salted hash each receipt keeps of a call's arguments, and names every call Verfy never saw: the hook was off, removed or skipped. It records the ledger's head each time and checks the heads recorded before are still there as they were, so a ledger cut short or rewritten (which the hash chain alone cannot show) is named too. `--sign` writes the result signed with this computer's key.
+
 ## 0.64.0 (2026-12-14)
 
 One enforcement model on Linux, macOS and Windows; the App Control policy from plan to removal; remote MCP servers

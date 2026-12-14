@@ -30,6 +30,20 @@ def cmd_enforce_windows(args) -> int:
     if action == "events":
         return _events(args)
     try:
+        if action == "network-status":  # 0.65.0
+            st = appctl.network_status()
+            print(json.dumps(st, indent=2) if args.json else
+                  ("Contained network: ready (an AppContainer connects only through Verfy's proxy)" if st["ready"] else f"Contained network: not ready: {st['why']}"))
+            return 0 if st["ready"] else 1
+        if action == "network-setup":
+            st = appctl.network_setup(yes=args.yes)
+            print(f"Contained network set up for {st['net_sid'][:24]}...: `verfy run --appcontainer --proxy` (and --isolate) now connect only "
+                  "through Verfy's proxy; Windows' firewall refuses the rest. Undo: verfy enforce windows network-remove --yes")
+            return 0
+        if action == "network-remove":
+            appctl.network_remove(yes=args.yes)
+            print("Contained network removed: the loopback exemption and the firewall rule are gone.")
+            return 0
         if action == "status":
             st = appctl.status()
             print(json.dumps(st, indent=2) if args.json else f"App Control: {st['summary']}")
@@ -77,6 +91,32 @@ def cmd_enforce_status(args) -> int:
     res = enforcement.status(get_policy(args))
     print(json.dumps(res, indent=2) if args.json else enforcement.report(res))
     return 0
+
+
+def cmd_enforce_report(args) -> int:
+    """0.65.0: every surface (shell, files, network, browser, MCP, subprocesses, dynamic code) by the way it reached Verfy."""
+    from . import enforcement
+    from .cli import home_file
+    from .receipts import read_ledger
+    res = enforcement.ledger_report(read_ledger(args.ledger or home_file("ledger.jsonl")))
+    print(json.dumps(res, indent=2) if args.json else enforcement.ledger_text(res))
+    return 0
+
+
+def cmd_completeness(args) -> int:
+    """0.65.0: every tool call matched to its receipt, and the ledger checked against the heads recorded before."""
+    from . import completeness
+    from .cli import get_key, home_file, verfy_home
+    from .receipts import public_from, read_ledger
+    key = get_key(args.key, create=False)
+    receipts = read_ledger(args.ledger or home_file("ledger.jsonl"))
+    calls = completeness.transcript_calls(Path(args.transcripts) if args.transcripts else None, days=args.days)
+    res = completeness.run(receipts, key, verfy_home(), calls, public_from(args.public) if args.public else None)
+    if args.sign:
+        Path(args.sign).write_text(json.dumps(completeness.sign(res, key), indent=2) + "\n", "utf-8")
+        print(f"wrote the signed result to {args.sign}", file=sys.stderr)
+    print(json.dumps(res, indent=2) if args.json else completeness.report(res))
+    return 0 if res["ok"] else 1
 
 
 def cmd_enforce_parity(args) -> int:
@@ -192,13 +232,18 @@ def register(sub) -> None:
     x.add_argument("--policy")
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_enforce_status)
+    x = es.add_parser("report", help="every surface (shell, files, network, browser, MCP, subprocesses, dynamic code) by the way it reached Verfy, from the receipts")
+    x.add_argument("--ledger")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_enforce_report)
     x = es.add_parser("parity", help="what `verfy run --isolate` holds on Linux, macOS and Windows, side by side")
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_enforce_parity)
     x = es.add_parser("windows", help="an App Control for Business (WDAC) policy that refuses programs agents misuse: plan, deploy, status, promote, remove")
-    x.add_argument("action", nargs="?", choices=["plan", "deploy", "status", "promote", "remove", "events"],
+    x.add_argument("action", nargs="?", choices=["plan", "deploy", "status", "promote", "remove", "events", "network-setup", "network-remove", "network-status"],
                    help="plan (default): write it in audit mode; deploy: put it in force (administrator, --yes); status; "
-                        "promote: the refusing version after audit mode; remove (administrator, --yes); events: what it refused")
+                        "promote: the refusing version after audit mode; remove (administrator, --yes); events: what it refused; "
+                        "network-setup / network-remove (administrator, --yes): let an AppContainer connect only through Verfy's proxy; network-status")
     x.add_argument("--yes", action="store_true", help="with deploy or remove: do it")
     x.add_argument("--skip-audit", dest="skip_audit", action="store_true", help="with deploy: allow a refusing policy that never ran in audit mode here")
     x.add_argument("--deny", action="append", default=[], metavar="PROGRAM", help="a program to refuse, by its file name (repeat)")
@@ -212,6 +257,16 @@ def register(sub) -> None:
     x.add_argument("--limit", type=int, default=50)
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_enforce_windows)
+
+    p = sub.add_parser("completeness", help="every tool call an agent made matched to its receipt, and the ledger checked against what it said before")
+    p.add_argument("--days", type=int, default=7, help="transcripts changed in the last N days (default 7)")
+    p.add_argument("--transcripts", help="the folder of Claude Code transcripts (default ~/.claude/projects)")
+    p.add_argument("--ledger")
+    p.add_argument("--key")
+    p.add_argument("--public", help="the public key the ledger is signed with, when it is not this computer's key (after a rotation)")
+    p.add_argument("--sign", metavar="OUT", help="also write the result signed with this computer's key")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_completeness)
 
     p = sub.add_parser("attest", help="sign what an MCP server is (its program, package, image or certificate), pin it, and check a statement")
     at = p.add_subparsers(dest="attest_cmd", metavar="action", required=True)

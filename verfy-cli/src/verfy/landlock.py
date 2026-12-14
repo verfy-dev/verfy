@@ -100,6 +100,9 @@ def writable_roots(workspace: Path, extra: Iterable[str] = ()) -> list[Path]:
 # 0.64.0 (`verfy run --hide-secrets`, `--isolate`): paths the command may not read. Set by the command line before a
 # run; empty means reading is not limited (as before).
 HIDDEN: list[Path] = []
+# 0.65.0 (`--no-exec-temp`, `--isolate`): folders no program may be started from (the temporary folders, Downloads),
+# refused by the kernel before it runs. Landlock's EXECUTE right is granted everywhere else.
+NOEXEC: list[Path] = []
 
 
 def readable(hidden: Iterable[Path], root: Path = Path("/")) -> list[Path]:
@@ -152,7 +155,8 @@ def ruleset(roots: list[Path], connect_ports: Iterable[int] | None = None) -> in
     _ = libc.prctl  # looked up here, not in the child
     writes = write_access(version)
     reads = readable(HIDDEN) if HIDDEN else []
-    handled = writes | (READ_FILE if HIDDEN else 0)
+    execs = readable(NOEXEC) if NOEXEC else []
+    handled = writes | (READ_FILE if HIDDEN else 0) | (EXECUTE if NOEXEC else 0)
     attr = _RulesetAttr(handled) if ports is None else _RulesetAttrNet(handled, NET_CONNECT_TCP)
     fd = libc.syscall(create, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint32(0))
     if fd < 0:
@@ -169,16 +173,18 @@ def ruleset(roots: list[Path], connect_ports: Iterable[int] | None = None) -> in
                     raise LandlockError(ctypes.get_errno(), f"landlock_add_rule failed for {root}")
             finally:
                 os.close(pfd)
-        for p in reads:  # 0.64.0: reading everywhere but the hidden paths
-            try:
-                pfd = os.open(str(p), os.O_PATH | os.O_CLOEXEC)
-            except OSError:
-                continue  # gone since it was listed
-            try:
-                rule = _PathBeneath(READ_FILE, pfd)
-                libc.syscall(add, ctypes.c_int(fd), ctypes.c_int(RULE_PATH_BENEATH), ctypes.byref(rule), ctypes.c_uint32(0))
-            finally:
-                os.close(pfd)
+        # 0.64.0: reading everywhere but the hidden paths; 0.65.0: starting programs everywhere but the temporary folders
+        for access, paths in ((READ_FILE, reads), (EXECUTE, execs)):
+            for p in paths:
+                try:
+                    pfd = os.open(str(p), os.O_PATH | os.O_CLOEXEC)
+                except OSError:
+                    continue  # gone since it was listed
+                try:
+                    rule = _PathBeneath(access, pfd)
+                    libc.syscall(add, ctypes.c_int(fd), ctypes.c_int(RULE_PATH_BENEATH), ctypes.byref(rule), ctypes.c_uint32(0))
+                finally:
+                    os.close(pfd)
         dev = os.open("/dev", os.O_PATH | os.O_CLOEXEC)
         try:
             rule = _PathBeneath(WRITE_FILE | (TRUNCATE if version >= 3 else 0), dev)

@@ -10,7 +10,8 @@ an MCP tool, a connection or a program the agent starts, and the same on Linux, 
 | 3. Hold | what cannot be decided before it runs is held by the operating system | `verfy run --isolate`, `scripts.contain`, `verfy proxy --contain`, an App Control policy on Windows |
 | 4. Record | every decision is a signed receipt in a hash chain | `~/.verfy/ledger.jsonl`, `verfy verify`, Verfy Cloud |
 
-`verfy enforce status` shows each step on this computer and whether it is on.
+`verfy enforce status` shows each step on this computer and whether it is on; `verfy enforce report` shows, from the
+receipts, every surface by the way it came in; `verfy completeness` names every tool call that never reached step 1.
 
 ## The same limits on every system
 
@@ -20,8 +21,9 @@ an MCP tool, a connection or a program the agent starts, and the same on Linux, 
 | --- | --- | --- | --- |
 | Writes only in the project | Landlock | Seatbelt | AppContainer |
 | Credential folders unreadable | Landlock (everything else granted) | Seatbelt | AppContainer (none of your folders at all) |
-| Connections | TCP only to Verfy's proxy, which checks each host (Linux 6.7+); UDP closed by seccomp | only to Verfy's proxy, which checks each host | none; `--allow-net` opens all of it |
-| Programs it starts | checked before they run (seccomp user notification) | stopped within about 50 ms (the watch); before they run only with `--exec-allow` | stopped within about 50 ms (the watch); before they run only with an App Control policy an administrator deploys |
+| Connections | TCP only to Verfy's proxy, which checks each host (Linux 6.7+); UDP closed by seccomp | only to Verfy's proxy, which checks each host | only to Verfy's proxy after an administrator's one-time `verfy enforce windows network-setup --yes` (0.65.0), else none |
+| Programs from the temporary folders or Downloads (0.65.0) | refused before they start (Landlock) | refused before they start (Seatbelt) | refused before they start (no execute right on the container's temp) |
+| Other programs it starts | checked before they run (seccomp user notification) | stopped within about 50 ms (the watch); before they run only with `--exec-allow` | stopped within about 50 ms (the watch); before they run only with an App Control policy an administrator deploys |
 
 The differences that remain are the systems' own: macOS gives programs other than Apple's no way to check each
 program start before it runs (Endpoint Security needs Apple's entitlement), and Windows none without a signed driver

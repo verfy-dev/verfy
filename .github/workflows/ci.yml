@@ -67,6 +67,23 @@ jobs:
           verfy check "ls -la"
           verfy demo
 
+  windows-network:
+    # 0.65.0: the contained network needs an administrator and changes Windows' firewall, so it is tested here, on a
+    # throwaway GitHub runner (which runs as an administrator), and never on a person's computer by the test suite
+    name: Windows AppContainer network (administrator)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Set up, connect only through the proxy, refuse the rest, remove; and no program from the container's temp
+        working-directory: verfy-cli
+        env:
+          VERFY_ADMIN_TESTS: "1"
+        run: python -m unittest -v tests.test_release_065.WindowsNetwork tests.test_release_065.NoExecTemp tests.test_release_063.AppContainer
+
   integrations:
     name: Framework integrations
     runs-on: ubuntu-latest

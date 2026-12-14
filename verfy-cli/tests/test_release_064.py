@@ -64,8 +64,8 @@ class SeatbeltProfile(unittest.TestCase):
 class Isolate(unittest.TestCase):
     def test_flags_per_system(self):
         self.assertEqual(enforcement.isolate_flags("win32"), {"appcontainer": True})
-        self.assertEqual(enforcement.isolate_flags("darwin"), {"native_sandbox": True, "proxy": True, "hide_secrets": True})
-        self.assertEqual(enforcement.isolate_flags("linux", abi=4), {"landlock": True, "proxy": True, "watch": True, "hide_secrets": True})
+        self.assertEqual(enforcement.isolate_flags("darwin"), {"native_sandbox": True, "proxy": True, "hide_secrets": True, "no_exec_temp": True})
+        self.assertEqual(enforcement.isolate_flags("linux", abi=4), {"landlock": True, "proxy": True, "watch": True, "hide_secrets": True, "no_exec_temp": True})
         self.assertFalse(enforcement.isolate_flags("linux", abi=3)["proxy"])
         with self.assertRaises(OSError):
             enforcement.isolate_flags("linux", abi=0)
@@ -85,7 +85,7 @@ class Isolate(unittest.TestCase):
             self.assertEqual(got, {".ssh", ".aws"})  # only what exists; globs are left to the rules
 
     def test_windows_and_macos_put_the_watch_outside(self):
-        for sysname, inner in (("win32", "--appcontainer"), ("darwin", "--native-sandbox --proxy --hide-secrets")):
+        for sysname, inner in (("win32", "--appcontainer"), ("darwin", "--native-sandbox --proxy --hide-secrets --no-exec-temp")):
             with mock.patch.object(enforcement, "system", return_value=sysname):
                 code, out, _ = run_cli(["run", "--isolate", "--print", "--allow-write", "/tmp/x", "--", "python", "job.py"])
             self.assertEqual(code, 0)

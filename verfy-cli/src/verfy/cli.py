@@ -1935,9 +1935,9 @@ def _srt_ready(args) -> bool:
 def _run_appcontainer(args) -> int:
     """``verfy run --appcontainer`` on Windows (0.63.0): the kernel holds its files and its network (appcontainer.py)."""
     from . import appcontainer
-    if args.sandbox or args.landlock or getattr(args, "native_sandbox", False) or getattr(args, "proxy", False) or args.agent \
-            or getattr(args, "watch", False) or getattr(args, "container", None):
-        raise SystemExit("verfy run: --appcontainer goes alone (with --allow-write and --allow-net); "
+    if args.sandbox or args.landlock or getattr(args, "native_sandbox", False) or args.agent \
+            or getattr(args, "watch", False) or getattr(args, "container", None) or (getattr(args, "proxy", False) and args.allow_net):
+        raise SystemExit("verfy run: --appcontainer goes alone (with --allow-write, and --allow-net or --proxy); "
                          "to check what it starts too, put it inside `verfy run --watch -- verfy run --appcontainer -- ...`")
     if args.print:
         print(json.dumps({"appcontainer": appcontainer.name_for(Path.cwd().resolve()), "writable": [str(Path.cwd().resolve()), *args.allow_write],
@@ -1946,7 +1946,20 @@ def _run_appcontainer(args) -> int:
                           "job": "everything it starts stays in the container and stops with it"}, indent=2))
         return 0
     try:
-        return appcontainer.run(args.cmd, Path.cwd(), verfy_home(), args.allow_write, network=args.allow_net)
+        if getattr(args, "proxy", False):
+            # 0.65.0: connections through Verfy's proxy, the rest refused by Windows' firewall (an administrator set it up once)
+            from . import appctl, egress
+            from .hookenv import _hook_record
+            ready = appctl.network_status()
+            if not ready["ready"]:
+                print(f"verfy run: the contained network is not set up: {ready['why']}; the command was not run", file=sys.stderr)
+                return 3
+            pol = get_policy(args)
+            name = os.environ.get("VERFY_WATCH_AGENT") or f"proxy:{Path(args.cmd[0]).name}"
+            return egress.run_command(args.cmd, pol, appcontainer=True, allow_write=args.allow_write, on_ask=args.on_ask,
+                                      record=functools.partial(_hook_record, policy=pol, agent=name), agent=name, state=verfy_home())
+        return appcontainer.run(args.cmd, Path.cwd(), verfy_home(), args.allow_write, network=args.allow_net,
+                                noexec_temp=not getattr(args, "allow_exec_temp", False))
     except OSError as e:
         print(f"verfy run: {e.strerror if isinstance(e, appcontainer.ContainerError) and e.strerror else e}", file=sys.stderr)
         return 3
@@ -1966,7 +1979,13 @@ def cmd_run(args) -> int:
             # the sandbox inside, the watch outside: every program the command starts is checked there too (as contain.py)
             from .contain import self_command
             me, pol_flag = self_command(), (["--policy", args.policy] if args.policy else [])
-            inner = ["--appcontainer", *(["--allow-net"] if args.allow_net else [])] if sysname == "win32" else ["--native-sandbox", "--proxy", "--hide-secrets"]
+            if sysname == "win32":
+                # 0.65.0: through the proxy when an administrator set up the contained network, else none
+                from . import appctl
+                net = ["--allow-net"] if args.allow_net else ["--proxy"] if appctl.network_status()["ready"] else []
+                inner = ["--appcontainer", *net, *(["--allow-exec-temp"] if args.allow_exec_temp else [])]
+            else:
+                inner = ["--native-sandbox", "--proxy", "--hide-secrets", *([] if args.allow_exec_temp else ["--no-exec-temp"])]
             writes = [x for w in args.allow_write for x in ("--allow-write", w)]
             outer = [*me, "run", "--watch", "--on-ask", args.on_ask, *pol_flag, "--", *me, "run", *inner, *writes, *pol_flag, "--", *args.cmd]
             if args.print:
@@ -1990,6 +2009,13 @@ def cmd_run(args) -> int:
         paths = enforcement.secret_paths(Path.home(), get_policy(args))
         landlock.HIDDEN[:] = paths
         seatbelt.HIDDEN[:] = [str(p) for p in paths]
+    if getattr(args, "no_exec_temp", False) and not getattr(args, "allow_exec_temp", False):
+        # 0.65.0: no program may start from a temporary folder or Downloads, refused by the kernel before it runs
+        if not (args.landlock or getattr(args, "native_sandbox", False)):
+            raise SystemExit("verfy run: --no-exec-temp goes with --landlock or --native-sandbox (or use --isolate)")
+        from . import enforcement, landlock, seatbelt
+        landlock.NOEXEC[:] = enforcement.temp_paths()
+        seatbelt.NOEXEC[:] = [str(p) for p in enforcement.temp_paths()]
     if getattr(args, "allow_net", False):
         raise SystemExit("verfy run: --allow-net goes with --appcontainer")
     if getattr(args, "container", None):  # 0.56.0: a throwaway container (container.py)
@@ -3331,6 +3357,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--isolate", action="store_true",
                    help="0.64.0: the same limits on every system, held by its kernel: writes only here, the credential folders unreadable, "
                         "connections only through Verfy's proxy (none on Windows), every program it starts checked (`verfy enforce parity`)")
+    p.add_argument("--no-exec-temp", dest="no_exec_temp", action="store_true",
+                   help="0.65.0, with --landlock or --native-sandbox: no program may start from a temporary folder or Downloads (--isolate and --appcontainer do this already)")
+    p.add_argument("--allow-exec-temp", dest="allow_exec_temp", action="store_true",
+                   help="with --isolate or --appcontainer: let programs start from the temporary folders (go run and some build tools need it)")
     p.add_argument("--hide-secrets", dest="hide_secrets", action="store_true",
                    help="0.64.0, with --landlock or --native-sandbox: the credential folders (~/.ssh, ~/.aws, ~/.verfy, ...) cannot be read")
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")

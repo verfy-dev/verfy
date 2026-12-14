@@ -33,19 +33,19 @@ PARITY: dict[str, dict[str, dict[str, str]]] = {
         "writes": {"level": "kernel", "how": "Landlock: only the project, the temporary folders and --allow-write paths"},
         "reads": {"level": "kernel", "how": "Landlock (0.64.0): everything but the credential folders (~/.ssh, ~/.aws, ~/.verfy and the rest)"},
         "network": {"level": "kernel", "how": "Landlock ABI 4 (Linux 6.7+): TCP only to Verfy's proxy, which checks each host; UDP closed by seccomp. Older kernels: through the proxy, not held"},
-        "programs": {"level": "before", "how": "seccomp user notification: each program start checked before it runs"},
+        "programs": {"level": "before", "how": "seccomp user notification: each program start checked before it runs; Landlock refuses any program in the temporary folders or Downloads (0.65.0)"},
     },
     "darwin": {
         "writes": {"level": "kernel", "how": "Seatbelt: only the project and the temporary folders"},
         "reads": {"level": "kernel", "how": "Seatbelt (0.64.0): the credential folders refused"},
         "network": {"level": "kernel", "how": "Seatbelt: connections only to Verfy's proxy, which checks each host"},
-        "programs": {"level": "after", "how": "the watch reads the process tree every 50 ms and stops a refused program (before it runs only with --exec-allow, which needs the list)"},
+        "programs": {"level": "after", "how": "Seatbelt refuses any program in the temporary folders or Downloads before it runs (0.65.0); others the watch checks within about 50 ms (before they run only with --exec-allow, which needs the list)"},
     },
     "win32": {
         "writes": {"level": "kernel", "how": "AppContainer: only the project and --allow-write paths"},
         "reads": {"level": "kernel", "how": "AppContainer: none of the user's own folders at all, which is more than the credential folders"},
-        "network": {"level": "kernel", "how": "AppContainer: none (Windows refuses each connection); --allow-net opens all of it, since a container cannot reach the proxy without an administrator"},
-        "programs": {"level": "after", "how": "the watch stops a refused program within about 50 ms; before it runs only with an App Control policy an administrator deploys (verfy enforce windows)"},
+        "network": {"level": "kernel", "how": "AppContainer: none (Windows refuses each connection); after an administrator's one-time `verfy enforce windows network-setup`, only through Verfy's proxy, the rest refused by Windows' firewall (0.65.0)"},
+        "programs": {"level": "after", "how": "the container may start no program from its temporary folder, refused by Windows before it runs (0.65.0); others the watch checks within about 50 ms, or before they run with an App Control policy an administrator deploys"},
     },
 }
 
@@ -68,20 +68,35 @@ def secret_paths(home: Path | None = None, policy: dict | None = None) -> list[P
     return out
 
 
+def temp_paths() -> list[Path]:
+    """The folders no program may be started from under --isolate: the temporary folders and Downloads, where a
+    program the agent fetched or wrote to run once lands (0.65.0)."""
+    import tempfile
+    names = ["/tmp", "/var/tmp", "/dev/shm", "/private/tmp", "/private/var/tmp", tempfile.gettempdir(), os.environ.get("TMPDIR") or "",
+             str(Path.home() / "Downloads")]
+    out: list[Path] = []
+    for n in names:
+        if n and os.path.isdir(n):
+            p = Path(os.path.realpath(n))
+            if p not in out and p != Path("/"):
+                out.append(p)
+    return out
+
+
 def isolate_flags(sysname: str | None = None, abi: int | None = None) -> dict[str, Any]:
     """The flags --isolate stands for on this system."""
     sysname = sysname or system()
     if sysname == "win32":
         return {"appcontainer": True}
     if sysname == "darwin":
-        return {"native_sandbox": True, "proxy": True, "hide_secrets": True}
+        return {"native_sandbox": True, "proxy": True, "hide_secrets": True, "no_exec_temp": True}
     if abi is None:
         from . import landlock
         abi = landlock.abi()
     if abi < 1:
         raise OSError("this Linux has no Landlock, so --isolate cannot hold the command; use --container")
     from . import landlock
-    return {"landlock": True, "proxy": abi >= landlock.NET_ABI, "watch": True, "hide_secrets": True}
+    return {"landlock": True, "proxy": abi >= landlock.NET_ABI, "watch": True, "hide_secrets": True, "no_exec_temp": True}
 
 
 # ------------------------------------------------------------------ what is in force on this computer
@@ -176,6 +191,66 @@ def report(res: dict) -> str:
     lines.append("  `verfy run --isolate -- CMD` here:")
     for k, v in res["parity"].items():
         lines.append(f"    {k:<9} {v['level']:<7} {v['how']}")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ one record for every surface (0.65.0)
+
+SURFACES = ("shell", "file", "network", "browser", "mcp", "subprocess", "dynamic code")
+LAYERS = ("agent hook", "MCP gateway", "egress proxy", "watch")
+DYNAMIC = {"VFY-SCRIPT-002", "VFY-SCRIPT-003", "VFY-SCRIPT-004", "VFY-SCRIPT-006", "VFY-SH-021", "VFY-SH-024", "VFY-SH-041", "VFY-WEB-004"}
+AGENT_SERVERS = {"claude-code", "cursor", "codex", "gemini", "copilot", "windsurf", "cline", "devin", ""}
+
+
+def classify_receipt(r: dict) -> tuple[str, str]:
+    """(surface, layer) of one receipt: what the action was, and which way into Verfy it came."""
+    act = r.get("action") if isinstance(r.get("action"), dict) else {}
+    server, kind = str(act.get("server") or ""), str(act.get("kind") or "other")
+    rules = set((r.get("decision") or {}).get("rules") or []) if isinstance(r.get("decision"), dict) else set()
+    if server == "verfy-watch":
+        return "subprocess", "watch"
+    if server == "verfy-proxy":
+        return "network", "egress proxy"
+    # the hooks name their agent (claude-code, cursor, ...); the gateway names the policy's agent ("agent" by default)
+    hooked = server in AGENT_SERVERS or str(r.get("agent") or "") in AGENT_SERVERS - {""}
+    layer = "agent hook" if hooked else "MCP gateway"
+    if rules & DYNAMIC:
+        return "dynamic code", layer
+    if kind == "browser":
+        return "browser", layer
+    if kind == "shell":
+        return "shell", layer
+    if kind.startswith("file_"):
+        return "file", layer
+    if kind in ("network", "message"):
+        return "network", layer
+    return ("mcp" if server not in AGENT_SERVERS else "other"), layer
+
+
+def ledger_report(receipts: list[dict]) -> dict[str, Any]:
+    """Every surface by the way it reached Verfy, with what was decided and what was held, from the receipts."""
+    table: dict[str, dict[str, dict[str, int]]] = {}
+    for r in receipts:
+        if not isinstance(r, dict):
+            continue
+        s, l = classify_receipt(r)
+        cell = table.setdefault(s, {}).setdefault(l, {"allow": 0, "ask": 0, "deny": 0, "held": 0})
+        v = str((r.get("decision") or {}).get("verdict") or "") if isinstance(r.get("decision"), dict) else ""
+        if v in cell:
+            cell[v] += 1
+        if r.get("sandbox"):
+            cell["held"] += 1
+    missing = [s for s in SURFACES if s not in table]
+    return {"surfaces": table, "receipts": len(receipts), "never_seen": missing}
+
+
+def ledger_text(res: dict) -> str:
+    lines = [f"What reached Verfy, by surface and the way in ({res['receipts']} receipts)"]
+    for s in [*SURFACES, *sorted(set(res["surfaces"]) - set(SURFACES))]:
+        for l, c in sorted((res["surfaces"].get(s) or {}).items()):
+            lines.append(f"  {s:<13} {l:<13} allow {c['allow']:>6}  ask {c['ask']:>5}  deny {c['deny']:>5}  held {c['held']:>5}")
+    if res["never_seen"]:
+        lines.append("  no receipts for: " + ", ".join(res["never_seen"]) + " (not used, or not reaching Verfy: `verfy enforce status`)")
     return "\n".join(lines)
 
 
