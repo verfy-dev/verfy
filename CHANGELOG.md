@@ -2,6 +2,18 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.69.0 (2026-12-14)
+
+Hidden spellings of a command read the way the shell, PowerShell and Node read them, and a whole folder kept before a
+command runs so `verfy undo` can put back everything it changed.
+
+- **Bash words as bash builds them.** `$'\x72\x6d'` (ANSI-C quoting, with hex, octal and `\u` escapes) is read as `rm`, and an unquoted `{rm,-rf,~}` (brace expansion) as `rm -rf ~`, in both engines. A quoted or escaped brace, `${VAR,,}` and `--format={x}` are left as bash leaves them.
+- **An alias a PowerShell script makes itself.** `Set-Alias x Remove-Item; x ~ -Recurse` (also `sal`, `New-Alias`, `nal`, `-Name`/`-Value` written out, an alias of an alias) is read as the command the alias stands for. An alias whose target is worked out while the script runs asks (VFY-PS-001).
+- **The names a JavaScript file gives `child_process`.** `const { execSync: run } = require("child_process")`, `import { exec as go } from "child_process"`, `import * as p from "node:child_process"` and `const run = cp.spawnSync` are followed to the commands they run. A module loaded by a name built while the code runs, in a file that names child_process functions or the module in pieces, asks (VFY-SCRIPT-003); an ordinary plugin loader (`require(process.argv[2])`) does not. This reads `require` and `import` lines, not a full JavaScript parser.
+- **The bypass corpus grew by 20 known techniques** (ANSI-C quoting, brace expansion, here-strings, process substitution, functions, variables as command names, base64 into `eval`, busybox, tar and git hooks, perl and awk, PowerShell aliases, `gcm` wildcards, format strings, `InvokeScript`, script blocks, .NET deletes, download into `iex`): `verfy bench corpus tests/corpus/community.jsonl` stops all 30 attacks, with no false alarms, and the browser engine gives the same verdict on each.
+- **`verfy run --snapshot`: put back a whole folder.** Before the command starts, the folder it runs in is kept: cloned where the file system can (FICLONE on Btrfs and XFS, clonefile on APFS: no extra space until a file changes), copied elsewhere; no administrator needed. `verfy undo ID` then puts back every file the run changed or deleted, also the ones a build or script wrote without naming them, and `--remove-new` removes what it made. Up to 20,000 files and 2 GB: a larger folder is refused before the command runs, not half kept. It can be used alone or with a sandbox (`verfy run --snapshot --landlock -- make`).
+- **Still not built:** signing keys in a TPM, the Secure Enclave or a security key (no such hardware ready here to test on), a check that follows the meaning of text rather than the text (it would need a model to judge, which Verfy does not use to decide), snapshots of the whole disk (VSS, APFS and Btrfs snapshots need an administrator), and an outside penetration test.
+
 ## 0.68.0 (2026-12-14)
 
 Text from outside is followed into the actions it reaches, Python is read by its own parser, the files an agent

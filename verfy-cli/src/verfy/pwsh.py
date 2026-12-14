@@ -52,6 +52,7 @@ ALIASES = {
     "iex": "invoke-expression", "icm": "invoke-command", "saps": "start-process", "start": "start-process",
     "%": "foreach-object", "foreach": "foreach-object", "?": "where-object", "where": "where-object", "sls": "select-string",
     "tee": "tee-object", "sajb": "start-job", "nmo": "new-module", "ipmo": "import-module", "ii": "invoke-item",
+    "sal": "set-alias", "nal": "new-alias",
 }
 # a cmdlet: (positional parameters, switch parameters, parameters that take a value, aliases of parameters)
 CMDLETS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], dict[str, str]]] = {
@@ -1039,6 +1040,7 @@ def read(text: str, bash: Callable[[str, int], list[dict]] | None = None, normal
     commands = r.read()
     if r.long or r.too_deep:
         out.add_finding("VFY-PS-004", "ask", "PowerShell too long or too deeply nested for Verfy to read all of it.")
+    _local_aliases(commands, out)
     pipes: dict[int, list[dict]] = {}
     for c in commands:
         pipes.setdefault(c["pipe"], []).append(c)
@@ -1049,6 +1051,62 @@ def read(text: str, bash: Callable[[str, int], list[dict]] | None = None, normal
     for m in re.finditer(r"\$\{([A-Za-z]:[\\/][^}]*)\}", text):  # ${C:\file} is the file's content
         _seg(["cat", "--", m.group(1)], out, normalize, depth + 1)
     return out
+
+
+def _alias_args(c: dict) -> tuple[str | None, str | None]:
+    """The name and the value of ``Set-Alias``/``New-Alias``: ``-Name``/``-Value`` (any unique prefix, also
+    ``-Name:x``) or the first two positional arguments."""
+    named: dict[str, str] = {}
+    pos: list[str] = []
+    els = c["elements"]
+    k = 0
+    while k < len(els):
+        e = els[k]
+        if e["kind"] == "param":
+            p = e["param"].lower()
+            if e.get("arg") is not None:
+                named[p] = _value(e["arg"])
+            elif p in ("n", "na", "nam", "name", "v", "va", "val", "valu", "value", "d", "de", "def", "definition") and k + 1 < len(els) and els[k + 1]["kind"] != "param":
+                named[p] = _value(els[k + 1])
+                k += 1
+            k += 1
+            continue
+        pos.append(_value(e))
+        k += 1
+    name = next((v for p, v in named.items() if p and "name".startswith(p)), None)
+    value = next((v for p, v in named.items() if p and ("value".startswith(p) or "definition".startswith(p))), None)
+    if name is None and pos:
+        name = pos.pop(0)
+    if value is None and pos:
+        value = pos.pop(0)
+    return name, value
+
+
+def _local_aliases(commands: list[dict], out: Reading) -> None:
+    """0.69.0: an alias the script itself makes (``Set-Alias x Remove-Item; x ~ -Recurse``, ``sal``, ``New-Alias``):
+    later commands named ``x`` are read as the command it stands for. An alias whose target is worked out while the
+    script runs asks, as a command name put together at run time does."""
+    made: dict[str, str] = {}
+    for c in commands:
+        if c["resolved"] is None or _canonical(c["resolved"]) not in ("set-alias", "new-alias"):
+            continue
+        name, value = _alias_args(c)
+        if not name:
+            continue
+        if value and re.fullmatch(r"[\w.:\\/-]+", value):
+            made[name.lower()] = value
+        else:
+            out.add_finding("VFY-PS-001", "ask", f"Makes an alias `{_short(name)}` for a command whose name is worked out while the script runs, "
+                                                 "so Verfy cannot tell which command it is.")
+    if not made:
+        return
+    for c in commands:
+        low = (c["resolved"] or "").lower()
+        for _ in range(4):  # an alias of an alias
+            if low not in made:
+                break
+            c["resolved"] = made[low]
+            low = made[low].lower()
 
 
 def _seg(argv: list[str], out: Reading, normalize: Callable | None, depth: int, pipe: int = 0, redirects: list | None = None,

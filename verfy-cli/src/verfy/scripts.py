@@ -108,6 +108,47 @@ SHELL_CALLS = {
 # calls that take a program and its arguments as separate values
 ARGV_CALLS = re.compile(r"(?:execFile|execFileSync|spawn|spawnSync|fork|Deno\.Command|os\.exec|os\.spawn|posix_spawn|"
                         r"create_subprocess_exec)\w*\s*\($")
+# 0.69.0: the names a JavaScript file gives child_process and its functions (js_aliases)
+_JS_RUN = ("exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "fork")
+_JS_ARGV = {"execFile", "execFileSync", "spawn", "spawnSync", "fork"}
+_JS_MOD = r"""(?:['"`](?:node:)?child_process['"`])"""
+_JS_REQ = r"(?:require\s*\(\s*" + _JS_MOD + r"\s*\)|(?:await\s+)?import\s*\(\s*" + _JS_MOD + r"\s*\))"
+
+
+def js_aliases(text: str) -> tuple[dict[str, str], set[str], list[int]]:
+    """0.69.0: what a JavaScript file names child_process and its functions, read from its own require and import
+    lines: ``const { execSync: run } = require("child_process")``, ``import { exec as go } from "child_process"``,
+    ``import * as proc from "node:child_process"``, ``const run = cp.execSync``. Returns (a local name -> the function
+    it stands for, the local names of the module, lines where a module is loaded by a name built while it runs and the
+    file names child_process functions or the module in pieces)."""
+    calls: dict[str, str] = {}
+    mods: set[str] = {"child_process", "childProcess", "cp", "proc"}
+    for m in re.finditer(r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*" + _JS_REQ, text):
+        mods.add(m.group(1))
+    for m in re.finditer(r"\bimport\s+(?:\*\s+as\s+)?([\w$]+)\s*(?:,\s*\{[^}]*\}\s*)?from\s*" + _JS_MOD, text):
+        mods.add(m.group(1))
+
+    def names(body: str, sep: str) -> None:
+        for part in body.split(","):
+            bits = [b.strip() for b in part.split(sep, 1)]
+            if bits[0] in _JS_RUN:
+                calls[bits[-1] if len(bits) == 2 and bits[-1] else bits[0]] = bits[0]
+    for m in re.finditer(r"\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*" + _JS_REQ, text):
+        names(m.group(1), ":")
+    for m in re.finditer(r"\bimport\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*" + _JS_MOD, text):
+        names(m.group(1).replace(" as ", " : "), ":")
+    mod_re = "|".join(re.escape(x) for x in sorted(mods))
+    for m in re.finditer(r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:(?:" + mod_re + r")|" + _JS_REQ + r")\s*\.\s*(" + "|".join(_JS_RUN) + r")\b(?!\s*\()", text):
+        calls[m.group(1)] = m.group(2)
+    for m in re.finditer(r"\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:" + mod_re + r")\s*;?$", text, re.M):
+        names(m.group(1), ":")
+    dynamic = []
+    if re.search(r"""['"`](?:child|_?process|child_|exec\w*|spawn\w*)['"`]""", text):
+        for m in re.finditer(r"""(?<![\w$.])(?:require|import)\s*\(\s*(?![\s'"`)])""", text):
+            dynamic.append(text.count("\n", 0, m.start()) + 1)
+    return calls, mods, dynamic
+
+
 DELETE_CALLS = {
     "py": [(re.compile(r"\bshutil\.rmtree\s*\("), True), (re.compile(r"\bos\.(?:remove|unlink|rmdir|removedirs)\s*\("), False)],
     "js": [(re.compile(r"\bfs(?:Promises|\.promises)?\.(?:rm|rmSync|rmdir|rmdirSync)\s*\("), None),
@@ -843,7 +884,23 @@ class _Scan:
         commands: list[tuple[int, str]] = []
 
         # commands handed to the shell
-        for m in SHELL_CALLS[lang].finditer(masked):
+        found = list(SHELL_CALLS[lang].finditer(masked))
+        argv_alias: set[str] = set()
+        if lang == "js":
+            # 0.69.0: the names this file gives child_process and its functions
+            aliases, mods, dynamic = js_aliases(text)
+            argv_alias = {k for k, v in aliases.items() if v in _JS_ARGV}
+            alts = [r"(?<![\w$.])(?:" + "|".join(re.escape(k) for k in sorted(aliases)) + r")\s*\("] if aliases else []
+            extra_mods = mods - {"child_process", "childProcess", "cp", "proc"}
+            if extra_mods:
+                alts.append(r"\b(?:" + "|".join(re.escape(k) for k in sorted(extra_mods)) + r")\.(?:" + "|".join(_JS_RUN) + r")\s*\(")
+            seen = {m.start() for m in found}
+            for alt in alts:
+                found += [m for m in re.finditer(alt, masked) if m.start() not in seen]
+            for ln in dynamic:
+                self.add("VFY-SCRIPT-003", "ask", f"In {where}, line {ln}: the code loads a module by a name it builds while it runs, "
+                                                  "and names child_process functions in pieces, which Verfy cannot read before it runs.", authored)
+        for m in found:
             a, b = region(m.end())
             inside = lits_in(a, b)
             if not inside:
@@ -855,7 +912,7 @@ class _Scan:
                 parts = [_plain(x[4], x[2], x[3]) for x in lits_in(a, close)]
             elif re.fullmatch(r"[\s(]*[rRbBuUfF$]{0,2}", masked[a:first[0]]):  # the literal comes first, prefix and all
                 parts = [_plain(first[4], first[2], first[3])]
-                if ARGV_CALLS.search(masked[m.start():m.end()]):
+                if ARGV_CALLS.search(masked[m.start():m.end()]) or (re.match(r"[\w$]+", masked[m.start():]) or [""])[0] in argv_alias:
                     rest = masked[first[1]:b]
                     k = rest.find("[")
                     if k >= 0:

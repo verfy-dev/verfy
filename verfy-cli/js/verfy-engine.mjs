@@ -80,7 +80,7 @@ function createPwsh() {
     chdir: "set-location", pushd: "push-location", iwr: "invoke-webrequest", irm: "invoke-restmethod",
     iex: "invoke-expression", icm: "invoke-command", saps: "start-process", start: "start-process",
     "%": "foreach-object", foreach: "foreach-object", "?": "where-object", where: "where-object", sls: "select-string",
-    tee: "tee-object", sajb: "start-job", nmo: "new-module", ipmo: "import-module", ii: "invoke-item"
+    tee: "tee-object", sal: "set-alias", nal: "new-alias", sajb: "start-job", nmo: "new-module", ipmo: "import-module", ii: "invoke-item"
   };
   // a cmdlet: [positional parameters, switch parameters, parameters that take a value, aliases of parameters]
   var CMDLETS = {
@@ -709,6 +709,54 @@ function createPwsh() {
     return Object.prototype.hasOwnProperty.call(ALIASES, low) ? ALIASES[low] : low;
   }
 
+  // 0.69.0: the name and value of Set-Alias/New-Alias (named, any unique prefix, or the first two positional)
+  var ALIAS_PARAMS = ["n", "na", "nam", "name", "v", "va", "val", "valu", "value", "d", "de", "def", "definition"];
+  function aliasArgs(c) {
+    var named = {}, pos = [], els = c.elements, k = 0, p;
+    while (k < els.length) {
+      var e = els[k];
+      if (e.kind === "param") {
+        p = e.param.toLowerCase();
+        if (e.arg !== null && e.arg !== undefined) named[p] = value(e.arg);
+        else if (ALIAS_PARAMS.indexOf(p) >= 0 && k + 1 < els.length && els[k + 1].kind !== "param") { named[p] = value(els[k + 1]); k++; }
+        k++; continue;
+      }
+      pos.push(value(e)); k++;
+    }
+    var name = null, val = null;
+    Object.keys(named).forEach(function (q) {
+      if (!q) return;
+      if (name === null && "name".indexOf(q) === 0) name = named[q];
+      if (val === null && ("value".indexOf(q) === 0 || "definition".indexOf(q) === 0)) val = named[q];
+    });
+    if (name === null && pos.length) name = pos.shift();
+    if (val === null && pos.length) val = pos.shift();
+    return [name, val];
+  }
+  // 0.69.0: an alias the script itself makes; later commands with that name are read as the command it stands for
+  function localAliases(commands, out) {
+    var made = {}, any = false;
+    commands.forEach(function (c) {
+      if (c.resolved === null || c.resolved === undefined) return;
+      var cm = canonical(c.resolved);
+      if (cm !== "set-alias" && cm !== "new-alias") return;
+      var nv = aliasArgs(c);
+      if (!nv[0]) return;
+      if (nv[1] && /^[\w.:\\/-]+$/.test(nv[1])) { made[nv[0].toLowerCase()] = nv[1]; any = true; }
+      else out.addFinding("VFY-PS-001", "ask", "Makes an alias `" + shortText(nv[0]) + "` for a command whose name is worked out while the script runs, " +
+                                               "so Verfy cannot tell which command it is.");
+    });
+    if (!any) return;
+    commands.forEach(function (c) {
+      var low = (c.resolved || "").toLowerCase();
+      for (var t = 0; t < 4; t++) {
+        if (!Object.prototype.hasOwnProperty.call(made, low)) break;
+        c.resolved = made[low];
+        low = made[low].toLowerCase();
+      }
+    });
+  }
+
   function value(e) {
     if (e === null || e === undefined) return "";
     var v;
@@ -820,6 +868,7 @@ function createPwsh() {
     depth = depth || 0;
     if (r.long || r.tooDeep) out.addFinding("VFY-PS-004", "ask", "PowerShell too long or too deeply nested for Verfy to read all of it.");
     var pipes = {};
+    localAliases(commands, out);
     commands.forEach(function (c) { (pipes[c.pipe] = pipes[c.pipe] || []).push(c); });
     commands.forEach(function (c) { translate(c, pipes[c.pipe] || [], out, bash, normalize, depth); });
     r.calls.forEach(function (m) { member(m, out, normalize, depth); });
@@ -1503,18 +1552,58 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
   function basename(a) { var i = a.lastIndexOf("/"); return i >= 0 ? a.slice(i + 1) : a; }
 
+  // 0.69.0: $'...' (bash's ANSI-C quoting) read as the shell reads it; returns [text, index after the closing quote]
+  var ANSI_SIMPLE = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+  function ansiC(cmd, i) {
+    var out = [], j = i + 2, n = cmd.length;
+    while (j < n) {
+      var c = cmd.charAt(j);
+      if (c === "'") return [out.join(""), j + 1];
+      if (c === "\\" && j + 1 < n) {
+        var d = cmd.charAt(j + 1), m;
+        if (Object.prototype.hasOwnProperty.call(ANSI_SIMPLE, d)) { out.push(ANSI_SIMPLE[d]); j += 2; continue; }
+        if (d === "x" || d === "u" || d === "U") {
+          var width = d === "x" ? 2 : d === "u" ? 4 : 8;
+          m = new RegExp("^[0-9A-Fa-f]{1," + width + "}").exec(cmd.slice(j + 2));
+          if (m) {
+            var v = parseInt(m[0], 16);
+            out.push(v <= 0x10FFFF ? String.fromCodePoint(v) : "?");
+            j += 2 + m[0].length; continue;
+          }
+        }
+        if ("01234567".indexOf(d) >= 0) {
+          m = /^[0-7]{1,3}/.exec(cmd.slice(j + 1));
+          out.push(String.fromCharCode(parseInt(m[0], 8) & 0xFF));
+          j += 1 + m[0].length; continue;
+        }
+        out.push("\\" + d); j += 2; continue;
+      }
+      out.push(c); j++;
+    }
+    return [out.join(""), n];
+  }
+  // 0.69.0: an unquoted {a,b,c} as bash expands it, into separate words; one group, not nested
+  var BRACE = /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/;
+  function braceExpand(word) {
+    var m = BRACE.exec(word);
+    if (!m || m[1].slice(-1) === "$" || word.indexOf("$(") >= 0 || word.indexOf("`") >= 0) return [word];
+    var parts = m[2].split(",");
+    if (parts.length > 64) return [word];
+    return parts.map(function (x) { return m[1] + x + m[3]; }).filter(function (w) { return w !== ""; });
+  }
   function tokenize(cmd) {
     var segs = [], pipe = 0, cur = { argv: [], out: [], inp: [], pipe: 0 };
-    var tok = [], hasTok = false, redirect = null, i = 0, n = cmd.length, q = null, depth = 0;
+    var tok = [], hasTok = false, redirect = null, i = 0, n = cmd.length, q = null, depth = 0, quoted = false;
     function endToken() {
       if (hasTok) {
         var t = tok.join("");
         if (redirect) {
           if (redirect !== "skip" && t.charAt(0) !== "&") cur[redirect].push(t);
           redirect = null;
-        } else cur.argv.push(t);
+        } else if (quoted) cur.argv.push(t);
+        else Array.prototype.push.apply(cur.argv, braceExpand(t));
       }
-      tok = []; hasTok = false;
+      tok = []; hasTok = false; quoted = false;
     }
     function endSeg(newPipe) {
       endToken();
@@ -1535,8 +1624,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         if (c === "(") depth++; else if (c === ")") depth--;
         i++; continue;
       }
-      if (c === "\\" && i + 1 < n) { tok.push(cmd.charAt(i + 1)); hasTok = true; i += 2; continue; }
-      if (c === "'" || c === '"') { q = c; hasTok = true; i++; continue; }
+      if (c === "\\" && i + 1 < n) { tok.push(cmd.charAt(i + 1)); hasTok = true; quoted = true; i += 2; continue; }
+      if (c === "$" && i + 1 < n && cmd.charAt(i + 1) === "'") { var ac = ansiC(cmd, i); tok.push(ac[0]); i = ac[1]; hasTok = true; quoted = true; continue; }
+      if (c === "'" || c === '"') { q = c; hasTok = true; quoted = true; i++; continue; }
       if (c === "$" && i + 1 < n && cmd.charAt(i + 1) === "(") { tok.push("$("); hasTok = true; depth = 1; i += 2; continue; }
       if (c === "`") {
         var j = cmd.indexOf("`", i + 1);

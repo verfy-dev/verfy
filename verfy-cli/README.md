@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.68.0
+    rev: cli-v0.69.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.68.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.69.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -884,6 +884,7 @@ verfy enforce parity                   # what each system's kernel holds, side b
 verfy run --watch --no-exec-new -- make   # Linux: a program built during the run is refused before it starts (0.66.0)
 verfy run --watch --no-run-new -- ./agent.sh   # and a script written during the run is not run either (0.67.0)
 verfy undo --list                                # put back files an agent changed or deleted (0.68.0)
+verfy run --snapshot -- make                     # keep this whole folder first; verfy undo puts all of it back (0.69.0)
 verfy taint                                      # text from outside, and the actions it flowed into (0.68.0)
 verfy enforce windows network-script > setup.ps1   # the contained network for Intune or Group Policy (0.67.0)
 verfy enforce status                   # every layer of Verfy on this computer, and whether it is on
