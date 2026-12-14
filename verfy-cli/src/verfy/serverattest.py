@@ -89,6 +89,7 @@ def tls_fingerprint(url: str, timeout: float = 5.0) -> dict | None:
         return None
     try:
         ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         with socket.create_connection((u.hostname, u.port or 443), timeout=timeout) as raw:
             with ctx.wrap_socket(raw, server_hostname=u.hostname) as s:
                 der = s.getpeercert(binary_form=True)
