@@ -33,7 +33,7 @@ PARITY: dict[str, dict[str, dict[str, str]]] = {
         "writes": {"level": "kernel", "how": "Landlock: only the project, the temporary folders and --allow-write paths"},
         "reads": {"level": "kernel", "how": "Landlock (0.64.0): everything but the credential folders (~/.ssh, ~/.aws, ~/.verfy and the rest)"},
         "network": {"level": "kernel", "how": "Landlock ABI 4 (Linux 6.7+): TCP only to Verfy's proxy, which checks each host; UDP closed by seccomp. Older kernels: through the proxy, not held"},
-        "programs": {"level": "before", "how": "seccomp user notification: each program start checked before it runs; Landlock refuses any program in the temporary folders or Downloads (0.65.0)"},
+        "programs": {"level": "before", "how": "seccomp user notification: each program start checked before it runs; Landlock refuses any program in the temporary folders or Downloads (0.65.0), and the watch any program whose file was written during the run (0.66.0)"},
     },
     "darwin": {
         "writes": {"level": "kernel", "how": "Seatbelt: only the project and the temporary folders"},
@@ -45,7 +45,7 @@ PARITY: dict[str, dict[str, dict[str, str]]] = {
         "writes": {"level": "kernel", "how": "AppContainer: only the project and --allow-write paths"},
         "reads": {"level": "kernel", "how": "AppContainer: none of the user's own folders at all, which is more than the credential folders"},
         "network": {"level": "kernel", "how": "AppContainer: none (Windows refuses each connection); after an administrator's one-time `verfy enforce windows network-setup`, only through Verfy's proxy, the rest refused by Windows' firewall (0.65.0)"},
-        "programs": {"level": "after", "how": "the container may start no program from its temporary folder, refused by Windows before it runs (0.65.0); others the watch checks within about 50 ms, or before they run with an App Control policy an administrator deploys"},
+        "programs": {"level": "after", "how": "the container may start no program from its temporary folder (0.65.0) and no program written during the run (0.66.0), refused by Windows before it runs; others the watch checks within about 50 ms, or before they run with an App Control policy an administrator deploys"},
     },
 }
 
@@ -96,7 +96,7 @@ def isolate_flags(sysname: str | None = None, abi: int | None = None) -> dict[st
     if abi < 1:
         raise OSError("this Linux has no Landlock, so --isolate cannot hold the command; use --container")
     from . import landlock
-    return {"landlock": True, "proxy": abi >= landlock.NET_ABI, "watch": True, "hide_secrets": True, "no_exec_temp": True}
+    return {"landlock": True, "proxy": abi >= landlock.NET_ABI, "watch": True, "hide_secrets": True, "no_exec_temp": True, "no_exec_new": True}
 
 
 # ------------------------------------------------------------------ what is in force on this computer

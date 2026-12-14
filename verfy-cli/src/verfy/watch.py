@@ -43,6 +43,10 @@ EXEC = {"x86_64": (0xC000003E, 59, 322, 317), "aarch64": (0xC00000B7, 221, 281, 
 MAX_ARGS, MAX_ARG = 4096, 65536
 
 
+# 0.66.0: set by the command line (--no-exec-new, --isolate): refuse a program whose file was written during the run
+NO_EXEC_NEW = False
+
+
 class WatchError(OSError):
     pass
 
@@ -142,7 +146,7 @@ class Supervisor:
     each program start until the command and everything it started has ended."""
 
     def __init__(self, policy: dict, on_ask: str = "deny", record: Callable[..., Any] | None = None, agent: str = "watch",
-                 out: Any = None):
+                 out: Any = None, no_exec_new: bool = False):
         if not supported():
             raise WatchError(0, f"--watch needs Linux on x86_64, aarch64 or riscv64, not {platform.system()} {platform.machine()}")
         if on_ask not in ("deny", "allow"):
@@ -160,6 +164,9 @@ class Supervisor:
         self.session = "ses_watch_" + os.urandom(6).hex()
         self.thread = threading.Thread(target=self._serve, name="verfy-watch", daemon=True)
         self.error: BaseException | None = None
+        # 0.66.0 (--no-exec-new): a program file made or changed after this moment is refused before it runs
+        import time
+        self.no_exec_new, self.since = no_exec_new, time.time() - 1.0
 
     # in the child, after fork and before exec
     def child(self) -> None:
@@ -259,6 +266,21 @@ class Supervisor:
             return False, errno.EPERM
         line = command_line(path, argv, cwd, str(self.policy.get("workspace") or ""))
         name = Path(path).name or path
+        if self.no_exec_new and self._new(path, cwd):
+            why = (f"[VFY-SCRIPT-006] `{_short(path)}` was written or changed while this command ran, so nobody has read it; "
+                   "a program made during the run is not started (--no-exec-new)")
+            if (name, "new") not in self.decided:
+                self.decided[(name, "new")] = {}
+                self.refused.append((line, why))
+                print(f"verfy watch: refused `{_short(line)}`: {why}", file=self.out)
+                if self.record is not None:
+                    try:
+                        self.record(action={"server": "verfy-watch", "tool": "exec", "arguments": {"command": line}},
+                                    decision={"verdict": "deny", "kind": "shell", "findings": [{"rule": "VFY-SCRIPT-006", "verdict": "deny", "message": why}]},
+                                    session=self.session, outcome={"status": "blocked", "result_sha256": None})
+                    except Exception:  # noqa: BLE001
+                        pass
+            return False, errno.EACCES
         # a shell tries each folder on PATH in turn after a refusal: one decision, one message, one receipt for them all
         key = (name, tuple(argv[1:]), cwd)
         seen = key in self.decided
@@ -283,6 +305,15 @@ class Supervisor:
                 pass
         return allowed, errno.EPERM
 
+    def _new(self, path: str, cwd: str) -> bool:
+        """The program's file, and the script a #! line names first, was made or changed during the run."""
+        full = path if path.startswith("/") else os.path.join(cwd, path)
+        try:
+            st = os.stat(full)
+        except OSError:
+            return False  # the kernel will say it does not exist
+        return max(st.st_mtime, st.st_ctime) >= self.since
+
     def summary(self) -> list[str]:
         total = sum(self.started.values())
         out = [f"verfy watch: {total} program start{'s' if total != 1 else ''} checked, {len(self.refused)} refused"]
@@ -297,13 +328,14 @@ def _short(text: str) -> str:
 
 
 def run(command: list[str], policy: dict, *, on_ask: str = "deny", record: Callable[..., Any] | None = None, agent: str = "watch",
-        env: dict | None = None, out: Any = None, preexec: Callable[[], None] | None = None) -> int:
+        env: dict | None = None, out: Any = None, preexec: Callable[[], None] | None = None, no_exec_new: bool | None = None) -> int:
     """Run ``command`` with every program it starts checked first; its exit code. ``preexec`` runs in the child before
     the filter (Landlock and the socket filter of --landlock --proxy)."""
     import subprocess
     import sys
     out = out or sys.stderr
-    sup = Supervisor(policy, on_ask=on_ask, record=record, agent=agent, out=out)
+    sup = Supervisor(policy, on_ask=on_ask, record=record, agent=agent, out=out,
+                     no_exec_new=NO_EXEC_NEW if no_exec_new is None else no_exec_new)
     sup.start()
 
     def confine() -> None:
