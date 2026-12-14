@@ -2005,6 +2005,11 @@ def cmd_run(args) -> int:
             return 3
     if getattr(args, "appcontainer", False):
         return _run_appcontainer(args)
+    if args.landlock or getattr(args, "native_sandbox", False):
+        # 0.68.0: everything the command starts knows it runs in this system's sandbox, so a hook inside it can tell
+        # (policy "sandbox_required"); the AppContainer, the low-integrity sandbox and srt set it themselves
+        os.environ.setdefault("VERFY_SANDBOX", "linux-landlock" if sys.platform.startswith("linux") else
+                              "macos-seatbelt" if sys.platform == "darwin" else "windows-low")
     if getattr(args, "hide_secrets", False):
         # 0.64.0: the credential folders cannot be read (Landlock on Linux, Seatbelt on macOS; Windows' sandboxes close them anyway)
         if not (args.landlock or getattr(args, "native_sandbox", False)):

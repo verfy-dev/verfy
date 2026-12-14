@@ -545,7 +545,7 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         checked = adaptive.apply(home, session, checked, policy, cwd=cwd)
         # data read from a sensitive place earlier in this session may not leave this computer (lineage.py, 0.55.0)
         from . import lineage
-        checked = lineage.apply(home, session, checked)
+        checked = lineage.apply(home, session, checked, policy)  # 0.68.0: and text from outside (VFY-FLOW-002)
     verdicts = {d["verdict"] for _, d in checked}
     verdict = "deny" if "deny" in verdicts else ("ask" if "ask" in verdicts else "allow")
     held = None
@@ -561,6 +561,24 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
             verdict = "allow"
             for _, d in checked:
                 d["contained"] = contain.MARK
+    elif verdict == "allow" and to_action is action_from_payload and payload.get("tool_name") == "Bash"             and (policy.get("scripts") if isinstance(policy.get("scripts"), dict) else {}).get("contain") == "all"             and not os.environ.get("VERFY_SANDBOX"):
+        # 0.68.0 (scripts.contain: all): every shell command runs inside this system's sandbox; one that cannot be held
+        # here is refused rather than run outside it (fail closed)
+        from . import contain
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        scripts_pol = policy.get("scripts") if isinstance(policy.get("scripts"), dict) else {}
+        line = contain.shell_line(tool_input["command"], network=str(scripts_pol.get("contain_network", "auto")))             if isinstance(tool_input.get("command"), str) else None
+        if line:
+            held = {**tool_input, "command": line}
+            for _, d in checked:
+                d["contained"] = contain.MARK
+        else:
+            verdict = "deny"
+            for _, d in checked:
+                d["verdict"] = "deny"
+                d.setdefault("findings", []).insert(0, {"rule": "VFY-RUN-001", "verdict": "deny", "message":
+                    "Cannot be held in this system's sandbox here (on Windows only a plain command, with no shell syntax, can be), "
+                    "and the policy runs every command there (scripts.contain: all)."})
     status = {"allow": "pending", "ask": "asked", "deny": "blocked"}[verdict]
     if home is not None and (home / "rollout.json").exists():  # a new policy tried in the shadow (verfy policy rollout)
         from . import rollout
@@ -586,11 +604,16 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
                                       "change": any(adaptive.changes_outside(a, d) for a, d in checked)})
     if home is not None and written:
         index_call(home, payload, agent or "claude-code")  # 0.67.0: verfy completeness matches calls by their id
+    if home is not None and verdict != "deny":
+        # 0.68.0: the files this call would change or delete, kept as they are now, for `verfy undo` (journal.py)
+        from . import journal
+        journal.capture(home, session, checked, policy, cwd, str(payload.get("tool_name") or ""))
     if held is not None:
         rules = ", ".join(sorted({f["rule"] for _, d in checked for f in d["findings"]}))
+        why = (f"Verfy could not read all of this before it runs ({rules}), so it runs inside " if rules else
+               "The policy runs every command inside this system's sandbox (scripts.contain: all), so this runs inside ")
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": held,
-                                       "permissionDecisionReason": f"Verfy could not read all of this before it runs ({rules}), so it runs inside "
-                                                                   "this system's sandbox: writes kept to the project, every program it starts checked."}}
+                                       "permissionDecisionReason": why + "this system's sandbox: writes kept to the project, every program it starts checked."}}
     if verdict == "allow":
         return None
     return _output(verdict, _reason({"verdict": verdict, "findings": findings}, receipts))

@@ -178,9 +178,16 @@ def observe_sensitive(payload: Any, home: Path | None = None) -> str | None:
         return None
     action = action[0] if isinstance(action, list) and action else action
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-    source = lineage.sensitive_read(action if isinstance(action, dict) else {}, text, _hook_policy(cwd))
+    policy = _hook_policy(cwd)
+    source = lineage.sensitive_read(action if isinstance(action, dict) else {}, text, policy)
     if source:
         lineage.remember(home, str(payload["session_id"]), text, source)
+    # 0.68.0: text from outside (a page, a search, an MCP server), with a provenance id, for VFY-FLOW-002
+    if str((policy.get("session") or {}).get("taint", "ask")) != "off" and isinstance(action, dict):
+        outside = lineage.untrusted_read(action, policy)
+        if outside:
+            sid = str(payload["session_id"])
+            lineage.remember(home, sid, text, f"{outside} ({lineage.provenance_id(sid, outside)})", label="untrusted")
     return source
 
 

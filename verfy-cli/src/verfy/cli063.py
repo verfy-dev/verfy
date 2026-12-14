@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 
@@ -262,6 +263,18 @@ def register(sub) -> None:
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_enforce_windows)
 
+    p = sub.add_parser("taint", help="text from outside (pages, searches, MCP servers) Verfy follows, and the actions it flowed into (VFY-FLOW-002)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_taint)
+
+    p = sub.add_parser("undo", help="put back files an agent changed or deleted, from Verfy's file journal")
+    p.add_argument("session", nargs="?", help="the journal id from `verfy undo --list`, a session id, or latest")
+    p.add_argument("--list", action="store_true", help="the sessions with changes to put back")
+    p.add_argument("--last", type=int, help="only the newest N changes")
+    p.add_argument("--remove-new", dest="remove_new", action="store_true", help="also remove files the agent created")
+    p.add_argument("--yes", action="store_true", help="do it; without it, only show what would be done")
+    p.set_defaults(fn=cmd_undo)
+
     p = sub.add_parser("completeness", help="every tool call an agent made matched to its receipt, and the ledger checked against what it said before")
     p.add_argument("--days", type=int, default=7, help="transcripts changed in the last N days (default 7)")
     p.add_argument("--transcripts", help="the folder of Claude Code transcripts (default ~/.claude/projects)")
@@ -288,3 +301,50 @@ def register(sub) -> None:
     x.add_argument("--key", help="the public key (or key file) it must be signed by")
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_attest_verify)
+
+
+def cmd_taint(args) -> int:
+    """0.68.0: text from outside (pages, searches, MCP servers) kept for VFY-FLOW-002, and where it flowed."""
+    from . import lineage
+    from .cli import verfy_home
+    res = lineage.provenance(verfy_home())
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"Text from outside kept now: {len(res['sources'])} source(s); flows into actions: {len(res['flows'])}")
+    for s in res["sources"][-30:]:
+        print(f"  SOURCE  session {s['session'][:12]}  {s['source']}  ({s['prints']} fingerprints)")
+    for f in res["flows"][-30:]:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(f.get("at", 0)))
+        print(f"  FLOW    {when}  {f.get('verdict')}  into a {f.get('kind') or 'call'}  from {f.get('source')}")
+    return 0
+
+
+def cmd_undo(args) -> int:
+    """0.68.0: put back files an agent changed or deleted (journal.py)."""
+    from . import journal
+    from .cli import verfy_home
+    home = verfy_home()
+    journal.prune(home)
+    sessions = journal.sessions(home)
+    if args.list or not args.session:
+        if not sessions:
+            print("The journal is empty: no agent call changed a file since it was turned on (or the last 7 days).")
+            return 0
+        print("Sessions with changes Verfy can put back (newest first):")
+        for s in sessions[:20]:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(s["last"]))
+            print(f"  {s['id']}  {when}  {s['changes']:>4} change(s)  session {s['session'][:36]}")
+        print("Put one back: verfy undo ID (shows what it would do), then verfy undo ID --yes")
+        return 0
+    sid = sessions[0]["id"] if args.session == "latest" and sessions else args.session
+    match = [s for s in sessions if s["id"].startswith(sid) or s["session"] == sid]
+    if not match:
+        print(f"verfy undo: no journaled session {args.session}", file=sys.stderr)
+        return 1
+    plan = journal.undo(home, match[0]["id"], last=args.last, remove_new=args.remove_new, dry_run=not args.yes)
+    verb = "Done" if args.yes else "Would do (add --yes to do it)"
+    print(f"{verb}, session {match[0]['id']}:")
+    for p in plan:
+        print(f"  {p['action']:<26} {p['path']}" + (f"  ({p['why']})" if p["why"] else ""))
+    return 0

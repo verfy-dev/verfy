@@ -9,6 +9,11 @@ an MCP tool, a connection or a program the agent starts, and the same on Linux, 
 | 2. Decide | one engine, one set of rules: allow, ask or deny | `precheck.py`, and `verfy-engine.mjs` held to the same answers on every fixture and red-team case |
 | 3. Hold | what cannot be decided before it runs is held by the operating system | `verfy run --isolate`, `scripts.contain`, `verfy proxy --contain`, an App Control policy on Windows |
 | 4. Record | every decision is a signed receipt in a hash chain | `~/.verfy/ledger.jsonl`, `verfy verify`, Verfy Cloud |
+| 5. Recover | the files a call would change are kept as they were | the file journal, `verfy undo` (0.68.0) |
+
+Across the steps, Verfy follows where data came from: a sensitive file's contents may not leave (VFY-FLOW-001), and
+text from a page, a search or an MCP server that reaches a command, a message, a payment or a network call asks, with
+its provenance id (VFY-FLOW-002, `verfy taint`).
 
 `verfy enforce status` shows each step on this computer and whether it is on; `verfy enforce report` shows, from the
 receipts, every surface by the way it came in; `verfy completeness` names every tool call that never reached step 1.

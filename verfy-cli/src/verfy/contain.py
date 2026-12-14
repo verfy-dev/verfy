@@ -62,7 +62,7 @@ def command(cmd: list[str], pol_flag: list[str] | None = None, network: str = "p
 def containable(decisions: list[dict], policy: dict) -> bool:
     """Every finding is an ask Verfy can hold instead, and the person's policy turned this on."""
     s = policy.get("scripts") if isinstance(policy.get("scripts"), dict) else {}
-    if s.get("contain") != "on":
+    if s.get("contain") not in ("on", "all"):
         return False
     found = [f for d in decisions for f in d.get("findings", [])]
     return bool(found) and all(f["verdict"] == "ask" and f["rule"] in CONTAINABLE for f in found) \

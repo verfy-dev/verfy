@@ -15,6 +15,15 @@ recognisable shape from being sent out. This follows the data instead:
 Fingerprints live in ``~/.verfy/lineage/`` for 24 hours per session, salted with a random key made on this computer,
 so the file says nothing about the text without it. Writing the data into the project, or showing it to the person, is
 not refused: only sending it out.
+
+0.68.0, untrusted text (taint tracking). The same fingerprints are kept, under a label of their own, for what a web
+page, a search or an MCP server returned: text from outside, which can carry instructions. Each such result gets a
+provenance id (``pv_...``). When a later command, payment, message or network call in the same session carries a
+piece of that text (a URL, a host, a command line, a paragraph copied out), it asks (VFY-FLOW-002), naming the source
+and its provenance id, and the receipt keeps both. Unlike ``session.after_outside_text``, which asks about every risky
+action once anything was read, this follows the text itself: what did not come from the page does not ask.
+``"session": {"taint": "ask" | "deny" | "off"}`` (ask by default). ``verfy taint`` lists the sources and the flows.
+What it cannot see: an instruction the model followed without copying any of its words.
 """
 
 from __future__ import annotations
@@ -35,6 +44,9 @@ MAX_TEXT = 200_000
 MAX_PRINTS = 50_000
 TTL = 24 * 3600
 RULE = "VFY-FLOW-001"
+UNTRUSTED_RULE = "VFY-FLOW-002"  # 0.68.0
+UNTRUSTED_SINKS = ("shell", "network", "message", "payment")
+FLOWS = "flows.jsonl"
 OUTWARD_KINDS = ("network", "message", "payment", "browser")
 _TOKEN = re.compile(r"[A-Za-z0-9_\-+/.@]{8,}")  # `=` and `:` split a key from its value
 # names, not values: plain words, numbers, `DB_PASSWORD`, `api_key`, `some-package.name`, a path of plain words
@@ -94,9 +106,27 @@ def pieces(text: str) -> set[str]:
     return {grams[i] for i in picked}
 
 
-def prints(salt: bytes, text: str, *, every_piece: bool = False) -> set[str]:
-    """The salted fingerprints of a text. Outgoing text uses every piece, so a copy is found wherever it starts."""
+_URL = re.compile(r"(?:https?|wss?|ftp)://[^\s'\"`<>()\[\]{}|\^]+", re.I)
+
+
+def urls(text: str) -> set[str]:
+    """0.68.0: the URLs in a text that name more than a host (a path or a query), lower-cased, trailing punctuation
+    off: what an agent copies out of a page into a command. A bare host (github.com) is not one: too common to follow."""
+    out = set()
+    for m in _URL.finditer(text[:MAX_TEXT]):
+        u = m.group(0).rstrip(".,;:!?'\")").lower()
+        rest = u.split("://", 1)[1]
+        if "/" in rest and len(rest.split("/", 1)[1]) >= 2 or "?" in rest:
+            out.add(u)
+    return out
+
+
+def prints(salt: bytes, text: str, *, every_piece: bool = False, with_urls: bool = False) -> set[str]:
+    """The salted fingerprints of a text. Outgoing text uses every piece, so a copy is found wherever it starts. With
+    ``with_urls`` (untrusted text, 0.68.0), each URL that names more than a host counts on its own too."""
     out = {_h(salt, "t:" + t) for t in tokens(text)}
+    if with_urls:
+        out |= {_h(salt, "u:" + u) for u in urls(text)}
     if every_piece:
         t = _norm(text)[:MAX_TEXT]
         out |= {_h(salt, "p:" + t[i:i + K]) for i in range(max(0, len(t) - K + 1))}
@@ -105,20 +135,25 @@ def prints(salt: bytes, text: str, *, every_piece: bool = False) -> set[str]:
     return out
 
 
-def _file(home: Path, session: str) -> Path:
-    return _dir(home) / (hashlib.sha256(session.encode("utf-8")).hexdigest()[:24] + ".json")
+def _file(home: Path, session: str, label: str = "sensitive") -> Path:
+    name = hashlib.sha256(session.encode("utf-8")).hexdigest()[:24]
+    return _dir(home) / (name + (".json" if label == "sensitive" else f".{label}.json"))
 
 
-def remember(home: Path, session: str, text: str, source: str) -> int:
-    """Keep the fingerprints of sensitive ``text`` read in ``session``; the number kept."""
+def provenance_id(session: str, source: str, now: float | None = None) -> str:
+    return "pv_" + hashlib.sha256(f"{session}\0{source}\0{now or time.time()}".encode("utf-8")).hexdigest()[:12]
+
+
+def remember(home: Path, session: str, text: str, source: str, label: str = "sensitive") -> int:
+    """Keep the fingerprints of ``text`` read in ``session`` (``label``: sensitive, or untrusted from 0.68.0); the number kept."""
     if not session or not isinstance(text, str) or not text.strip():
         return 0
     from .fileio import FileLock, atomic_write
     salt = _salt(home)
-    new = prints(salt, text)
+    new = prints(salt, text, with_urls=label == "untrusted")
     if not new:
         return 0
-    path = _file(home, session)
+    path = _file(home, session, label)
     with FileLock(path, timeout=5.0):
         try:
             data = json.loads(path.read_text("utf-8"))
@@ -141,9 +176,9 @@ def remember(home: Path, session: str, text: str, source: str) -> int:
     return len(new)
 
 
-def source_of(home: Path, session: str, texts: Iterable[str]) -> str | None:
-    """Where the first sensitive data found in ``texts`` (or in any form they decode to) was read from, or None."""
-    path = _file(home, session) if session else None
+def source_of(home: Path, session: str, texts: Iterable[str], label: str = "sensitive") -> str | None:
+    """Where the first data with ``label`` found in ``texts`` (or in any form they decode to) was read from, or None."""
+    path = _file(home, session, label) if session else None
     if path is None or not path.exists():
         return None
     try:
@@ -160,7 +195,7 @@ def source_of(home: Path, session: str, texts: Iterable[str]) -> str | None:
             continue
         forms = [text] + [t for _, t in decoded_layers(text[:MAX_TEXT])]
         for form in forms:
-            for f in prints(salt, form, every_piece=True):
+            for f in prints(salt, form, every_piece=True, with_urls=label == "untrusted"):
                 if f in fp:
                     i = fp[f]
                     return sources[i] if isinstance(i, int) and i < len(sources) else "a sensitive source"
@@ -181,17 +216,81 @@ def finding(source: str) -> dict:
             "message": f"Would send data read earlier in this session from {source} out of this computer."}
 
 
-def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
-    """Add VFY-FLOW-001 to each outward action that carries data read from a sensitive place in this session."""
+def tainted_finding(source: str, verdict: str, kind: str) -> dict:
+    what = {"shell": "a command", "network": "a network call", "message": "a message", "payment": "a payment"}.get(kind, "an action")
+    return {"rule": UNTRUSTED_RULE, "verdict": verdict,
+            "message": f"Puts text from {source} into {what}: text from outside can carry instructions, so a person decides."}
+
+
+def record_flow(home: Path, session: str, source: str, kind: str, verdict: str) -> None:
+    try:
+        _dir(home).mkdir(parents=True, exist_ok=True)
+        with (_dir(home) / FLOWS).open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"session": hashlib.sha256(session.encode("utf-8")).hexdigest()[:24], "source": source[:200],
+                                "kind": kind, "verdict": verdict, "at": round(time.time(), 3)}) + "\n")
+    except OSError:
+        pass
+
+
+def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], policy: dict | None = None) -> list[tuple[dict, dict]]:
+    """Add VFY-FLOW-001 to each outward action that carries data read from a sensitive place in this session, and
+    (0.68.0) VFY-FLOW-002 to each command, network call, message or payment that carries text from outside."""
     if home is None or not session:
         return checked
+    taint = str(((policy or {}).get("session") or {}).get("taint", "ask"))
     out = []
     for action, decision in checked:
         if decision.get("verdict") != "deny" and outward(decision):
             src = source_of(home, session, strings_of(action.get("arguments")))
             if src:
                 decision = {**decision, "verdict": "deny", "findings": [finding(src), *decision.get("findings", [])]}
+        kind = str(decision.get("kind") or "")
+        if taint in ("ask", "deny") and decision.get("verdict") != "deny" and (kind in UNTRUSTED_SINKS or decision.get("reaches_network")):
+            src = source_of(home, session, strings_of(action.get("arguments")), label="untrusted")
+            if src:
+                f = tainted_finding(src, taint, kind)
+                verdict = "deny" if taint == "deny" else ("ask" if decision.get("verdict") == "allow" else decision.get("verdict"))
+                decision = {**decision, "verdict": verdict, "findings": [f, *decision.get("findings", [])]}
+                record_flow(home, session, src, kind, taint)
         out.append((action, decision))
+    return out
+
+
+def untrusted_read(action: dict, policy: dict) -> str | None:
+    """0.68.0: what to call this call's result when it is text from outside (a web page, a search, an MCP server's
+    answer), or None. The same test as session.after_outside_text (sessions.outside_text)."""
+    from . import sessions
+    from .precheck import check
+    try:
+        decision = check(action, policy, {})
+    except Exception:  # noqa: BLE001
+        return None
+    return sessions.outside_text(action, decision, policy)
+
+
+def provenance(home: Path) -> dict:
+    """Every untrusted source kept now (by session) and every flow recorded: for `verfy taint`."""
+    out: dict = {"sources": [], "flows": []}
+    d = _dir(home)
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("*.untrusted.json")):
+        try:
+            data = json.loads(f.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and time.time() - float(data.get("t", 0)) <= TTL:
+            for src in data.get("sources") or []:
+                out["sources"].append({"session": f.name.split(".")[0], "source": src, "prints": sum(1 for v in (data.get("fp") or {}).values()
+                                                                                                     if v == (data.get("sources") or []).index(src))})
+    try:
+        for line in (d / FLOWS).read_text("utf-8").splitlines()[-500:]:
+            try:
+                out["flows"].append(json.loads(line))
+            except ValueError:
+                continue
+    except OSError:
+        pass
     return out
 
 

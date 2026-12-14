@@ -61,6 +61,10 @@ def load_policy(source: str | os.PathLike | dict | None = None, *, workspace: st
         raise ValueError("session.include_network must be true or false")
     if (pol.get("session") or {}).get("after_instructions", "ask") not in ("off", "ask", "deny"):
         raise ValueError("session.after_instructions must be off, ask or deny")
+    if (pol.get("session") or {}).get("taint", "ask") not in ("off", "ask", "deny"):  # 0.68.0 (lineage.py)
+        raise ValueError("session.taint must be off, ask or deny")
+    if pol.get("journal", "on") not in ("on", "off"):  # 0.68.0 (journal.py)
+        raise ValueError("journal must be on or off")
     trusted_paths = (pol.get("session") or {}).get("trusted_paths", [])
     if not isinstance(trusted_paths, list) or not all(isinstance(p, str) and p.strip() for p in trusted_paths):
         raise ValueError("session.trusted_paths must be a list of paths or patterns (docs/**)")
@@ -256,6 +260,8 @@ def tighten(base: dict, project: Any) -> dict:
     out["session"]["after_outside_text"] = _stricter(out["session"].get("after_outside_text", "off"), part("session").get("after_outside_text"))
     if part("session").get("after_instructions") in ("ask", "deny"):  # a repository may make it stricter, never turn it off
         out["session"]["after_instructions"] = _stricter(out["session"].get("after_instructions", "ask"), part("session").get("after_instructions"))
+    if part("session").get("taint") in ("ask", "deny"):  # 0.68.0: the same, for text from outside
+        out["session"]["taint"] = _stricter(out["session"].get("taint", "ask"), part("session").get("taint"))
     mine, theirs = (out.get("models") if isinstance(out.get("models"), dict) else {}), part("models")
     if isinstance(theirs.get("providers"), list):  # a repository may narrow the providers, never add one
         have = mine.get("providers")
