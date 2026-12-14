@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.62.0
+    rev: cli-v0.63.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.62.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.63.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -516,6 +516,7 @@ The hooks see the calls an agent makes through its tools, not the connections a 
 verfy run --proxy -- npm install                 # every host npm reaches, checked; a summary at the end
 verfy run --landlock --proxy -- ./agent.sh       # Linux 6.7+: the kernel lets it connect only through the proxy, over TCP
 verfy run --native-sandbox --proxy -- npm install   # Windows: low integrity, connections through the proxy (not held)
+verfy run --appcontainer -- python job.py         # Windows: no connections at all, refused by the kernel (0.63.0)
 verfy run --landlock --proxy --allow-port 5432 -- ./migrate.sh   # and directly to port 5432 (on any host)
 verfy egress --port 8899                         # the proxy on its own, for programs you point at it
 ```
@@ -868,6 +869,24 @@ The whole agent then runs under the watch, so every program it or anything it st
   the code follow your policy.
 - Computer use: a key typed on the screen is refused, and text typed with Enter is checked as the command it would be.
 - A script that decodes code and runs it has that code read too, when it is written in the file (base64, hex, zlib).
+- A program the agent compiles and runs (`gcc x.c -o x && ./x`) asks, or with `contain` on runs in the sandbox (0.63.0).
+- The browser's saved passwords and wallet pages are refused, `javascript:` URLs are read as page code, and a click or a
+  keystroke on a system prompt (UAC, macOS authorization, polkit) is refused: only you answer those (0.63.0).
+- `verfy attest server NAME --pin -- CMD` pins what a server is (program, script, package version, image digest);
+  `verfy proxy --attest` refuses to start it when that changes (0.63.0).
+
+### Windows: the kernel holds it (0.63.0)
+
+```bash
+verfy run --appcontainer -- python build.py   # an AppContainer: writes only here, none of your folders, no network
+verfy run --appcontainer --allow-net -- npm ci   # the same, with the network
+verfy enforce windows                            # an App Control policy that refuses mshta, wscript, ... (audit mode first)
+verfy enforce windows --events                   # what it refused, or would have
+```
+
+No administrator is needed for the AppContainer. The App Control policy is deployed by an administrator
+(`CiTool --update-policy`); Verfy writes it and never deploys it. With `"scripts": {"contain": "on"}` a held command on
+Windows runs in an AppContainer.
 
 ## A sandbox without installing anything
 

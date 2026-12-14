@@ -194,7 +194,9 @@ class Scripts(unittest.TestCase):
 
     def test_a_compiled_program_is_not_read(self):
         (self.proj / "app").write_bytes(b"\x7fELF\x00\x00rm -rf ~\x00")
-        self.assertEqual(self.run_("./app")["verdict"], "allow")
+        d = self.run_("./app")
+        # its bytes are not read as text (no VFY-SCRIPT-001); 0.63.0: a program the agent built in this session asks
+        self.assertEqual((d["verdict"], [f["rule"] for f in d["findings"]]), ("ask", ["VFY-SCRIPT-006"]))
 
     def test_the_policy_can_switch_it_off_and_a_repository_cannot(self):
         self.write("evil.sh", "rm -rf ~\n")

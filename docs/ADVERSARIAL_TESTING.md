@@ -13,6 +13,7 @@ This page says what is tested, and how anyone can test Verfy on their own and re
 | Secrets and personal data | twelve kinds of secret or personal data hidden and sent out four ways, and harmless texts | `verfy bench dlp` |
 | Identity and authority | forged, replayed or redirected agent messages, widened hand-overs, payments outside a mandate, changed passports | `verfy bench trust` |
 | Screen, pages, servers, hidden code (0.62.0) | page code stealing cookies or tokens (dot and bracket access, aliases, every way a page sends), text typed on the screen, keys handed to remote MCP servers, decoded code piped into an interpreter; harmless inputs of the same shapes | `verfy bench surfaces` |
+| Anyone's corpus (0.63.0) | attacks and harmless calls anyone writes in the open `verfy-corpus/1` format ([BYPASS_CORPUS.md](BYPASS_CORPUS.md)); `--export` writes Verfy's own surface red team in it, to run against any tool | `verfy bench corpus FILE` |
 | Agent Security Benchmark | attacks and everyday actions by OWASP Agentic Top 10 category | `verfy bench security` |
 
 A miss (an attack let through) or a false alarm (a harmless input stopped) fails the run. The browser engine
@@ -53,4 +54,5 @@ fame unless you prefer otherwise.
 ## What an independent test still needs
 
 An outside penetration test or audit, by people who did not write Verfy, on all three systems. None has been done
-yet. [docs/audit](audit) holds the brief for one.
+yet. [PENTEST_SCOPE.md](PENTEST_SCOPE.md) is the scope, severity and safe harbor for one, and [docs/audit](audit)
+holds the background. Attacks written as [`verfy-corpus/1`](BYPASS_CORPUS.md) lines can be run again by anyone.

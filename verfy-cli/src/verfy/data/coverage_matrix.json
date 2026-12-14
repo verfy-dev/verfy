@@ -1498,6 +1498,124 @@
    }
   },
   {
+   "id": "appcontainer-windows",
+   "name": "`verfy run --appcontainer` on Windows",
+   "group": "runtime",
+   "how": "an AppContainer in a job object (0.63.0), no administrator",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "file": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "writes outside the project refused by the kernel, and reading the user's own folders (home, .ssh, other projects) too"
+    },
+    "network": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "every connection refused by Windows' filtering platform, to this computer as well; --allow-net opens all of it, not host by host"
+    },
+    "browser": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "mcp": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "process": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "everything it starts stays in the container and the job; under `verfy run --watch` each program is checked within about 50 ms"
+    },
+    "payment": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "delegation": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    }
+   }
+  },
+  {
+   "id": "app-control-windows",
+   "name": "`verfy enforce windows` (an App Control policy)",
+   "group": "runtime",
+   "how": "Windows code integrity, deployed by an administrator (0.63.0)",
+   "tested_in_ci": true,
+   "actions": {
+    "shell": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "file": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "network": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "browser": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "mcp": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "process": {
+     "level": "prevent",
+     "receipt": true,
+     "how": "the programs the policy denies (by the name in the program itself, or by folder) are refused by the kernel before they run, whoever starts them; audit mode only logs"
+    },
+    "payment": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "delegation": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "a2a": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    },
+    "memory": {
+     "level": "none",
+     "receipt": false,
+     "how": "not limited by this layer"
+    }
+   }
+  },
+  {
    "id": "sandbox-macos",
    "name": "`verfy run --native-sandbox` on macOS",
    "group": "runtime",

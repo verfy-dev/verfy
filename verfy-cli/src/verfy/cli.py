@@ -599,6 +599,14 @@ def cmd_proxy(args) -> int:
     pol = get_policy(args)
     key = get_key(args.key, create=True)
     name = args.name or Path(args.cmd[0]).name
+    if getattr(args, "attest", False):
+        # 0.63.0: refuse a server that is not what was pinned (verfy.attest.json), before it runs; sign what it is
+        from .cli063 import proxy_attest
+        sandbox = "contain" if getattr(args, "contain", False) else "watch" if getattr(args, "watch", False) else "none"
+        why = proxy_attest(name, None if args.url else list(args.cmd), args.url, key, sandbox, verfy_home())
+        if why:
+            print(f"verfy proxy: refused to start {name}: {why}", file=sys.stderr)
+            return 3
     if getattr(args, "watch", False) or getattr(args, "contain", False):
         # 0.61.0: the server under the watch too, so every program it starts while it runs is checked, not only its tools
         # 0.62.0 --contain: inside this system's sandbox as well, so its own writes and connections are held
@@ -1924,9 +1932,33 @@ def _srt_ready(args) -> bool:
         return "not installed" not in str(e) and "no sandbox runtime" not in str(e)
 
 
+def _run_appcontainer(args) -> int:
+    """``verfy run --appcontainer`` on Windows (0.63.0): the kernel holds its files and its network (appcontainer.py)."""
+    from . import appcontainer
+    if args.sandbox or args.landlock or getattr(args, "native_sandbox", False) or getattr(args, "proxy", False) or args.agent \
+            or getattr(args, "watch", False) or getattr(args, "container", None):
+        raise SystemExit("verfy run: --appcontainer goes alone (with --allow-write and --allow-net); "
+                         "to check what it starts too, put it inside `verfy run --watch -- verfy run --appcontainer -- ...`")
+    if args.print:
+        print(json.dumps({"appcontainer": appcontainer.name_for(Path.cwd().resolve()), "writable": [str(Path.cwd().resolve()), *args.allow_write],
+                          "readable": "the program's own folder and what Windows lets every container read (Windows, Program Files)",
+                          "network": "anywhere (--allow-net)" if args.allow_net else "none: Windows refuses every connection",
+                          "job": "everything it starts stays in the container and stops with it"}, indent=2))
+        return 0
+    try:
+        return appcontainer.run(args.cmd, Path.cwd(), verfy_home(), args.allow_write, network=args.allow_net)
+    except OSError as e:
+        print(f"verfy run: {e.strerror if isinstance(e, appcontainer.ContainerError) and e.strerror else e}", file=sys.stderr)
+        return 3
+
+
 def cmd_run(args) -> int:
     if not args.cmd:
         raise SystemExit("verfy run: put the command after `--`")
+    if getattr(args, "appcontainer", False):
+        return _run_appcontainer(args)
+    if getattr(args, "allow_net", False):
+        raise SystemExit("verfy run: --allow-net goes with --appcontainer")
     if getattr(args, "container", None):  # 0.56.0: a throwaway container (container.py)
         from . import container
         if args.sandbox or args.landlock or getattr(args, "native_sandbox", False) or getattr(args, "watch", False) or args.agent:
@@ -2908,6 +2940,8 @@ def build_parser() -> argparse.ArgumentParser:
     cli042.register(sub)
     from . import cli050
     cli050.register(sub)
+    from . import cli063
+    cli063.register(sub)
 
     p = sub.add_parser("update", help="install the newest version, or choose automatic updates")
     p.add_argument("--check", action="store_true", help="only report whether a newer version exists (exit 1 if it does)")
@@ -2954,6 +2988,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", help="a remote server's address (Streamable HTTP or the older SSE), instead of a command after `--`")
     p.add_argument("--watch", action="store_true", help="run the server under `verfy run --watch`: every program it starts is checked too")
     p.add_argument("--contain", action="store_true", help="run the server inside this system's sandbox: its writes kept to the project and its connections through Verfy's proxy (0.62.0)")
+    p.add_argument("--attest", action="store_true", help="refuse to start the server when what would run is not what `verfy attest server --pin` pinned, and sign what it is (0.63.0)")
     p.add_argument("--bearer-env", metavar="VAR", help="the environment variable that holds the remote server's bearer token")
     p.add_argument("--policy")
     p.add_argument("--workspace")
@@ -3256,6 +3291,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the operating system's own limits, without the sandbox runtime: on Linux --landlock; on Windows the command runs at low "
                         "integrity in a job object, may write only in this folder, its temporary folder and --allow-write paths, cannot read "
                         "the credential folders, and cannot change verfy.lock, the policy, .mcp.json, the agents' folders or git hooks")
+    p.add_argument("--appcontainer", action="store_true",
+                   help="Windows (0.63.0): run it in an AppContainer: the kernel lets it write only in this folder and --allow-write paths, "
+                        "read none of your own folders, and connect nowhere; no administrator needed")
+    p.add_argument("--allow-net", dest="allow_net", action="store_true", help="with --appcontainer: let it connect (the internetClient capability)")
     p.add_argument("--agent", action="store_true", help="the command is an agent with the Verfy hook (claude, codex, gemini or copilot): open Verfy's folder and what that agent needs to start")
     p.add_argument("--container", metavar="IMAGE", help="run it in a throwaway Docker or Podman container: no network, read-only root, no capabilities, this folder at /work the only place it writes")
     p.add_argument("--container-network", dest="container_network", choices=["none", "bridge"], default="none", help="with --container: none (default) or bridge")

@@ -9,8 +9,10 @@ Claude Code runs such a command inside this system's sandbox instead, with every
 * Linux: Landlock keeps its writes to the project and, from Linux 6.7, its connections to Verfy's proxy; the watch
   checks each program before it starts (seccomp);
 * macOS: Seatbelt keeps its writes to the project and its connections to the proxy, refused by the kernel otherwise;
-* Windows: low integrity in a job keeps its writes to the project; its connections go through the proxy, which the
-  system does not hold there; the watch stops a refused program within about 50 ms.
+* Windows (0.63.0): an AppContainer: the kernel keeps its writes to the project, lets it read none of the user's own
+  folders and refuses every connection it makes; the watch stops a refused program within about 50 ms. With
+  ``"contain_network": "proxy"`` it runs at low integrity instead, its connections through the proxy, which Windows
+  does not hold there (as in 0.62.0). An MCP server (``verfy proxy --contain``) runs that way, since it needs the network.
 
 Only a command whose every finding is one of those asks is held this way; anything blocked stays blocked and anything
 else still asks. A project's policy cannot turn it on (it would let through what a person was asked about). The
@@ -23,7 +25,8 @@ import shlex
 import sys
 from pathlib import Path
 
-CONTAINABLE = frozenset({"VFY-SCRIPT-002", "VFY-SCRIPT-003", "VFY-SCRIPT-004", "VFY-SH-005", "VFY-SH-021", "VFY-SH-024", "VFY-SH-038"})
+CONTAINABLE = frozenset({"VFY-SCRIPT-002", "VFY-SCRIPT-003", "VFY-SCRIPT-004", "VFY-SCRIPT-006", "VFY-SH-005", "VFY-SH-021", "VFY-SH-024",
+                         "VFY-SH-038", "VFY-SH-041"})
 MARK = "verfy-contain"
 
 
@@ -33,9 +36,20 @@ def self_command() -> list[str]:
     return [sys.executable, "-m", "verfy"]
 
 
-def command(cmd: list[str], pol_flag: list[str] | None = None) -> list[str]:
-    """``cmd`` held on this system, with every program it starts checked (see the module text)."""
+def appcontainer_ok(network: str = "auto") -> bool:
+    """Windows holds it in an AppContainer: no network, none of the user's own folders (0.63.0)."""
+    if sys.platform != "win32" or network == "proxy":
+        return False
+    from . import appcontainer
+    return appcontainer.available()
+
+
+def command(cmd: list[str], pol_flag: list[str] | None = None, network: str = "proxy") -> list[str]:
+    """``cmd`` held on this system, with every program it starts checked (see the module text). ``network``: proxy
+    (connections through Verfy's proxy) or auto/none (on Windows, none at all, in an AppContainer)."""
     me, pol_flag = self_command(), pol_flag or []
+    if appcontainer_ok(network):
+        return [*me, "run", "--watch", "--on-ask", "allow", *pol_flag, "--", *me, "run", "--appcontainer", "--", *cmd]
     if sys.platform.startswith("linux"):
         from . import landlock
         abi = landlock.abi()
@@ -58,7 +72,7 @@ def containable(decisions: list[dict], policy: dict) -> bool:
 SHELL_SYNTAX = set("|&;<>()$`*?{}[]!~\n\r\\")
 
 
-def shell_line(original: str, windows: bool | None = None) -> str | None:
+def shell_line(original: str, windows: bool | None = None, network: str = "auto") -> str | None:
     """The Bash tool's new command: the old one, held (a POSIX shell line, as Claude Code's Bash tool runs it), or None
     when it cannot be held here. On Windows the Bash tool's shell (Git Bash) cannot start at low integrity, so only a
     plain command (a program and its arguments, no shell syntax) is held, started directly; anything else still asks."""
@@ -74,5 +88,5 @@ def shell_line(original: str, windows: bool | None = None) -> str | None:
             return None
     else:
         inner = ["bash", "-c", original]
-    argv = [Path(a).as_posix() if len(a) > 2 and a[1] == ":" and a[2] in "\\/" else a for a in command(inner)]
+    argv = [Path(a).as_posix() if len(a) > 2 and a[1] == ":" and a[2] in "\\/" else a for a in command(inner, network=network)]
     return " ".join(shlex.quote(a) for a in argv)

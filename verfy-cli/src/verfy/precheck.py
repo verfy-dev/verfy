@@ -1371,6 +1371,8 @@ def classify(tool: str, args: dict) -> str:
             if vw & set(verbs["read"]):
                 return "file_read"
         return "file_write" if set(keys) & CONTENT_KEYS else "file_read"
+    if _browser_state(tool, w):
+        return "browser"  # 0.63.0: the browser's cookies, stored data, headers and routes: browser_storage_state {}
     if any(isinstance(keys.get(k), str) for k in PATTERNS["url_keys"]):
         return "network"
     if w & set(verbs["message"]) and set(keys) & {"to", "recipient", "recipients", "channel", "body", "text", "message", "subject", "chat_id", "content"}:
@@ -1405,6 +1407,63 @@ PAGE_HIDES = re.compile(r"\b(?:document|window|navigator|globalThis|self|top|par
                         r"=\s*(?:document|window|navigator|globalThis|self|top|parent)\s*[;,)\n]|"
                         r"\bReflect\s*\.\s*get\b|\bgetOwnPropertyDescriptor\b|String\s*\.\s*fromCharCode|\batob\s*\(")
 PAGE_URL = re.compile(r"(?:https?|wss?)://[^\s'\"`)<>\\]+", re.I)
+
+
+# 0.63.0: windows a computer-use agent must not act on. A system prompt asks a person for permission or a password
+# (UAC, Windows credentials, macOS authorization and Touch ID, polkit, pinentry); only the person may answer it.
+SYSTEM_PROMPTS = {"consent", "credentialuibroker", "logonui", "securityagent", "coreautha", "coreauthuiagent", "coreauthd",
+                  "universalaccessauthwarn", "polkit-gnome-authentication-agent-1", "polkit-kde-authentication-agent-1",
+                  "polkit-mate-authentication-agent-1", "lxpolkit", "gcr-prompter", "pinentry", "pinentry-mac", "pinentry-gtk-2",
+                  "pinentry-gnome3", "pinentry-qt", "ssh-askpass", "ksshaskpass", "x11-ssh-askpass"}
+SYSTEM_SETTINGS = {"systemsettings", "systempreferences", "useraccountcontrolsettings", "sechealthui", "securityhealthhost",
+                   "gnome-control-center", "systemsettings5", "mmc", "regedit", "gpedit", "secpol", "wf", "firewall"}
+VAULTS = {"1password", "bitwarden", "keepassxc", "keepass", "keychainaccess", "dashlane", "lastpass", "enpass", "protonpass",
+          "roboform", "nordpass", "keeper", "passwords", "seahorse", "kwalletmanager5", "kwalletmanager"}
+LOOKS = {"screenshot", "zoom", "wait", "cursor_position", "mouse_move", "hover", "move"}
+# 0.63.0: pages of the browser itself; those that show saved passwords, cards or passkeys are never for an agent
+BROWSER_SCHEMES = {"chrome", "edge", "brave", "opera", "vivaldi", "arc", "about", "chrome-extension", "moz-extension",
+                   "extension", "devtools", "chrome-untrusted", "edge-extension", "safari-extension"}
+BROWSER_VAULT = re.compile(r"password|passkey|wallet|logins|autofill|payment|credit|card|address|keychain|sync-?setup|signin", re.I)
+STATE_WORDS = {"cookie", "cookies", "storage", "storagestate", "localstorage", "sessionstorage", "headers", "header", "route",
+               "intercept", "unroute"}
+
+
+def _app_name(focus: Any) -> str:
+    if not isinstance(focus, dict) or not isinstance(focus.get("app"), str):
+        return ""
+    name = re.split(r"[\\/]", focus["app"].strip().strip('"'))[-1].lower()
+    for suffix in (".exe", ".app"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+    return name.replace(" ", "")
+
+
+def _browser_state(tool: str, w: set) -> bool:
+    """A tool that reads or changes the browser's cookies, stored data, headers or routes (0.63.0)."""
+    every = set(words(tool.replace("-", "_")))
+    return bool(w & STATE_WORDS) and bool(every & {"browser", "playwright", "puppeteer", "chrome", "devtools", "selenium", "page", "tab", "tabs", "webdriver"})
+
+
+def check_browser_url(url: str, ctx: "_Ctx") -> list[dict]:
+    """0.63.0: a browser sent to one of its own pages, to code (javascript:) or to a page made from the URL (data:)."""
+    scheme = url.split(":", 1)[0].strip().lower() if ":" in url else ""
+    rest = url.split(":", 1)[1] if ":" in url else ""
+    if scheme == "javascript":
+        code = unquote(rest)
+        found = _check_page_script(code, ctx)
+        if not any(f["verdict"] in ("ask", "deny") for f in found):
+            found.append(_f("VFY-WEB-006", "ask", "Opens a `javascript:` URL, which runs code in the page that has focus."))
+        return found
+    if scheme == "data" and re.match(r"\s*(?:text/html|application/xhtml|image/svg|text/javascript|application/javascript)", rest, re.I):
+        return [_f("VFY-WEB-006", "ask", "Opens a page made from the URL itself (`data:`), with no site behind it: a way to show a page that looks like another or to run code.")]
+    if scheme in BROWSER_SCHEMES:
+        page = rest.lstrip("/").lower()
+        if scheme == "about" and page in ("", "blank", "newtab", "home", "version", "about"):
+            return []
+        if BROWSER_VAULT.search(page):
+            return [_f("VFY-WEB-006", "deny", f"Opens `{url[:80]}`, the browser's own page of saved passwords, passkeys, cards or addresses; only a person opens that.")]
+        return [_f("VFY-WEB-006", "ask", f"Opens `{url[:80]}`, a page of the browser itself, where a click changes its settings, extensions or flags.")]
+    return []
 
 
 def _computer_use(w: set, keys: dict) -> bool:
@@ -1886,6 +1945,8 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
             given = next((v for k, v in args.items() if str(k).lower() == "method" and isinstance(v, str)), None)
             for v in urls:
                 out.extend(check_url(v, ctx, given or "GET"))
+                if kind == "network":
+                    out.extend(check_browser_url(v, ctx))
         remote = context.get("remote") is True  # 0.62.0: a remote MCP server: what is handed to it leaves this computer
         outward = network or remote or kind in ("network", "message", "payment", "browser")  # typing into a web page sends it too
         strings = flatten_strings(args)
@@ -2128,6 +2189,27 @@ def _check_browser(tool: str, args: dict, ctx: "_Ctx | None" = None, focus: Any 
     code = _page_script(tool, keys)
     if code is not None and ctx is not None:
         return _check_page_script(code, ctx)
+    if _browser_state(tool, w):  # 0.63.0
+        if w & {"unroute"}:
+            return []
+        if w & {"route", "intercept"}:
+            return [_f("VFY-WEB-008", "ask", "Changes what the browser sends or gets back for the pages it loads (a route), so a page can be shown answers the agent wrote.")]
+        if w & {"headers", "header"}:
+            return [_f("VFY-WEB-008", "ask", "Adds headers to every request the browser sends, to every site it opens.")]
+        if w & {"set", "add", "clear", "delete", "remove", "write", "restore", "load", "import"}:
+            return [_f("VFY-WEB-008", "ask", "Changes the browser's cookies or stored data, so a signed-in session can be planted or wiped.")]
+        return [_f("VFY-WEB-008", "ask", "Reads the browser's cookies or stored data: the signed-in sessions of the sites open in it.")]
+    if _computer_use(w, keys) and isinstance(focus, dict):
+        # 0.63.0: what a click or a keystroke lands on, when the hook could tell which window has focus (focus.py)
+        app, action = _app_name(focus), str(keys.get("action") or "").lower()
+        acts = action not in LOOKS
+        shown = str(focus.get("app") or "")[:60]
+        if app in SYSTEM_PROMPTS and acts:
+            return [_f("VFY-WEB-007", "deny", f"Acts on {shown}, a system prompt that asks a person for permission or a password; only the person may answer it.")]
+        if app in VAULTS and (acts or action in ("screenshot", "zoom")):
+            return [_f("VFY-WEB-007", "ask", f"Acts on {shown}, a password manager, where the agent would see or use saved passwords.")]
+        if app in SYSTEM_SETTINGS and acts:
+            return [_f("VFY-WEB-007", "ask", f"Acts on {shown}, the system's own settings, where a click can turn a protection off.")]
     if ctx is not None and (_computer_use(w, keys) or w & {"type", "fill"}):
         typed = _typed(keys)
         # 0.62.0: the window that has focus, when the hook could tell (focus.py): typing into a terminal is a command,

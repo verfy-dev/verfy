@@ -554,7 +554,8 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         # when the person's own policy says so (contain.py)
         from . import contain
         tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-        line = contain.shell_line(tool_input["command"]) if isinstance(tool_input.get("command"), str) and             contain.containable([d for _, d in checked], policy) else None
+        scripts_pol = policy.get("scripts") if isinstance(policy.get("scripts"), dict) else {}
+        line = contain.shell_line(tool_input["command"], network=str(scripts_pol.get("contain_network", "auto"))) if isinstance(tool_input.get("command"), str) and             contain.containable([d for _, d in checked], policy) else None
         if line:
             held = {**tool_input, "command": line}
             verdict = "allow"
