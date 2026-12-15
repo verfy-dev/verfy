@@ -128,8 +128,10 @@ class UpdateCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("newest version", out)
         ran = []
+        import subprocess
+        verified = subprocess.CompletedProcess(["verfy", "self-verify"], 0, "ok", "")  # 0.73.0: the new copy checks itself
         with mock.patch.object(update, "method", return_value="pip"), mock.patch.object(update, "latest", return_value="9.0.0"), \
-                mock.patch.object(update, "run", lambda how: ran.append(how) or 0):
+                mock.patch.object(update, "run", lambda how: ran.append(how) or 0), mock.patch("verfy.cli.subprocess.run", return_value=verified):
             code, out, _ = run_cli(home, "update", "--check")
             self.assertEqual((code, ran), (1, []))
             code, out, _ = run_cli(home, "update")

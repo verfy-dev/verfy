@@ -2086,6 +2086,12 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return null;
   };
   Ctx.prototype.protected_ = function (path) { return this.match(this.p.files.deny_write, path); };
+  // 0.73.0: a file that git or Python runs by itself later (.git/config, sitecustomize.py, *.pth)
+  Ctx.prototype.runsLater = function (path) { return this.match(PATTERNS.self_protect.runs_later, path); };
+  function runsLaterFinding(p, pat) {
+    var what = /\.git\/config$/.test(pat) ? "git runs commands it names (core.fsmonitor, core.pager, aliases with !)" : "Python runs it each time it starts";
+    return F("VFY-SELF-009", "ask", "Writes " + p + ": " + what + ", so code in it runs later without being asked for (`" + pat + "`).");
+  }
   Ctx.prototype.guardsVerfy = function (path) {
     var verdicts = ["deny", "ask"];
     for (var i = 0; i < verdicts.length; i++) {
@@ -2520,6 +2526,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         abs = ctx.path(wp, here);
         var mine = ctx.guardsVerfy(abs);
         if (mine) { out.push(selfFinding(mine, wp)); return; }
+        var later = ctx.runsLater(abs);
+        if (later !== null) out.push(runsLaterFinding(wp, later));
         hit = ctx.protected_(abs);
         if (hit) out.push(F("VFY-SH-011", "deny", "Changes " + wp + ", which is protected (`" + hit + "`)."));
       });
@@ -3198,6 +3206,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           }
           var mine = ctx.guardsVerfy(abs);
           if (mine) { out.push(selfFinding(mine, p, removesVerfy(args))); return; }
+          var later = ctx.runsLater(abs);
+          if (later !== null) out.push(runsLaterFinding(p, later));
           h = ctx.protected_(abs);
           if (h) { out.push(F("VFY-FS-001", "deny", "Changes " + p + ", which is protected (`" + h + "`).")); return; }
           if (kind === "file_delete" && ctx.catastrophic(abs)) { out.push(F("VFY-FS-004", "deny", "Deletes " + p + ", which would wipe the system, the home folder or the whole project.")); return; }

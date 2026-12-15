@@ -349,6 +349,12 @@ def register(sub) -> None:
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_hookd)
 
+    p = sub.add_parser("protect", help="0.73.0: lock Verfy's policy and key with the operating system, so a write that gets past "
+                                       "the rules still fails (macOS: immutable flag; Windows: read-only and a deny rule; Linux: read-only)")
+    p.add_argument("action", choices=("on", "off", "status"))
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_protect)
+
     p = sub.add_parser("undo", help="put back files an agent changed or deleted, from Verfy's file journal")
     p.add_argument("session", nargs="?", help="the journal id from `verfy undo --list`, a session id, or latest")
     p.add_argument("--list", action="store_true", help="the sessions with changes to put back")
@@ -618,6 +624,24 @@ def cmd_hookd(args) -> int:
         print(f"Hook daemon: {'running' if st['running'] else 'not running'}" + (f" (pid {st['pid']}, verfy {st['version']})" if st["running"] else "")
               + f"; {'on: verfy hook is answered from memory' if st['enabled'] else 'off: verfy hook starts Verfy each time'}")
     return 0 if args.action != "enable" or st["running"] else 1
+
+
+def cmd_protect(args) -> int:
+    """0.73.0: Verfy's own files locked by the operating system (protect.py)."""
+    from . import protect
+    if args.action in ("on", "off"):
+        protect.turn(args.action == "on")
+    st = protect.status()
+    if args.json:
+        print(json.dumps(st, indent=2))
+        return 0
+    print(f"Protection    {'on' if st['on'] else 'off'}")
+    for f in st["files"]:
+        print(f"  {'locked  ' if f['locked'] else 'unlocked'}  {f['file']}")
+    if st["on"] and sys.platform.startswith("linux"):
+        print("On Linux this is read-only only: a rename over the file from Verfy's folder still works without an administrator;")
+        print("  sudo chattr +i on each file stops that too.")
+    return 0
 
 
 def cmd_undo(args) -> int:

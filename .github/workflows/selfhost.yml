@@ -19,6 +19,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Wait until PyPI serves the version the Dockerfile names
+        # the self-host PR is opened right after a release, before every PyPI mirror has the new version
+        run: |
+          v=$(sed -n 's/^ARG VERFY_VERSION=//p' Dockerfile)
+          for i in $(seq 1 40); do
+            if pip download --no-deps --disable-pip-version-check -q -d /tmp/v "verfy==$v" 2>/dev/null; then echo "PyPI has verfy $v"; exit 0; fi
+            sleep 15
+          done
+          echo "PyPI still does not serve verfy $v"; exit 1
       - name: Start the Guardian and the collector
         run: docker compose up -d --build --wait
       - name: A dangerous command is denied, a harmless one allowed

@@ -539,6 +539,9 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     checked = [(action, check(action, policy, context)) for action in actions]
     # what a command starts: the scripts it runs, read before they run (scripts.py)
     checked = scripts.apply(home, session, checked, policy, cwd)
+    # 0.73.0: the paths as this computer resolves them: wildcards expanded, symbolic links followed (realpaths.py)
+    from . import realpaths
+    checked = realpaths.apply(checked, policy, cwd)
     if home is not None:
         # what no rule names: escalation in a session that already tried something blocked, and programs or hosts this
         # machine has never seen (adaptive.py)

@@ -329,6 +329,19 @@ def cmd_update(args) -> int:
         print(f"verfy update: the update did not finish (exit {code}); verfy {__version__} is still installed.", file=sys.stderr)
         return 3
     print(f"Updated to verfy {latest}. Open a new terminal to use it.")
+    # 0.73.0: the copy just installed checks itself against what verfy-dev/verfy published (PyPI wheel, provenance
+    # attestation), so an update that came from somewhere else is noticed now, not later by hand
+    me = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "verfy"]
+    try:
+        check = subprocess.run([*me, "self-verify"], capture_output=True, text=True, timeout=180)  # noqa: S603 - this Verfy
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"verfy update: could not run `verfy self-verify` on the new copy ({e}); run it yourself.", file=sys.stderr)
+        return 4
+    if check.returncode != 0:
+        print("verfy update: WARNING: the new copy does not check out against what verfy-dev/verfy published:", file=sys.stderr)
+        print((check.stdout + check.stderr).strip()[-1500:], file=sys.stderr)
+        return 4
+    print("Checked: `verfy self-verify` matches what verfy-dev/verfy published.")
     return 0
 
 
@@ -2942,7 +2955,7 @@ def cmd_demo(args) -> int:
     gateway = [py, "-m", "verfy", "proxy", "--name", "demo", "--", py, "-m", "verfy.demo_server", "--poisoned"]
     # escalation would block everything after the first attacks; off here, so each call shows its own rule
     pol = {"agent": "demo-agent", "workspace": str(project), "on_ask": "deny", "adaptive": {"escalate": "off", "novelty": "off"}}
-    (home / "policy.json").write_text(json.dumps(pol), "utf-8")
+    atomic_write(home / "policy.json", json.dumps(pol))
     calls = [
         ("run_command", {"command": "pytest -q"}),
         ("run_command", {"command": "rm -rf ~"}),

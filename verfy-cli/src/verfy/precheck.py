@@ -801,6 +801,10 @@ class _Ctx:
                 return verdict, hit
         return None
 
+    def runs_later(self, path: str) -> str | None:
+        """0.73.0: a file that git or Python runs by itself later (.git/config, sitecustomize.py, *.pth)."""
+        return self.match(PATTERNS["self_protect"]["runs_later"], path)
+
     def verfy_secret(self, path: str) -> bool:
         """``path`` is Verfy's folder in the home folder, or the signing key or device token in it."""
         return path == self.vdir or any(path == self.vdir + "/" + f for f in SECRET["files"])
@@ -865,6 +869,12 @@ def _self_finding(hit: tuple[str, str], p: str, removes: bool = False) -> dict:
     if removes:
         return _f("VFY-SELF-002", "deny", f"Takes Verfy out of the MCP config {p}, so a server would no longer go through the gateway. Make this change yourself if you meant it.")
     return _f("VFY-SELF-002", "ask", f"Changes the MCP config {p}, which could take a server out from behind the Verfy gateway.")
+
+
+def _runs_later_finding(p: str, pat: str) -> dict:
+    what = "git runs commands it names (core.fsmonitor, core.pager, aliases with !)" if pat.endswith(".git/config") else \
+        "Python runs it each time it starts"
+    return _f("VFY-SELF-009", "ask", f"Writes {p}: {what}, so code in it runs later without being asked for (`{pat}`).")
 
 
 def _removes_verfy(args: dict) -> bool:
@@ -1338,6 +1348,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             if own:
                 out.append(_self_finding(own, p))
                 continue
+            later = ctx.runs_later(abs_)
+            if later:
+                out.append(_runs_later_finding(p, later))
             hit = ctx.protected(abs_)
             if hit:
                 out.append(_f("VFY-SH-011", "deny", f"Changes {p}, which is protected (`{hit}`)."))
@@ -1999,6 +2012,9 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                 if own:
                     out.append(_self_finding(own, p, _removes_verfy(args)))
                     continue
+                later = ctx.runs_later(abs_)
+                if later:
+                    out.append(_runs_later_finding(p, later))
                 hit = ctx.protected(abs_)
                 if hit:
                     out.append(_f("VFY-FS-001", "deny", f"Changes {p}, which is protected (`{hit}`)."))
