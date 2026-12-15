@@ -341,12 +341,12 @@ def _info(kind: str, module: str | None) -> str:
         if kind == "tpm":
             out = _run([_tool("tpm2_getcap"), "properties-fixed"], timeout=20).stdout.decode("utf-8", "replace")
             vals = {}
-            for name in ("TPM2_PT_MANUFACTURER", "TPM2_PT_FIRMWARE_VERSION_1", "TPM2_PT_REVISION"):
+            for name, label in (("TPM2_PT_MANUFACTURER", "manufacturer"), ("TPM2_PT_FIRMWARE_VERSION_1", "firmware"), ("TPM2_PT_REVISION", "revision")):
                 i = out.find(name)
                 if i >= 0:
                     seg = out[i:i + 200]
                     m = __import__("re").search(r"(?:value|raw):\s*(\S+)", seg)
-                    vals[name.rsplit("_", 1)[-1].lower()] = m.group(1).strip('"') if m else "?"
+                    vals[label] = m.group(1).strip('"') if m else "?"
             return ", ".join(f"{k} {v}" for k, v in vals.items())
         out = _run([_tool("pkcs11-tool"), "--module", str(module), "-L"], timeout=20).stdout.decode("utf-8", "replace")
         keep = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("token label", "token manufacturer", "token model"))]
