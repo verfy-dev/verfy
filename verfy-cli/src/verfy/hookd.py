@@ -152,7 +152,9 @@ class Daemon:
             self.sock.bind(("127.0.0.1", 0))
             self.addr = str(self.sock.getsockname()[1])
         self.sock.listen(32)
-        self.sock.settimeout(30)
+        # accept() wakes each second to see whether to stop: on Linux closing a listening socket from another thread does
+        # not wake a blocked accept()
+        self.sock.settimeout(1.0)
 
     def write_state(self) -> None:
         from .fileio import atomic_write
@@ -169,7 +171,10 @@ class Daemon:
                 try:
                     conn, _ = self.sock.accept()
                 except socket.timeout:
-                    if time.time() - self.last > IDLE or _package_stamp() != self.stamp:
+                    checks = getattr(self, "_checks", 0) + 1
+                    self._checks = checks
+                    # the idle time each second, the package's files (an update) every 30 seconds
+                    if time.time() - self.last > IDLE or (checks % 30 == 0 and _package_stamp() != self.stamp):
                         break
                     continue
                 except OSError:
