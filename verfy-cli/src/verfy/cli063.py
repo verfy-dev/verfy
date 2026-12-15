@@ -281,6 +281,15 @@ def register(sub) -> None:
     x.add_argument("--token", help="PKCS #11: the token's label, when more than one is plugged in")
     x.add_argument("--existing", action="store_true", help="PKCS #11: use the key already at --id instead of making one")
     x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("test", help="0.71.0: check that a TPM or a YubiKey works with Verfy, without touching the key Verfy uses; "
+                                    "a report to keep or share")
+    g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("--tpm", action="store_true")
+    g.add_argument("--pkcs11", metavar="MODULE")
+    x.add_argument("--id", help="PKCS #11: the id of a P-256 key already on the token (the test never makes one)")
+    x.add_argument("--token")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(fn=cmd_hwkey)
     x = hw.add_parser("status", help="the hardware key Verfy uses, and the checkpoints signed with it")
     x.set_defaults(fn=cmd_hwkey)
     x = hw.add_parser("sign", help="sign the ledger's head now (one signature covers every receipt up to it)")
@@ -375,6 +384,17 @@ def cmd_hwkey(args) -> int:
             print(f"Its public key: {Path(home, 'hwkey', 'key.pem')}  (give it to whoever checks your checkpoints)")
             print("Sign the ledger's head: verfy hwkey sign [--rekor]")
             return 0
+        if args.action == "test":
+            rep = hwkey.selftest("tpm" if args.tpm else "pkcs11", args.pkcs11, args.id, args.token)
+            if args.json:
+                print(json.dumps(rep, indent=2))
+            else:
+                print(f"Hardware      {rep['kind']}  {rep['device'] or '?'}  ({rep['system']}, verfy {rep['verfy']})")
+                for st in rep["steps"]:
+                    print(f"  {'ok  ' if st['ok'] else 'FAIL'}  {st['step']}" + (f"  ({st['detail']})" if st["detail"] else ""))
+                print("Works with Verfy." if rep["ok"] else "Does NOT work with Verfy yet.",
+                      "Share the report (--json) at https://github.com/verfy-dev/verfy/issues so this device is listed as tested.")
+            return 0 if rep["ok"] else 1
         if args.action == "status":
             key = hwkey.load_key(home)
             if key is None:

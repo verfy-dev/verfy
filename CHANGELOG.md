@@ -2,6 +2,16 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.71.0 (2026-12-15)
+
+The parts of the last review that code can close: Rekor's public log checked, a self-test anyone can run on a real TPM
+or YubiKey, and taint tracking that follows a URL retyped differently.
+
+- **Rekor's public log, checked.** A test checkpoint was written to rekor.sigstore.dev (the production log, entry 4415527687) and checked the way `verfy hwkey verify` checks one: Rekor's signed entry timestamp, the RFC 6962 inclusion proof, and the tree root in the log's signed checkpoint, with its key pinned in Verfy. The entry is a test fixture, and CI fetches it from the public log again on every pull request, so a change in how Rekor answers is noticed before a release.
+- **`verfy hwkey test`: check your own TPM or YubiKey.** `verfy hwkey test --tpm`, or `--pkcs11 MODULE --id ID` for a YubiKey, smart card or HSM, runs on real hardware without touching the key Verfy uses: on a TPM it makes a new key in a temporary folder; on a token it only uses a key already there, never makes one, so a YubiKey slot is not overwritten. It signs checkpoints in the hardware, checks them with no hardware, shows that a changed ledger and another key are caught, and times a signature. `--json` gives a report (`verfy.hw-selftest/1`); a device is listed in [docs/HARDWARE_TESTED.md](docs/HARDWARE_TESTED.md) only from such a report. CI runs it on swtpm and SoftHSM2 on every pull request. No physical TPM or YubiKey is listed yet.
+- **A URL retyped differently is still the same URL.** Text from outside is now followed by one spelling of each address: no scheme, the host without `www.` or a default port, `%`-escapes decoded, `//` and `/./` folded, no trailing slash, the query's parameters in order. An address written without its scheme (`wget evil.example/install.sh`) counts too. So `https://Evil.example/install.sh` on a page and `curl http://www.evil.example//install.sh/` in a command are joined (VFY-FLOW-002), while another path on the same host is not.
+- **Still not built:** following what a text means rather than its words (that needs a model to judge, which Verfy does not use to decide), Apple's Secure Enclave, Windows' own TPM provider, remote attestation, and an outside penetration test.
+
 ## 0.70.0 (2026-12-15)
 
 Signing keys held in hardware, the ledger's head written to a public log nobody here controls, zsh's ways to run code
