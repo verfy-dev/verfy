@@ -6,10 +6,11 @@ four messages:
 
 1. ``verfy hwkey attest``, on the computer: the TPM's endorsement key (EK) and its certificate, which the TPM's maker
    signed when it was made; a new attestation key (AK) made under the EK; and the TPM's signed statement, made with
-   the AK, that the signing key is one of its own (TPM2_Certify, with the verifier's nonce when given).
+   the AK, that the signing key is one of its own (TPM2_Certify). Freshness comes from step 2's challenge, which holds
+   a new random secret each time: an old bundle replayed without the TPM cannot answer it.
 2. ``verfy hwkey attest-check BUNDLE --ca MAKER_CA``, by the verifier: the EK certificate leads to the maker's CA
    (``openssl verify``) and holds the same key as the EK; the AK is a restricted signing key that cannot leave the TPM;
-   the Certify statement is a genuine TPM structure signed by the AK, names the signing key and the nonce; the signing
+   the Certify statement is a genuine TPM structure signed by the AK and names the signing key; the signing
    key was made in the TPM (fixedTPM, fixedParent, sensitiveDataOrigin). Then a challenge only the TPM holding that EK
    can open, for that AK (TPM2_MakeCredential, done with no TPM by ``tpm2_makecredential -T none``).
 3. ``verfy hwkey attest-answer CHALLENGE``, on the computer: the TPM opens it (TPM2_ActivateCredential).
@@ -154,7 +155,7 @@ def _ek_session(work: Path) -> str:
     return f"session:{s}"
 
 
-def attest(home: Path, nonce: bytes = b"") -> dict:
+def attest(home: Path) -> dict:
     key = hwkey.load_key(home)
     if key is None or key.get("kind") != "tpm":
         raise AttestError("no TPM key: verfy hwkey init --tpm")
@@ -176,8 +177,8 @@ def attest(home: Path, nonce: bytes = b"") -> dict:
                     "-s", "ecdsa", "-u", str(d / "ak.pub"), "-n", str(d / "ak.name"), "-r", str(d / "ak.priv")])
         key_ctx = hwkey._tpm_load(work, tpm_dir)
         hwkey._tpm([hwkey._tool("tpm2_certify"), "-c", str(key_ctx), "-C", str(d / "ak.ctx"), "-g", "sha256",
-                    "-q", nonce.hex() or "00", "-o", str(work / "attest"), "-s", str(work / "sig"), "-f", "plain"])
-        bundle = {"format": FORMAT, "nonce": nonce.hex() or "00", "jwk": key["jwk"], "thumbprint": key["thumbprint"],
+                    "-o", str(work / "attest"), "-s", str(work / "sig"), "-f", "plain"])
+        bundle = {"format": FORMAT, "nonce": "", "jwk": key["jwk"], "thumbprint": key["thumbprint"],
                   "ek_cert": base64.b64encode(ek_cert).decode("ascii") if ek_cert else None,
                   "ek_pub": base64.b64encode((d / "ek.pub").read_bytes()).decode("ascii"),
                   "ak_pub": base64.b64encode((d / "ak.pub").read_bytes()).decode("ascii"),

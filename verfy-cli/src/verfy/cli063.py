@@ -292,7 +292,6 @@ def register(sub) -> None:
     x.set_defaults(fn=cmd_hwkey)
     x = hw.add_parser("attest", help="0.72.0: show someone else the TPM key is in a real TPM: the EK certificate, a new AK and "
                                       "the TPM's signed statement about the key, in one file for the verifier")
-    x.add_argument("--nonce", default="", help="the verifier's nonce, in hex")
     x.add_argument("-o", "--out", required=True)
     x.set_defaults(fn=cmd_hwkey)
     x = hw.add_parser("attest-check", help="the verifier's side: check an attestation and write a challenge; with --answer, "
@@ -543,7 +542,7 @@ def _hwkey_attest(args, home: Path) -> int:
     from . import tpmattest
     try:
         if args.action == "attest":
-            bundle = tpmattest.attest(home, bytes.fromhex(args.nonce) if args.nonce else b"")
+            bundle = tpmattest.attest(home)
             Path(args.out).write_text(json.dumps(bundle, indent=2), "utf-8")
             print(f"Attestation written to {args.out}" + ("" if bundle["ek_cert"] else " (this TPM has no EK certificate in its memory: "
                                                                                        "a verifier cannot tell who made it)"))

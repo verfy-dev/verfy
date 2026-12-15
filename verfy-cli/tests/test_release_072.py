@@ -383,7 +383,7 @@ class TpmAttestationOnSwtpm(unittest.TestCase):
             ca = os.environ["VERFY_TEST_EK_CA"]
             self.assertEqual(run_cli(["hwkey", "init", "--tpm"], env)[0], 0)
             b, ch, ans = home / "bundle.json", home / "ch.json", home / "ans.json"
-            code, out, err = run_cli(["hwkey", "attest", "--nonce", "a1b2c3", "-o", str(b)], env)
+            code, out, err = run_cli(["hwkey", "attest", "-o", str(b)], env)
             self.assertEqual(code, 0, err + out)
             self.assertIsNotNone(json.loads(b.read_text())["ek_cert"])
             code, out, err = run_cli(["hwkey", "attest-check", str(b), "--ca", ca, "--challenge", str(ch)], env)
