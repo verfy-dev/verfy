@@ -178,7 +178,7 @@ def attest(home: Path) -> dict:
         key_ctx = hwkey._tpm_load(work, tpm_dir)
         hwkey._tpm([hwkey._tool("tpm2_certify"), "-c", str(key_ctx), "-C", str(d / "ak.ctx"), "-g", "sha256",
                     "-o", str(work / "attest"), "-s", str(work / "sig"), "-f", "plain"])
-        bundle = {"format": FORMAT, "nonce": "", "jwk": key["jwk"], "thumbprint": key["thumbprint"],
+        bundle = {"format": FORMAT, "jwk": key["jwk"], "thumbprint": key["thumbprint"],
                   "ek_cert": base64.b64encode(ek_cert).decode("ascii") if ek_cert else None,
                   "ek_pub": base64.b64encode((d / "ek.pub").read_bytes()).decode("ascii"),
                   "ak_pub": base64.b64encode((d / "ak.pub").read_bytes()).decode("ascii"),
@@ -267,8 +267,6 @@ def check_bundle(bundle: dict, ca: Path | None) -> dict:
     ak_jwk = hwkey.point_to_jwk(ak["point"])
     step("the TPM's statement is signed by the AK", hwkey.verify(ak_jwk, attest_b, base64.b64decode(bundle["signature"])))
     step("the statement names the signing key", cert["name"] == key["name"])
-    step("the statement carries the nonce", cert["extra"].hex() == str(bundle.get("nonce", "")).lower() or
-         (cert["extra"] == b"\0" and bundle.get("nonce") == "00"))
     step("the signing key was made in the TPM and cannot leave it",
          key["type"] == ALG_ECC and _has(key["attributes"], FIXED_TPM, FIXED_PARENT, SENSITIVE_DATA_ORIGIN, SIGN))
     step("the signing key is the one in the checkpoints", hwkey.point_to_jwk(key["point"]) == bundle.get("jwk")

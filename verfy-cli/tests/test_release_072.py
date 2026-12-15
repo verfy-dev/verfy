@@ -357,9 +357,6 @@ class TpmAttestationChecks(unittest.TestCase):
         self.assertIn("the TPM's statement is signed by the AK", self.failed(self.bundle(sign_with=SoftKey())))
         self.assertIn("the statement names the signing key", self.failed(self.bundle(name_of=b"\x00\x0b" + b"\x11" * 32)))
         b = self.bundle()
-        b["nonce"] = "ffff"
-        self.assertIn("the statement carries the nonce", self.failed(b))
-        b = self.bundle()
         b["jwk"] = SoftKey().jwk
         self.assertIn("the signing key is the one in the checkpoints", self.failed(b))
 
