@@ -140,9 +140,9 @@ def _tool(name: str) -> str:
     return path
 
 
-def _run(argv: list[str], timeout: float = 60) -> subprocess.CompletedProcess:
+def _run(argv: list[str], timeout: float = 60, input: bytes | None = None) -> subprocess.CompletedProcess:  # noqa: A002
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=timeout)  # noqa: S603 - fixed tools, no shell
+        r = subprocess.run(argv, capture_output=True, timeout=timeout, input=input)  # noqa: S603 - fixed tools, no shell
     except (OSError, subprocess.TimeoutExpired) as e:
         raise HwKeyError(f"{Path(argv[0]).name} did not run: {e}") from e
     if r.returncode != 0:

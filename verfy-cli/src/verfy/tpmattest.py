@@ -200,10 +200,12 @@ def answer(home: Path, challenge: dict) -> dict:
             session = _ek_session(work)
             hwkey._run([hwkey._tool("tpm2_activatecredential"), "-c", str(d / "ak.ctx"), "-C", str(d / "ek.ctx"),
                         "-i", str(work / "cred"), "-o", str(work / "secret"), "-P", session])
-            secret = (work / "secret").read_bytes()
+            proof = hashlib.sha256((work / "secret").read_bytes()).hexdigest()
+            (work / "secret").unlink()
         finally:
             hwkey._tpm_flush()
-    return {"format": FORMAT + "#answer", "secret": base64.b64encode(secret).decode("ascii")}
+    # the secret's hash proves the TPM opened it as well as the secret would, and keeps the secret itself off the disk
+    return {"format": FORMAT + "#answer", "sha256": proof}
 
 
 # ---------------------------------------------------------------- the verifier's side
@@ -285,10 +287,10 @@ def challenge(bundle: dict) -> tuple[dict, bytes]:
     with tempfile.TemporaryDirectory() as t:
         work = Path(t)
         (work / "ek.pub").write_bytes(base64.b64decode(bundle["ek_pub"]))
-        (work / "secret").write_bytes(secret)
         try:
-            hwkey._run([hwkey._tool("tpm2_makecredential"), "-T", "none", "-e", str(work / "ek.pub"), "-s", str(work / "secret"),
-                        "-n", ak["name"].hex(), "-o", str(work / "cred")])
+            # the secret goes in on stdin: it is never written to a file on the verifier's side
+            hwkey._run([hwkey._tool("tpm2_makecredential"), "-T", "none", "-e", str(work / "ek.pub"), "-s", "-",
+                        "-n", ak["name"].hex(), "-o", str(work / "cred")], input=secret)
         except hwkey.HwKeyError as e:
             raise AttestError(str(e)) from None
         cred = (work / "cred").read_bytes()
@@ -302,8 +304,7 @@ def keep_secret(path: Path, secret: bytes) -> None:
 
 def check_answer(answer_doc: dict, secret_file: Path) -> bool:
     want = json.loads(secret_file.read_text("utf-8"))["sha256"]
-    try:
-        got = hashlib.sha256(base64.b64decode(answer_doc["secret"])).hexdigest()
-    except (KeyError, ValueError, TypeError):
+    got = answer_doc.get("sha256") if isinstance(answer_doc, dict) else None
+    if not isinstance(got, str):
         return False
-    return secrets.compare_digest(got, want)
+    return secrets.compare_digest(got.lower(), want)

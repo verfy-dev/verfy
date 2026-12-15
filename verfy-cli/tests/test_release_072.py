@@ -365,8 +365,8 @@ class TpmAttestationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.secret"
             tpmattest.keep_secret(f, b"s" * 32)
-            self.assertTrue(tpmattest.check_answer({"secret": base64.b64encode(b"s" * 32).decode()}, f))
-            self.assertFalse(tpmattest.check_answer({"secret": base64.b64encode(b"t" * 32).decode()}, f))
+            self.assertTrue(tpmattest.check_answer({"sha256": hashlib.sha256(b"s" * 32).hexdigest()}, f))
+            self.assertFalse(tpmattest.check_answer({"sha256": hashlib.sha256(b"t" * 32).hexdigest()}, f))
             self.assertFalse(tpmattest.check_answer({}, f))
 
 
