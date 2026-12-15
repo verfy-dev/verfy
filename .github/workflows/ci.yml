@@ -102,6 +102,12 @@ jobs:
           tcti=$(apt-cache search --names-only '^libtss2-tcti-swtpm' | awk '{print $1}' | head -1)
           if [ -n "$tcti" ]; then sudo apt-get install -y -q "$tcti"; fi
           mkdir -p "$RUNNER_TEMP/tpm" "$RUNNER_TEMP/tokens"
+          # 0.72.0: a TPM with an EK certificate, signed by swtpm's own local CA, for remote attestation
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/xdg"
+          swtpm_setup --create-config-files skip-if-exist
+          swtpm_setup --tpm2 --tpmstate "$RUNNER_TEMP/tpm" --create-ek-cert --create-platform-cert --overwrite
+          find "$XDG_CONFIG_HOME" -name '*cert*.pem' -print -exec cat {} + > "$RUNNER_TEMP/ek-ca.pem"
+          grep -c "BEGIN CERTIFICATE" "$RUNNER_TEMP/ek-ca.pem"
           swtpm socket --tpm2 --tpmstate dir="$RUNNER_TEMP/tpm" --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
             --flags not-need-init,startup-clear --daemon
           printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" > "$RUNNER_TEMP/softhsm2.conf"
@@ -114,8 +120,9 @@ jobs:
           VERFY_TEST_PKCS11_MODULE: /usr/lib/softhsm/libsofthsm2.so
           VERFY_NETWORK_TESTS: "1"
         run: |
-          export SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf"
-          python -m unittest -v tests.test_release_070.HardwareKeys tests.test_release_071.HardwareSelfTest tests.test_release_071.RekorPublic
+          export SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" VERFY_TEST_EK_CA="$RUNNER_TEMP/ek-ca.pem"
+          python -m unittest -v tests.test_release_070.HardwareKeys tests.test_release_071.HardwareSelfTest tests.test_release_071.RekorPublic \
+            tests.test_release_072.TpmAttestationOnSwtpm
           # the self-test a person runs on their own TPM, here on swtpm: its report in the job log
           PYTHONPATH=src python -m verfy hwkey test --tpm
 

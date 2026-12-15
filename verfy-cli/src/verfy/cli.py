@@ -575,6 +575,13 @@ def _remote_command(args) -> list[str]:
             raise SystemExit("verfy proxy: a token only goes over https://, because anyone on the network can read plain http")
         headers = json.loads(os.environ.get(bridges.HEADERS_ENV) or "{}")
         os.environ[bridges.HEADERS_ENV] = json.dumps({**headers, "Authorization": "Bearer ${" + args.bearer_env + "}"})
+    if getattr(args, "oauth", False):
+        if args.bearer_env:
+            raise SystemExit("verfy proxy: --oauth or --bearer-env, not both")
+        from . import oauth
+        if oauth.load(verfy_home(), args.url) is None:
+            raise SystemExit(f"verfy proxy: not signed in to {args.url}; run verfy oauth login {args.url} first")
+        return [*self_command(), "bridge", "--url", args.url, "--oauth"]
     return [*self_command(), "bridge", "--url", args.url]
 
 
@@ -628,8 +635,14 @@ def cmd_proxy(args) -> int:
 
 
 def cmd_bridge(args) -> int:
+    token = None
+    if getattr(args, "oauth", False):
+        from . import oauth
+
+        def token(force: bool) -> str:
+            return oauth.token(verfy_home(), args.url, force=force)
     try:
-        return bridges.Bridge(args.url, bridges.headers_from_env()).run()
+        return bridges.Bridge(args.url, bridges.headers_from_env(), token=token).run()
     except MCPError as e:
         print(f"verfy bridge: {e}", file=sys.stderr)
         return 3
@@ -3105,6 +3118,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--contain", action="store_true", help="run the server inside this system's sandbox: its writes kept to the project and its connections through Verfy's proxy (0.62.0)")
     p.add_argument("--attest", action="store_true", help="refuse to start the server when what would run is not what `verfy attest server --pin` pinned, and sign what it is (0.63.0)")
     p.add_argument("--bearer-env", metavar="VAR", help="the environment variable that holds the remote server's bearer token")
+    p.add_argument("--oauth", action="store_true", help="with --url: sign in with the OAuth token `verfy oauth login URL` kept (0.72.0)")
     p.add_argument("--policy")
     p.add_argument("--workspace")
     p.add_argument("--ledger")
@@ -3114,6 +3128,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("bridge", help="a stdio MCP server that forwards to a remote one; `verfy wrap` sets it up behind the gateway")
     p.add_argument("--url", required=True, help="the remote server's address (Streamable HTTP or the older SSE)")
+    p.add_argument("--oauth", action="store_true", help="0.72.0: send the token `verfy oauth login URL` kept, refreshed when it runs out")
     p.set_defaults(fn=cmd_bridge)
 
     p = sub.add_parser("wrap", help="put every server in an MCP config behind the gateway")
