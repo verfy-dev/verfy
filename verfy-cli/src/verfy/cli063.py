@@ -290,6 +290,23 @@ def register(sub) -> None:
     x.add_argument("--token")
     x.add_argument("--json", action="store_true")
     x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("attest", help="0.72.0: show someone else the TPM key is in a real TPM: the EK certificate, a new AK and "
+                                      "the TPM's signed statement about the key, in one file for the verifier")
+    x.add_argument("--nonce", default="", help="the verifier's nonce, in hex")
+    x.add_argument("-o", "--out", required=True)
+    x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("attest-check", help="the verifier's side: check an attestation and write a challenge; with --answer, "
+                                            "check the computer's answer")
+    x.add_argument("bundle")
+    x.add_argument("--ca", help="the TPM maker's CA certificates (PEM) to trust")
+    x.add_argument("--challenge", help="where to write the challenge for the computer (the secret is kept next to it, .secret)")
+    x.add_argument("--answer", help="the computer's answer (verfy hwkey attest-answer)")
+    x.add_argument("--secret", help="the .secret file written with the challenge")
+    x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("attest-answer", help="the computer's side: the TPM opens the verifier's challenge")
+    x.add_argument("challenge")
+    x.add_argument("-o", "--out", required=True)
+    x.set_defaults(fn=cmd_hwkey)
     x = hw.add_parser("status", help="the hardware key Verfy uses, and the checkpoints signed with it")
     x.set_defaults(fn=cmd_hwkey)
     x = hw.add_parser("sign", help="sign the ledger's head now (one signature covers every receipt up to it)")
@@ -311,6 +328,21 @@ def register(sub) -> None:
     p.add_argument("--fail-unguarded", dest="fail_unguarded", action="store_true",
                    help="exit 1 when an agent found here runs without Verfy's hook")
     p.set_defaults(fn=cmd_inventory)
+
+    p = sub.add_parser("oauth", help="0.72.0: sign in to a remote MCP server with OAuth, so the gateway can guard it "
+                                     "(verfy proxy --url URL --oauth; verfy setup --write adds it)")
+    oa = p.add_subparsers(dest="action", required=True)
+    x = oa.add_parser("login", help="sign in in your browser and keep the token (encrypted for this user on Windows, 0600 elsewhere)")
+    x.add_argument("url")
+    x.add_argument("--client-id", dest="client_id", help="when the server does not register clients on the fly")
+    x.add_argument("--scope")
+    x.add_argument("--no-browser", dest="no_browser", action="store_true", help="only print the address to open")
+    x.set_defaults(fn=cmd_oauth)
+    x = oa.add_parser("status", help="the servers signed in to (never the tokens)")
+    x.set_defaults(fn=cmd_oauth)
+    x = oa.add_parser("logout", help="forget the token for a server")
+    x.add_argument("url")
+    x.set_defaults(fn=cmd_oauth)
 
     p = sub.add_parser("undo", help="put back files an agent changed or deleted, from Verfy's file journal")
     p.add_argument("session", nargs="?", help="the journal id from `verfy undo --list`, a session id, or latest")
@@ -384,6 +416,8 @@ def cmd_hwkey(args) -> int:
             print(f"Its public key: {Path(home, 'hwkey', 'key.pem')}  (give it to whoever checks your checkpoints)")
             print("Sign the ledger's head: verfy hwkey sign [--rekor]")
             return 0
+        if args.action in ("attest", "attest-check", "attest-answer"):
+            return _hwkey_attest(args, home)
         if args.action == "test":
             rep = hwkey.selftest("tpm" if args.tpm else "pkcs11", args.pkcs11, args.id, args.token)
             if args.json:
@@ -475,6 +509,81 @@ def cmd_inventory(args) -> int:
         if bad:
             print(f"Not guarded: {', '.join(bad)}. Fix: verfy setup --write")
     return 1 if args.fail_unguarded and bad else 0
+
+
+def cmd_oauth(args) -> int:
+    """0.72.0: OAuth sign-in for remote MCP servers (oauth.py)."""
+    from . import oauth
+    from .cli import verfy_home
+    home = verfy_home()
+    try:
+        if args.action == "login":
+            got = oauth.login(home, args.url, client_id=args.client_id, scope=args.scope,
+                              open_browser=(lambda u: None) if args.no_browser else None)
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(got["expires_at"])) if got.get("expires_at") else "no end given"
+            print(f"Signed in to {got['url']} through {got['issuer']} (token until {when}).")
+            print(f"Put it behind the gateway: verfy setup --write, or verfy proxy --name NAME --url {got['url']} --oauth")
+            return 0
+        if args.action == "logout":
+            print("Forgotten." if oauth.logout(home, args.url) else f"Not signed in to {args.url}.")
+            return 0
+        rows = oauth.signed_in(home)
+        if not rows:
+            print("Not signed in to any server. verfy oauth login URL")
+        for r in rows:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["expires_at"])) if r.get("expires_at") else "-"
+            print(f"  {r['url']}  via {r['issuer']}  until {when}  {'refreshable' if r['refresh'] else 'no refresh token'}")
+        return 0
+    except oauth.OAuthError as e:
+        print(f"verfy oauth: {e}", file=sys.stderr)
+        return 1
+
+
+def _hwkey_attest(args, home: Path) -> int:
+    from . import tpmattest
+    try:
+        if args.action == "attest":
+            bundle = tpmattest.attest(home, bytes.fromhex(args.nonce) if args.nonce else b"")
+            Path(args.out).write_text(json.dumps(bundle, indent=2), "utf-8")
+            print(f"Attestation written to {args.out}" + ("" if bundle["ek_cert"] else " (this TPM has no EK certificate in its memory: "
+                                                                                       "a verifier cannot tell who made it)"))
+            print("Give it to the verifier: verfy hwkey attest-check FILE --ca MAKER_CA.pem --challenge challenge.json")
+            return 0
+        if args.action == "attest-answer":
+            ans = tpmattest.answer(home, json.loads(Path(args.challenge).read_text("utf-8")))
+            Path(args.out).write_text(json.dumps(ans), "utf-8")
+            print(f"Answer written to {args.out}; give it back to the verifier.")
+            return 0
+        bundle = json.loads(Path(args.bundle).read_text("utf-8"))
+        res = tpmattest.check_bundle(bundle, Path(args.ca) if args.ca else None)
+        for st in res["steps"]:
+            print(f"  {'ok  ' if st['ok'] else 'FAIL'}  {st['step']}")
+        for p in res["problems"]:
+            if not any(p == st["step"] for st in res["steps"]):
+                print(f"  problem: {p}")
+        if not res["ok"]:
+            print("NOT attested.")
+            return 1
+        if args.answer:
+            if not args.secret:
+                raise SystemExit("verfy hwkey attest-check: --answer needs --secret (written with the challenge)")
+            if tpmattest.check_answer(json.loads(Path(args.answer).read_text("utf-8")), Path(args.secret)):
+                print(f"ATTESTED: the key {res['thumbprint']} is in a TPM whose EK certificate leads to the CA given.")
+                return 0
+            print("NOT attested: the answer is not the secret the challenge held (another TPM, or another AK).")
+            return 1
+        if args.challenge:
+            ch, secret = tpmattest.challenge(bundle)
+            Path(args.challenge).write_text(json.dumps(ch), "utf-8")
+            tpmattest.keep_secret(Path(args.challenge + ".secret"), secret)
+            print(f"Challenge written to {args.challenge} (keep {args.challenge}.secret to yourself).")
+            print("The computer answers with: verfy hwkey attest-answer CHALLENGE -o answer.json")
+        else:
+            print("The statement checks; to finish, write a challenge: --challenge challenge.json")
+        return 0
+    except (tpmattest.AttestError, OSError, ValueError, KeyError) as e:
+        print(f"verfy hwkey: {e}", file=sys.stderr)
+        return 1
 
 
 def cmd_undo(args) -> int:

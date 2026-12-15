@@ -545,7 +545,7 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         checked = adaptive.apply(home, session, checked, policy, cwd=cwd)
         # data read from a sensitive place earlier in this session may not leave this computer (lineage.py, 0.55.0)
         from . import lineage
-        checked = lineage.apply(home, session, checked, policy)  # 0.68.0: and text from outside (VFY-FLOW-002)
+        checked = lineage.apply(home, session, checked, policy, cwd)  # 0.68.0: and text from outside (VFY-FLOW-002)
     verdicts = {d["verdict"] for _, d in checked}
     verdict = "deny" if "deny" in verdicts else ("ask" if "ask" in verdicts else "allow")
     held = None

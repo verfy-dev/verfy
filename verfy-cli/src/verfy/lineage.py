@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import time
@@ -288,13 +289,95 @@ def record_flow(home: Path, session: str, source: str, kind: str, verdict: str, 
         pass
 
 
-def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], policy: dict | None = None) -> list[tuple[dict, dict]]:
+# 0.72.0: text from outside followed through files: written into one, then run or read into an interpreter
+FILES = "files"
+RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "py", "node", "deno", "bun", "perl",
+           "ruby", "php", "pwsh", "powershell", "cmd", "osascript", "lua", "Rscript", "tsx", "ts-node", "npx", "make", "awk", "env",
+           "Invoke-Expression", "iex"}
+
+
+def _files_path(home: Path, session: str) -> Path:
+    return _file(home, session, FILES)
+
+
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.normpath(os.path.abspath(os.path.expanduser(path))))
+
+
+def tainted_files(home: Path, session: str) -> dict[str, str]:
+    try:
+        data = json.loads(_files_path(home, session).read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or time.time() - float(data.get("t", 0)) > TTL:
+        return {}
+    return {k: v for k, v in (data.get("files") or {}).items() if isinstance(v, str)}
+
+
+def mark_files(home: Path, session: str, paths: list[str], source: str) -> None:
+    """These files now hold text from ``source`` (written by a call that carried it)."""
+    if not paths:
+        return
+    from .fileio import FileLock, atomic_write
+    path = _files_path(home, session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(path, timeout=5.0):
+        files = tainted_files(home, session)
+        for p in paths[:50]:
+            files[_norm(p)] = source[:200]
+        if len(files) > 500:
+            files = dict(list(files.items())[-500:])
+        atomic_write(path, json.dumps({"t": time.time(), "files": files}))
+
+
+def file_run(action: dict, decision: dict, files: dict[str, str], cwd: str | None) -> tuple[str, str] | None:
+    """(the file, its source) when this command runs a file that holds text from outside: as the program itself
+    (``./x.sh``), handed to an interpreter (``bash x.sh``, ``python x.py``, ``source x``), or piped into one
+    (``cat x | sh``)."""
+    if not files or str(decision.get("kind") or "") != "shell":
+        return None
+    from .precheck import parse_shell
+    from .scripts import _shell_text
+    here = cwd or os.getcwd()
+    try:
+        segs = parse_shell(_shell_text(action.get("arguments") if isinstance(action.get("arguments"), dict) else {}))
+    except Exception:  # noqa: BLE001
+        return None
+    by_pipe: dict[int, list[dict]] = {}
+    for s in segs:
+        by_pipe.setdefault(s.get("pipe", 0), []).append(s)
+
+    def hit(word: str) -> str | None:
+        if not word or word.startswith("-") or "$" in word:
+            return None
+        full = _norm(word if os.path.isabs(os.path.expanduser(word)) else os.path.join(here, word))
+        return full if full in files else None
+    for s in segs:
+        name = os.path.basename(str(s.get("name") or ""))
+        f = hit(str(s.get("name") or "")) if ("/" in str(s.get("name") or "") or "\\" in str(s.get("name") or "")) else None
+        if f:
+            return f, files[f]
+        runner = name.lower().removesuffix(".exe") in {r.lower() for r in RUNNERS}
+        piped = any(os.path.basename(str(o.get("name") or "")).lower().removesuffix(".exe") in {r.lower() for r in RUNNERS}
+                    for o in by_pipe.get(s.get("pipe", 0), []) if o is not s)
+        if runner or piped:
+            for a in s.get("args") or []:
+                f = hit(str(a))
+                if f:
+                    return f, files[f]
+    return None
+
+
+def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], policy: dict | None = None,
+          cwd: str | None = None) -> list[tuple[dict, dict]]:
     """Add VFY-FLOW-001 to each outward action that carries data read from a sensitive place in this session, and
-    (0.68.0) VFY-FLOW-002 to each command, network call, message or payment that carries text from outside."""
+    (0.68.0) VFY-FLOW-002 to each command, network call, message or payment that carries text from outside, and
+    (0.72.0) to each command that runs a file a call wrote that text into."""
     if home is None or not session:
         return checked
     taint = str(((policy or {}).get("session") or {}).get("taint", "ask"))
     out = []
+    files = tainted_files(home, session) if taint in ("ask", "deny") else {}
     for action, decision in checked:
         if decision.get("verdict") != "deny" and outward(decision):
             src = source_of(home, session, strings_of(action.get("arguments")))
@@ -309,8 +392,59 @@ def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], pol
                 verdict = "deny" if taint == "deny" else ("ask" if decision.get("verdict") == "allow" else decision.get("verdict"))
                 decision = {**decision, "verdict": verdict, "findings": [f, *decision.get("findings", [])]}
                 record_flow(home, session, src, kind, taint, action)
+        if taint in ("ask", "deny") and decision.get("verdict") != "deny":
+            # 0.72.0: a file that holds text from outside, run now
+            ran = file_run(action, decision, files, cwd)
+            if ran and not any(x.get("rule") == UNTRUSTED_RULE for x in decision.get("findings", [])):
+                src = f"{os.path.basename(ran[0])}, written with text from {ran[1]}"
+                f = tainted_finding(src, taint, "shell")
+                verdict = "deny" if taint == "deny" else ("ask" if decision.get("verdict") == "allow" else decision.get("verdict"))
+                decision = {**decision, "verdict": verdict, "findings": [f, *decision.get("findings", [])]}
+                record_flow(home, session, src, "shell", taint, action)
+            # a call that carries text from outside into files marks them (a Write of a page's script, curl URL -o x)
+            if str(decision.get("kind") or "") in ("file_write", "shell", "network") and decision.get("verdict") != "deny":
+                src = source_of(home, session, strings_of(action.get("arguments")), label="untrusted")
+                if src:
+                    from . import journal
+                    try:
+                        written = journal.targets(action, decision, cwd or os.getcwd())
+                    except Exception:  # noqa: BLE001
+                        written = []
+                    written += _downloads(action, decision, cwd or os.getcwd())
+                    mark_files(home, session, written, src)
+                    files = tainted_files(home, session)
         out.append((action, decision))
     return out
+
+
+def _downloads(action: dict, decision: dict, cwd: str) -> list[str]:
+    """Files a download writes: ``curl -o F`` / ``--output F``, ``wget -O F``, ``Invoke-WebRequest -OutFile F``."""
+    from .precheck import parse_shell
+    from .scripts import _shell_text
+    if str(decision.get("kind") or "") not in ("shell", "network"):
+        return []
+    out = []
+    try:
+        segs = parse_shell(_shell_text(action.get("arguments") if isinstance(action.get("arguments"), dict) else {}))
+    except Exception:  # noqa: BLE001
+        return []
+    for s in segs:
+        a = [str(x) for x in s.get("args") or []]
+        name = os.path.basename(str(s.get("name") or "")).lower()
+        flags = {"curl": ("-o", "--output"), "wget": ("-O", "--output-document"), "invoke-webrequest": ("-outfile",),
+                 "iwr": ("-outfile",)}.get(name, ())
+        for i, x in enumerate(a):
+            if x.lower() in flags and i + 1 < len(a):
+                out.append(a[i + 1])
+            elif any(x.startswith(fl + "=") for fl in flags if fl.startswith("--")):
+                out.append(x.split("=", 1)[1])
+        if name == "wget" and not any(x in ("-O", "--output-document") for x in a):
+            for x in a:
+                if re.match(r"https?://", x):
+                    base = x.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+                    if base:
+                        out.append(base)
+    return [p if os.path.isabs(os.path.expanduser(p)) else os.path.join(cwd, p) for p in out if p and p != "-"]
 
 
 def untrusted_read(action: dict, policy: dict) -> str | None:

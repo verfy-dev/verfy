@@ -52,13 +52,19 @@ def wrap_spec(spec: dict, name: str, exe: str, extra: list[str], skip_signin: bo
         if not url:
             return "no command and no address"
         headers = bridge_headers(spec)
-        if skip_signin and not headers:
-            # no key in the config: the client most likely signs in with OAuth, which the bridge cannot do yet
-            return "signs in with OAuth, which the gateway does not support yet (verfy proxy --url when it has a key)"
+        signed = False
+        if not headers:
+            from . import oauth
+            from ._util import verfy_home
+            signed = oauth.load(verfy_home(), str(url)) is not None
+        if skip_signin and not headers and not signed:
+            # no key in the config: the client most likely signs in with OAuth itself; 0.72.0: the gateway can too
+            return f"signs in with OAuth: run `verfy oauth login {url}`, then this again puts it behind the gateway"
         for key in REMOTE_KEYS:
             spec.pop(key, None)
         spec["command"] = exe
-        spec["args"] = ["proxy", "--name", name, *[x for x in extra if x not in ("--watch", "--contain")], "--", exe, "bridge", "--url", str(url)]
+        spec["args"] = ["proxy", "--name", name, *[x for x in extra if x not in ("--watch", "--contain")], "--", exe, "bridge", "--url", str(url),
+                        *(["--oauth"] if signed else [])]
         if headers:
             spec["env"] = {**(spec.get("env") or {}), HEADERS_ENV: json.dumps(headers)}
         return None

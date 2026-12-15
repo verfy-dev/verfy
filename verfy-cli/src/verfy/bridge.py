@@ -35,8 +35,9 @@ def headers_from_env(env=os.environ) -> dict[str, str]:
 
 class Bridge:
     def __init__(self, url: str, headers: dict[str, str], *, inp: IO[bytes] | None = None, out: IO[bytes] | None = None,
-                 log: Callable[[str], None] | None = None, timeout: float = TIMEOUT):
+                 log: Callable[[str], None] | None = None, timeout: float = TIMEOUT, token: Callable[[bool], str] | None = None):
         self.url, self.headers, self.timeout = url, headers, timeout
+        self.token = token  # 0.72.0: an OAuth access token, fetched (and refreshed: True) before each request (oauth.py)
         self.http = HttpSession(url, headers, timeout)
         self.sse: SseSession | None = None
         self.waiting: set = set()
@@ -81,24 +82,43 @@ class Bridge:
         if self.sse:
             self.post_to_stream(msg)
             return
-        try:
-            with self.http.open("POST", msg) as resp:
-                for answer in _messages(resp):
-                    if msg.get("method") == "initialize" and isinstance(answer, dict) and answer.get("id") == msg.get("id"):
-                        result = answer.get("result")
-                        version = result.get("protocolVersion") if isinstance(result, dict) else None
-                        self.http.sent["MCP-Protocol-Version"] = str(version or PROTOCOL)
-                    self.send(answer)
-        except (MCPError, OSError) as e:
-            if msg.get("method") == "initialize" and getattr(e, "status", None) in SSE_HINT:
+        for attempt in (0, 1):
+            if self.token:
                 try:
-                    self.sse = SseSession(self.url, self.headers, self.from_stream, min(self.timeout, 30.0))
-                except MCPError as second:
-                    self.fail(msg, second)
+                    bearer = "Bearer " + self.token(attempt == 1)
+                except Exception as e:  # noqa: BLE001 - oauth.OAuthError: not signed in, or a refresh refused
+                    self.fail(msg, e)
                     return
-                self.post_to_stream(msg)
+                self.http.sent["Authorization"] = bearer
+                self.headers = {**self.headers, "Authorization": bearer}
+            try:
+                self._post(msg)
                 return
-            self.fail(msg, e)
+            except (MCPError, OSError) as e:
+                if self.token and attempt == 0 and getattr(e, "status", None) == 401:
+                    continue  # the token ran out early or was revoked: refresh it once
+                self._failed(msg, e)
+                return
+
+    def _post(self, msg: dict) -> None:
+        with self.http.open("POST", msg) as resp:
+            for answer in _messages(resp):
+                if msg.get("method") == "initialize" and isinstance(answer, dict) and answer.get("id") == msg.get("id"):
+                    result = answer.get("result")
+                    version = result.get("protocolVersion") if isinstance(result, dict) else None
+                    self.http.sent["MCP-Protocol-Version"] = str(version or PROTOCOL)
+                self.send(answer)
+
+    def _failed(self, msg: dict, e: Exception) -> None:
+        if msg.get("method") == "initialize" and getattr(e, "status", None) in SSE_HINT:
+            try:
+                self.sse = SseSession(self.url, self.headers, self.from_stream, min(self.timeout, 30.0))
+            except MCPError as second:
+                self.fail(msg, second)
+                return
+            self.post_to_stream(msg)
+            return
+        self.fail(msg, e)
 
     def run(self) -> int:
         calls: list[threading.Thread] = []
