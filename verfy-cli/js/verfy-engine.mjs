@@ -1892,6 +1892,32 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         }
       });
     });
+    if (depth < 3) zshEvalQualifiers(cmd).forEach(function (code) { out = out.concat(parseShell(code, depth + 1)); });
+    return out;
+  }
+
+  // 0.70.0: the shell code in zsh glob qualifiers *(e:'code':), one level of quotes taken off
+  var ZSH_CLOSE = { "{": "}", "[": "]", "(": ")", "<": ">" };
+  function zshEvalQualifiers(cmd) {
+    var out = [], re = /[*?\]]\((?:#q)?[^()\s'"]*?e([^\w\s])/g, m;
+    while ((m = re.exec(cmd)) !== null) {
+      var d = m[1], close = ZSH_CLOSE[d] || d, start = m.index + m[0].length, body;
+      if (d === "'" || d === '"') {
+        var end = cmd.indexOf(close, start);
+        body = end >= 0 ? cmd.slice(start, end) : cmd.slice(start);
+      } else {
+        var j = start, q = null;
+        while (j < cmd.length && (q || cmd.charAt(j) !== close)) {
+          var c = cmd.charAt(j);
+          if ((c === "'" || c === '"') && (q === null || q === c)) q = q ? null : c;
+          j++;
+        }
+        body = cmd.slice(start, j);
+      }
+      body = body.trim();
+      if (body.length >= 2 && body.charAt(0) === body.charAt(body.length - 1) && (body.charAt(0) === "'" || body.charAt(0) === '"')) body = body.slice(1, -1);
+      if (body) out.push(body);
+    }
     return out;
   }
 
@@ -2546,7 +2572,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var plainText = reading ? reading.text() : "";
     PATTERNS.shell_patterns.forEach(function (r) {
       // VFY-SH-020 is bash's: a PowerShell command named while it runs is VFY-PS-001
-      if (out.some(function (f) { return f.rule === r[0]; }) || (reading && r[0] === "VFY-SH-020")) return;
+      if (out.some(function (f) { return f.rule === r[0]; }) || (reading && (r[0] === "VFY-SH-020" || r[0] === "VFY-SH-045"))) return;
       if (rx(r[2], r[3]).test(scan) || (plainText && rx(r[2], r[3]).test(plainText))) out.push(F(r[0], r[1], r[4]));
     });
     if (network) {

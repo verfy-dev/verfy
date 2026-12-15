@@ -1,0 +1,47 @@
+{
+ "entry": {
+  "uuid": "5822c8c386ce073dc904e039d6392eff3b9d76060fe4f62ff883c63054accdf776ff9793fa0e9825",
+  "log": "https://rekor.sigstage.dev",
+  "body": "eyJhcGlWZXJzaW9uIjoiMC4wLjEiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJkYXRhIjp7Imhhc2giOnsiYWxnb3JpdGhtIjoic2hhMjU2IiwidmFsdWUiOiI0ZWY1ZmFmMzM2Yjg4N2MzYTgxNjMwN2M3Y2FhZWY4MDU0N2IzMzNmMTdhNzEyMGZiNTMxYjViNTEyMWUxMzNkIn19LCJzaWduYXR1cmUiOnsiY29udGVudCI6Ik1FVUNJQTVDM3FtMXdUR0p1TWw5d2xWUndhaHo3WDZwd1hSNEZBSUkwcUNrYi9wMEFpRUFzT2pZZkM3UmRtM1B1dng3RktqazdSSjg5SXZJUUp0Y0UveEtPMGZhUytvPSIsInB1YmxpY0tleSI6eyJjb250ZW50IjoiTFMwdExTMUNSVWRKVGlCUVZVSk1TVU1nUzBWWkxTMHRMUzBLVFVacmQwVjNXVWhMYjFwSmVtb3dRMEZSV1VsTGIxcEplbW93UkVGUlkwUlJaMEZGYTBkc1JtY3dZMVo0WTJoRVYxVkpTbTE0UTBNME5rUkhjWGcwWndvNWRYTjVjRzlSUzA1TE56TlNkMkUyZFRWTU9GaEdValZuVEV4UmFsRkNhbEJ4TVV0YU9WUnZhMXBYU2padFltOXpPVVV4VW5RNVlVbG5QVDBLTFMwdExTMUZUa1FnVUZWQ1RFbERJRXRGV1MwdExTMHRDZz09In19fX0=",
+  "integratedTime": 1797303650,
+  "logID": "d32f30a3c32d639c2b762205a21c7bb07788e68283a4ae6f42118723a1bea496",
+  "logIndex": 57334318,
+  "verification": {
+   "inclusionProof": {
+    "checkpoint": "rekor.sigstage.dev - 6350859166651647805\n51889\nj3iqDu9QXGL7u8erW+UVEcZ/JFYHcXcHKtS9xOb6huE=\n\n\u2014 rekor.sigstage.dev 0y8wozBGAiEA034FFpIFI9N1DZmad8swbnqZTrMOZl/w1z5IXZZK4dsCIQD/tNbOCT0s04Bj1T1PE8YLMaBJqrRfpciXXflCK0+E/A==\n",
+    "hashes": [
+     "8f42f8867a17329716cba331e1eb51c87b184fc1fe6361dd9c3445227823d6f6",
+     "d9fdfe266b7c5ea5400a8f31bdc30e6a4c1ad18acf2436a445ef7b0f4b53afd2",
+     "a03b925d9c5d84056bcbd976e32e08c2a7487aa601553c3c14fc66c8f992e618",
+     "b52c6703840b1a5d92f04c2001ec4ce4c4009a8e3d4c19ece3c659c10212ffb0",
+     "e63323c0b23c7e509d15fa27f82212dceb581ff3606e22b7275d2d45ade3d4d3",
+     "6526321e72d54d197fd425df928cb8456113fe0db233778980d1dea00a660633",
+     "b4b04ed8f222272d7f24e12d51921c7fb89efa300b4ed95cd88d419489d008c6"
+    ],
+    "logIndex": 51888,
+    "rootHash": "8f78aa0eef505c62fbbbc7ab5be51511c67f2456077177072ad4bdc4e6fa86e1",
+    "treeSize": 51889
+   },
+   "signedEntryTimestamp": "MEYCIQD/P4UdnnyxPcbI4n9l3/xAvzE0adwhtP/zTt9yNvJDaAIhAOISB93TwgoIcOZiV7wA9G9uybqd0uIq9Dl2QKeZNbHl"
+  }
+ },
+ "doc": {
+  "statement": {
+   "type": "verfy.hw-checkpoint/1",
+   "head": "sha256:63a6f3b3f234ad45f2669d892dcd2d400bbbf9038360185eff40bfc9557a2517",
+   "seq": 1,
+   "receipts": 1,
+   "key": "IYsxBrhorkL1YnCBH9uaKpchKugMCJ36wjJA3OFeNOI",
+   "key_kind": "pkcs11",
+   "signed_at": "2026-12-15T03:00:49Z"
+  },
+  "signature": "MEUCIA5C3qm1wTGJuMl9wlVRwahz7X6pwXR4FAII0qCkb/p0AiEAsOjYfC7Rdm3Puvx7FKjk7RJ89IvIQJtcE/xKO0faS+o=",
+  "jwk": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "kGlFg0cVxchDWUIJmxCC46DGqx4g9usypoQKNK73RwY",
+   "y": "uruS_FxUeYCy0I0AYz6tSmfU6JGViepm6LPRNUbfWiI"
+  },
+  "_path": "D:\\verfy-work\\w063\\rekhome\\hwkey\\checkpoints\\0000000001-sha256:63a6f.json"
+ }
+}

@@ -265,7 +265,43 @@ def register(sub) -> None:
 
     p = sub.add_parser("taint", help="text from outside (pages, searches, MCP servers) Verfy follows, and the actions it flowed into (VFY-FLOW-002)")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--graph", choices=("dot", "mermaid", "json"),
+                   help="0.70.0: the provenance graph, each source joined to the actions its text flowed into (dot for Graphviz)")
     p.set_defaults(fn=cmd_taint)
+
+    p = sub.add_parser("hwkey", help="0.70.0: sign the ledger's head with a key held in hardware (TPM 2.0, or a YubiKey, smart card or HSM "
+                                     "through PKCS #11), optionally written to Sigstore's public transparency log")
+    hw = p.add_subparsers(dest="action", required=True)
+    x = hw.add_parser("init", help="make a P-256 signing key in the hardware (or use one there with --existing)")
+    g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("--tpm", action="store_true", help="this computer's TPM 2.0, through tpm2-tools")
+    g.add_argument("--pkcs11", metavar="MODULE", help="a PKCS #11 module: libykcs11 for a YubiKey, opensc-pkcs11, an HSM's library")
+    x.add_argument("--id", default="5646", help="PKCS #11: the key's id in hex (a YubiKey's PIV slot 9c is 02)")
+    x.add_argument("--label", default="verfy", help="PKCS #11: the key's label")
+    x.add_argument("--token", help="PKCS #11: the token's label, when more than one is plugged in")
+    x.add_argument("--existing", action="store_true", help="PKCS #11: use the key already at --id instead of making one")
+    x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("status", help="the hardware key Verfy uses, and the checkpoints signed with it")
+    x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("sign", help="sign the ledger's head now (one signature covers every receipt up to it)")
+    x.add_argument("--rekor", nargs="?", const="https://rekor.sigstore.dev", metavar="URL",
+                   help="also write it to Sigstore's public transparency log (only the checkpoint's hash, signature and public key go there)")
+    x.add_argument("--ledger")
+    x.set_defaults(fn=cmd_hwkey)
+    x = hw.add_parser("verify", help="check a checkpoint: no hardware needed")
+    x.add_argument("file")
+    x.add_argument("--ledger")
+    x.add_argument("--pub", help="the hardware key's public key (key.pem) to require; default: the one pinned on this computer")
+    x.add_argument("--online", action="store_true", help="also fetch its Rekor entry again, to show it is still in the log")
+    x.set_defaults(fn=cmd_hwkey)
+
+    p = sub.add_parser("inventory", help="0.70.0: every AI agent and MCP server on this computer, whether Verfy guards each, "
+                                         "as text, JSON or a CycloneDX 1.6 BOM")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--cyclonedx", action="store_true", help="a CycloneDX 1.6 BOM: agents as applications, MCP servers as services")
+    p.add_argument("--fail-unguarded", dest="fail_unguarded", action="store_true",
+                   help="exit 1 when an agent found here runs without Verfy's hook")
+    p.set_defaults(fn=cmd_inventory)
 
     p = sub.add_parser("undo", help="put back files an agent changed or deleted, from Verfy's file journal")
     p.add_argument("session", nargs="?", help="the journal id from `verfy undo --list`, a session id, or latest")
@@ -308,6 +344,9 @@ def cmd_taint(args) -> int:
     from . import lineage
     from .cli import verfy_home
     res = lineage.provenance(verfy_home())
+    if getattr(args, "graph", None):
+        print(lineage.graph(res, args.graph))
+        return 0
     if args.json:
         print(json.dumps(res, indent=2))
         return 0
@@ -318,6 +357,104 @@ def cmd_taint(args) -> int:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(f.get("at", 0)))
         print(f"  FLOW    {when}  {f.get('verdict')}  into a {f.get('kind') or 'call'}  from {f.get('source')}")
     return 0
+
+
+def cmd_hwkey(args) -> int:
+    """0.70.0: a signing key held in hardware, for ledger checkpoints (hwkey.py, rekor.py)."""
+    from . import hwkey, rekor
+    from .cli import _ledger_path, verfy_home
+    from .receipts import read_ledger
+    home = verfy_home()
+    try:
+        if args.action == "init":
+            if args.tpm:
+                key = hwkey.tpm_init(home)
+            else:
+                key = hwkey.pkcs11_init(home, args.pkcs11, args.id, args.label, args.token, args.existing)
+            print(f"Hardware key ready ({key['kind']}): {key['thumbprint']}")
+            print(f"Its public key: {Path(home, 'hwkey', 'key.pem')}  (give it to whoever checks your checkpoints)")
+            print("Sign the ledger's head: verfy hwkey sign [--rekor]")
+            return 0
+        if args.action == "status":
+            key = hwkey.load_key(home)
+            if key is None:
+                print("No hardware key: verfy hwkey init --tpm, or verfy hwkey init --pkcs11 MODULE")
+                return 1
+            print(f"Hardware key  {key['kind']}  {key['thumbprint']}  made {key.get('created')}")
+            for f in hwkey.checkpoints(home)[-20:]:
+                doc = json.loads(f.read_text("utf-8"))
+                st = doc["statement"]
+                where = f"  Rekor #{doc['rekor']['logIndex']}" if doc.get("rekor") else ""
+                print(f"  #{st.get('seq')}  {st.get('signed_at')}  {st.get('head', '')[:16]}{where}")
+            return 0
+        if args.action == "sign":
+            receipts = read_ledger(_ledger_path(args))
+            doc = hwkey.checkpoint(home, receipts)
+            path = Path(doc.pop("_path"))
+            print(f"Signed receipt #{doc['statement']['seq']} ({doc['statement']['head'][:16]}...) with the {doc['statement']['key_kind']} key.")
+            if args.rekor:
+                entry = rekor.upload(doc, args.rekor)
+                doc["rekor"] = entry
+                path.write_text(json.dumps(doc, indent=2), "utf-8")
+                print(f"Written to {entry['log']}: entry {entry['logIndex']} ({entry['uuid'][:20]}...), checked: signed entry timestamp, "
+                      "inclusion proof and the log's signed checkpoint.")
+            print(f"Saved {path}. Check it: verfy hwkey verify {path}")
+            return 0
+        doc = json.loads(Path(args.file).read_text("utf-8"))
+        pinned = None
+        if args.pub:
+            pinned = hwkey.point_to_jwk(hwkey.pem_to_der(Path(args.pub).read_text("utf-8")))
+        elif hwkey.load_key(home):
+            pinned = hwkey.load_key(home)["jwk"]
+        lp = _ledger_path(args)
+        receipts = read_ledger(lp) if lp.exists() else None
+        res = hwkey.check(doc, receipts, pinned)
+        st = res.get("statement") or {}
+        print(f"Checkpoint    receipt #{st.get('seq')}  {st.get('head')}")
+        print(f"Signed        {st.get('signed_at')} with a {st.get('key_kind')} key {st.get('key')}")
+        print(f"Signature     {'good' if res['signature'] else 'BAD'}")
+        print(f"Key           {'the pinned one' if res['key'] and pinned else 'as named' if res['key'] else 'NOT the pinned one'}")
+        if res["in_ledger"] is not None:
+            print(f"Ledger        {'receipt #' + str(st.get('seq')) + ' and every receipt before it' if res['in_ledger'] else 'NOT this ledger'}")
+        ok = res["ok"]
+        if doc.get("rekor"):
+            entry = rekor.fetch(doc["rekor"]) if args.online else doc["rekor"]
+            rv = rekor.verify_entry(entry, doc)
+            print(f"Rekor         {'entry ' + str(rv.get('log_index')) + ' in ' + entry['log'] + (', fetched again now' if args.online else '') if rv['ok'] else 'FAILED: ' + '; '.join(rv['problems'])}")
+            ok = ok and rv["ok"]
+        for p in res["problems"]:
+            print(f"  problem: {p}")
+        return 0 if ok else 1
+    except (hwkey.HwKeyError, rekor.RekorError, OSError, ValueError, KeyError) as e:
+        print(f"verfy hwkey: {e}", file=sys.stderr)
+        return 1
+
+
+def cmd_inventory(args) -> int:
+    """0.70.0: the AI on this computer (inventory.py)."""
+    from . import inventory
+    inv = inventory.collect()
+    bad = inventory.unguarded(inv)
+    if args.cyclonedx:
+        print(json.dumps(inventory.cyclonedx(inv), indent=2))
+    elif args.json:
+        print(json.dumps(inv, indent=2))
+    else:
+        guarded = sum(1 for a in inv["agents"] if a["guard"] == "on")
+        print(f"Agents        {len(inv['agents'])} found, {guarded} guarded by Verfy")
+        for a in inv["agents"]:
+            mark = {"on": "guarded", "off": "NOT GUARDED", "unreadable": "hook file unreadable", "no hooks": "no hooks (MCP gateway only)"}[a["guard"]]
+            print(f"  {a['name']:<16} {mark}" + (f"  ({a['hook_file']})" if a["hook_file"] else ""))
+        behind = sum(1 for x in inv["servers"] if x.get("gateway"))
+        print(f"MCP servers   {len(inv['servers'])}, {behind} behind Verfy's gateway")
+        for x in inv["servers"]:
+            how = x.get("url") or " ".join(v for v in (x.get("program"), x.get("package")) if v)
+            print(f"  {x['name']:<16} {x['agent']} {x['scope']:<8} {'gateway' if x.get('gateway') else 'direct ':<8} {how}"
+                  + (f"  [{', '.join(x['findings'])}]" if x["findings"] else ""))
+        print(f"Receipts      {inv['receipts']}" + (f"; hardware key {inv['hardware_key']['kind']}" if inv["hardware_key"] else ""))
+        if bad:
+            print(f"Not guarded: {', '.join(bad)}. Fix: verfy setup --write")
+    return 1 if args.fail_unguarded and bad else 0
 
 
 def cmd_undo(args) -> int:

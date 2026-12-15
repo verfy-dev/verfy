@@ -84,6 +84,38 @@ jobs:
           VERFY_ADMIN_TESTS: "1"
         run: python -m unittest -v tests.test_release_065.WindowsNetwork tests.test_release_065.NoExecTemp tests.test_release_063.AppContainer tests.test_release_067.NetworkScript tests.test_release_066.WindowsNewProgram
 
+  hardware-keys:
+    # 0.70.0: verfy hwkey against a TPM 2.0 (swtpm, the TCG reference TPM run in software) and a PKCS #11 token
+    # (SoftHSM2), through the same tools a real TPM and a YubiKey use: tpm2-tools and OpenSC's pkcs11-tool
+    name: Hardware keys (TPM 2.0, PKCS 11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: swtpm, tpm2-tools, SoftHSM2 and OpenSC
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q swtpm swtpm-tools tpm2-tools softhsm2 opensc
+          tcti=$(apt-cache search --names-only '^libtss2-tcti-swtpm' | awk '{print $1}' | head -1)
+          if [ -n "$tcti" ]; then sudo apt-get install -y -q "$tcti"; fi
+          mkdir -p "$RUNNER_TEMP/tpm" "$RUNNER_TEMP/tokens"
+          swtpm socket --tpm2 --tpmstate dir="$RUNNER_TEMP/tpm" --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
+            --flags not-need-init,startup-clear --daemon
+          printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$RUNNER_TEMP/tokens" > "$RUNNER_TEMP/softhsm2.conf"
+          SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf" softhsm2-util --init-token --free --label verfy-test --pin 1234 --so-pin 5678
+      - name: Make a key in each, sign ledger checkpoints, check them with no hardware
+        working-directory: verfy-cli
+        env:
+          VERFY_HW_TESTS: "1"
+          TPM2TOOLS_TCTI: "swtpm:host=127.0.0.1,port=2321"
+          VERFY_TEST_PKCS11_MODULE: /usr/lib/softhsm/libsofthsm2.so
+        run: |
+          export SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf"
+          python -m unittest -v tests.test_release_070.HardwareKeys
+
   integrations:
     name: Framework integrations
     runs-on: ubuntu-latest
