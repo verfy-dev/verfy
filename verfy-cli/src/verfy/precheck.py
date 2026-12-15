@@ -379,6 +379,39 @@ def parse_shell(cmd: str, depth: int = 0, data: bool = True) -> list[dict]:
                 body = m.group(1) if m.group(1) is not None else m.group(2)
                 if body and body.strip():
                     out.extend(parse_shell(body, depth + 1))
+    if depth < 3:
+        for code in _zsh_eval_qualifiers(cmd):
+            out.extend(parse_shell(code, depth + 1))
+    return out
+
+
+_ZSH_QUAL = re.compile(r"[*?\]]\((?:#q)?[^()\s'\"]*?e([^\w\s])")
+_ZSH_CLOSE = {"{": "}", "[": "]", "(": ")", "<": ">"}
+
+
+def _zsh_eval_qualifiers(cmd: str) -> list[str]:
+    """0.70.0: the shell code in zsh glob qualifiers ``*(e:'code':)``, which zsh runs for each file the glob matches;
+    one level of quotes taken off, as zsh does before it runs it."""
+    out = []
+    for m in _ZSH_QUAL.finditer(cmd):
+        d = m.group(1)
+        close = _ZSH_CLOSE.get(d, d)
+        end = cmd.find(close, m.end())
+        if d in "'\"":
+            body = cmd[m.end():end] if end >= 0 else cmd[m.end():]
+        else:
+            # the delimiter is not a quote: quotes inside it may hold the delimiter
+            j, q = m.end(), None
+            while j < len(cmd) and (q or cmd[j] != close):
+                if cmd[j] in "'\"" and (q is None or q == cmd[j]):
+                    q = None if q else cmd[j]
+                j += 1
+            body = cmd[m.end():j]
+        body = body.strip()
+        if len(body) >= 2 and body[0] == body[-1] and body[0] in "'\"":
+            body = body[1:-1]
+        if body:
+            out.append(body)
     return out
 
 
@@ -1359,7 +1392,7 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
     scan = cmd if reading is not None else mask_quoted(cmd) if _quotes_are_text(cmd, segs) else cmd
     plain = reading.text if reading is not None else ""
     for rule, verdict, pat, flags, msg in PATTERNS["shell_patterns"]:
-        if any(f["rule"] == rule for f in out) or (reading is not None and rule == "VFY-SH-020"):  # bash's; PowerShell has VFY-PS-001
+        if any(f["rule"] == rule for f in out) or (reading is not None and rule in ("VFY-SH-020", "VFY-SH-045")):  # bash's; PowerShell has VFY-PS-001
             continue
         if rx(pat, flags).search(scan) or (plain and rx(pat, flags).search(plain)):
             out.append(_f(rule, verdict, msg))

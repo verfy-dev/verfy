@@ -222,12 +222,33 @@ def tainted_finding(source: str, verdict: str, kind: str) -> dict:
             "message": f"Puts text from {source} into {what}: text from outside can carry instructions, so a person decides."}
 
 
-def record_flow(home: Path, session: str, source: str, kind: str, verdict: str) -> None:
+def _target(action: dict | None) -> str:
+    """0.70.0: what a flow went into, short and without its data: the tool, and for a command its program, for a
+    network call its host."""
+    if not isinstance(action, dict):
+        return ""
+    tool = str(action.get("tool") or "")[:60]
+    args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
+    cmd = args.get("command")
+    if isinstance(cmd, str) and cmd.strip():
+        first = cmd.strip().split()[0].rsplit("/", 1)[-1].rsplit("\\", 1)[-1][:40]
+        return f"{tool}: {first}"
+    url = next((v for k, v in args.items() if k in ("url", "uri", "endpoint") and isinstance(v, str)), None)
+    if url:
+        m = re.match(r"[a-z][a-z0-9+.-]*://([^/?#@\s]+@)?([^/?#:\s]+)", url, re.I)
+        if m:
+            return f"{tool}: {m.group(2).lower()[:80]}"
+    return tool
+
+
+def record_flow(home: Path, session: str, source: str, kind: str, verdict: str, action: dict | None = None,
+                label: str = "untrusted") -> None:
     try:
         _dir(home).mkdir(parents=True, exist_ok=True)
         with (_dir(home) / FLOWS).open("a", encoding="utf-8") as f:
             f.write(json.dumps({"session": hashlib.sha256(session.encode("utf-8")).hexdigest()[:24], "source": source[:200],
-                                "kind": kind, "verdict": verdict, "at": round(time.time(), 3)}) + "\n")
+                                "kind": kind, "verdict": verdict, "at": round(time.time(), 3), "into": _target(action),
+                                "label": label}) + "\n")
     except OSError:
         pass
 
@@ -244,6 +265,7 @@ def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], pol
             src = source_of(home, session, strings_of(action.get("arguments")))
             if src:
                 decision = {**decision, "verdict": "deny", "findings": [finding(src), *decision.get("findings", [])]}
+                record_flow(home, session, src, str(decision.get("kind") or ""), "deny", action, label="sensitive")
         kind = str(decision.get("kind") or "")
         if taint in ("ask", "deny") and decision.get("verdict") != "deny" and (kind in UNTRUSTED_SINKS or decision.get("reaches_network")):
             src = source_of(home, session, strings_of(action.get("arguments")), label="untrusted")
@@ -251,7 +273,7 @@ def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], pol
                 f = tainted_finding(src, taint, kind)
                 verdict = "deny" if taint == "deny" else ("ask" if decision.get("verdict") == "allow" else decision.get("verdict"))
                 decision = {**decision, "verdict": verdict, "findings": [f, *decision.get("findings", [])]}
-                record_flow(home, session, src, kind, taint)
+                record_flow(home, session, src, kind, taint, action)
         out.append((action, decision))
     return out
 
@@ -292,6 +314,49 @@ def provenance(home: Path) -> dict:
     except OSError:
         pass
     return out
+
+
+def graph(res: dict, fmt: str = "dot") -> str:
+    """0.70.0: the provenance graph of ``provenance()``: each source (a page, a search, an MCP server, a sensitive
+    file) joined to each action its text flowed into, with how often and what Verfy decided. ``fmt``: dot (Graphviz),
+    mermaid, or json (nodes and edges)."""
+    nodes: dict[str, dict] = {}
+    edges: dict[tuple[str, str, str], int] = {}
+
+    def node(kind: str, label: str) -> str:
+        nid = ("s" if kind == "source" else "a") + hashlib.sha256(f"{kind}\0{label}".encode("utf-8")).hexdigest()[:10]
+        nodes.setdefault(nid, {"id": nid, "kind": kind, "label": label})
+        return nid
+    for s in res.get("sources") or []:
+        node("source", s["source"])
+    for f in res.get("flows") or []:
+        a = node("source", str(f.get("source") or "?"))
+        into = str(f.get("into") or f.get("kind") or "a call")
+        b = node("action", into)
+        k = (a, b, str(f.get("verdict") or ""))
+        edges[k] = edges.get(k, 0) + 1
+    if fmt == "json":
+        return json.dumps({"format": "verfy.provenance-graph/1", "nodes": list(nodes.values()),
+                           "edges": [{"from": a, "to": b, "verdict": v, "count": n} for (a, b, v), n in edges.items()]}, indent=2)
+
+    def esc(t: str) -> str:
+        return t.replace("\\", "\\\\").replace('"', "'")
+    if fmt == "mermaid":
+        lines = ["flowchart LR"]
+        for n in nodes.values():
+            lines.append(f'  {n["id"]}{"([" if n["kind"] == "source" else "["}"{esc(n["label"])}"{"])" if n["kind"] == "source" else "]"}')
+        for (a, b, v), n in edges.items():
+            lines.append(f"  {a} -->|{v} x{n}| {b}")
+        return "\n".join(lines)
+    lines = ["digraph provenance {", "  rankdir=LR;"]
+    for n in nodes.values():
+        shape = "note" if n["kind"] == "source" else "box"
+        lines.append(f'  {n["id"]} [shape={shape}, label="{esc(n["label"])}"];')
+    for (a, b, v), n in edges.items():
+        color = "red" if v == "deny" else "orange"
+        lines.append(f'  {a} -> {b} [label="{v} x{n}", color={color}];')
+    lines.append("}")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- what counts as reading something sensitive

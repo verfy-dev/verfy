@@ -225,6 +225,27 @@ def main() -> int:
         res = run(["verfy", "run", "--native-sandbox", "--max-processes", "1", "--", real, "-c", code], None, **kw)
         check("SPAWN REFUSED" in res.stdout and "CHILD-RAN" not in res.stdout, "--max-processes 1 let the command start a program", res)
 
+    # 0.70.0: run --snapshot and undo on every system: what a build changes, deletes and makes, all put back
+    snap = project / "snap"
+    (snap / "src").mkdir(parents=True)
+    (snap / "src" / "a.txt").write_text("orig", "utf-8")
+    (snap / "build").mkdir()
+    (snap / "build" / "old.o").write_text("keep", "utf-8")
+    build = ("import pathlib, shutil; pathlib.Path('src/a.txt').write_text('changed'); shutil.rmtree('build'); "
+             "pathlib.Path('dist').mkdir(); pathlib.Path('dist/new.bin').write_text('x')")
+    res = run(["verfy", "run", "--snapshot", "--", sys.executable, "-c", build], 0, cwd=snap, env=env)
+    m = re.search(r"snapshot ([0-9a-f]{16})", res.stderr)
+    check(m is not None, "run --snapshot did not name its snapshot", res)
+    if sys.platform == "darwin":
+        check("cloned" in res.stderr, "run --snapshot did not clone on APFS", res)
+    check((snap / "src" / "a.txt").read_text("utf-8") == "changed" and not (snap / "build").exists(), "the build did not run", res)
+    res = run(["verfy", "undo", m.group(1)], 0, **kw)
+    check("put back" in res.stdout and (snap / "src" / "a.txt").read_text("utf-8") == "changed", "undo without --yes changed something", res)
+    res = run(["verfy", "undo", m.group(1), "--yes", "--remove-new"], 0, **kw)
+    check((snap / "src" / "a.txt").read_text("utf-8") == "orig", "undo did not put the changed file back", res)
+    check((snap / "build" / "old.o").read_text("utf-8") == "keep", "undo did not bring the deleted folder back", res)
+    check(not (snap / "dist").exists(), "undo --remove-new left what the build made", res)
+
     if not args.keep:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"\nAll {passed} checks passed (verfy {VERSION}, {sys.platform}, Python {sys.version.split()[0]}).")
