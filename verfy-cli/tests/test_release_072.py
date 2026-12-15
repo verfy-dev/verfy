@@ -445,10 +445,11 @@ class HookDaemon(unittest.TestCase):
         pol = self.home / "policy.json"
         pol.write_text(json.dumps({"scripts": {"contain": "all"}}))
         data = self.payload("ls -la")
+        before = os.environ.get("VERFY_SANDBOX")
         with mock.patch.dict(os.environ, {"VERFY_POLICY": str(pol), "VERFY_SANDBOX": "linux-landlock"}):
             inside = self.hookd.call(self.home, ["hook", "pre-tool-use"], data)
         self.assertNotIn("VFY-RUN-001", inside["out"])  # already inside the sandbox: nothing to hold
-        self.assertNotIn("VERFY_SANDBOX", os.environ)
+        self.assertEqual(os.environ.get("VERFY_SANDBOX"), before)  # the daemon put its own environment back
 
     def swap_state(self, **change):
         f = self.home / self.hookd.STATE
