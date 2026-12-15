@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.70.0
+    rev: cli-v0.71.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.70.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.71.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -886,6 +886,7 @@ verfy run --watch --no-run-new -- ./agent.sh   # and a script written during the
 verfy undo --list                                # put back files an agent changed or deleted (0.68.0)
 verfy run --snapshot -- make                     # keep this whole folder first; verfy undo puts all of it back (0.69.0)
 verfy hwkey init --tpm && verfy hwkey sign --rekor  # the ledger's head signed in hardware, written to Sigstore's public log (0.70.0)
+verfy hwkey test --tpm --json                    # does this TPM (or YubiKey: --pkcs11 MODULE --id 02) work with Verfy? (0.71.0)
 verfy inventory --cyclonedx > ai-bom.json       # every agent and MCP server here, guarded or not, as CycloneDX 1.6 (0.70.0)
 verfy taint --graph dot | dot -Tsvg > flow.svg  # where outside text flowed (0.70.0)
 verfy taint                                      # text from outside, and the actions it flowed into (0.68.0)

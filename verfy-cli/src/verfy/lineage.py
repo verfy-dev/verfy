@@ -109,15 +109,50 @@ def pieces(text: str) -> set[str]:
 _URL = re.compile(r"(?:https?|wss?|ftp)://[^\s'\"`<>()\[\]{}|\^]+", re.I)
 
 
+_HOSTPATH = re.compile(r"(?<![\w@/.:-])((?:[a-z0-9-]+\.)+[a-z]{2,24})(?::(\d{1,5}))?(/[^\s'\"`<>()\[\]{}|\\^]*)", re.I)
+_DEFAULT_PORTS = {"80", "443", ""}
+
+
+def _canonical_url(host: str, port: str, path: str, query: str) -> str | None:
+    """0.71.0: one spelling for the same address, so a URL retyped differently is still the same URL: no scheme, the
+    host lower-cased without ``www.`` and a default port, %-escapes decoded, ``//`` and ``/./`` folded, no trailing
+    slash or punctuation, the query's parameters in order, no fragment. None when it names no more than a host."""
+    from urllib.parse import parse_qsl, unquote, urlencode
+    host = host.lower().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    path = unquote(path.split("#", 1)[0]).rstrip(".,;:!?'\")")
+    path = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", path)).rstrip("/")
+    q = urlencode(sorted(parse_qsl(query.split("#", 1)[0].rstrip(".,;:!?'\")"), keep_blank_values=True)))
+    if len(path) < 2 and not q:
+        return None
+    return host + ("" if port in _DEFAULT_PORTS else ":" + port) + path.lower() + ("?" + q if q else "")
+
+
 def urls(text: str) -> set[str]:
-    """0.68.0: the URLs in a text that name more than a host (a path or a query), lower-cased, trailing punctuation
-    off: what an agent copies out of a page into a command. A bare host (github.com) is not one: too common to follow."""
+    """The URLs in a text that name more than a host (a path or a query): what an agent copies out of a page into a
+    command. A bare host (github.com) is not one: too common to follow. From 0.71.0 each is written one way
+    (_canonical_url), and an address written without its scheme (``evil.example/install.sh``) counts too."""
+    from urllib.parse import urlsplit
     out = set()
-    for m in _URL.finditer(text[:MAX_TEXT]):
-        u = m.group(0).rstrip(".,;:!?'\")").lower()
-        rest = u.split("://", 1)[1]
-        if "/" in rest and len(rest.split("/", 1)[1]) >= 2 or "?" in rest:
-            out.add(u)
+    text = text[:MAX_TEXT]
+    taken: list[tuple[int, int]] = []
+    for m in _URL.finditer(text):
+        taken.append(m.span())
+        try:
+            parts = urlsplit(m.group(0))
+            c = _canonical_url(parts.hostname or "", str(parts.port or ""), parts.path, parts.query)
+        except ValueError:
+            continue
+        if c:
+            out.add(c)
+    for m in _HOSTPATH.finditer(text):
+        if any(a <= m.start() < b for a, b in taken):
+            continue
+        path, _, query = m.group(3).partition("?")
+        c = _canonical_url(m.group(1), m.group(2) or "", path, query)
+        if c:
+            out.add(c)
     return out
 
 

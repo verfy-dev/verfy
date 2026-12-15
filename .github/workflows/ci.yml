@@ -112,9 +112,12 @@ jobs:
           VERFY_HW_TESTS: "1"
           TPM2TOOLS_TCTI: "swtpm:host=127.0.0.1,port=2321"
           VERFY_TEST_PKCS11_MODULE: /usr/lib/softhsm/libsofthsm2.so
+          VERFY_NETWORK_TESTS: "1"
         run: |
           export SOFTHSM2_CONF="$RUNNER_TEMP/softhsm2.conf"
-          python -m unittest -v tests.test_release_070.HardwareKeys
+          python -m unittest -v tests.test_release_070.HardwareKeys tests.test_release_071.HardwareSelfTest tests.test_release_071.RekorPublic
+          # the self-test a person runs on their own TPM, here on swtpm: its report in the job log
+          PYTHONPATH=src python -m verfy hwkey test --tpm
 
   integrations:
     name: Framework integrations

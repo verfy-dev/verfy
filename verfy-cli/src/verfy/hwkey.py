@@ -332,3 +332,78 @@ def check(doc: dict, receipts: list[dict] | None = None, pinned: dict | None = N
 def checkpoints(home: Path) -> list[Path]:
     d = _dir(home) / "checkpoints"
     return sorted(d.glob("*.json")) if d.is_dir() else []
+
+
+# ---------------------------------------------------------------- 0.71.0: a self-test on real hardware
+
+def _info(kind: str, module: str | None) -> str:
+    try:
+        if kind == "tpm":
+            out = _run([_tool("tpm2_getcap"), "properties-fixed"], timeout=20).stdout.decode("utf-8", "replace")
+            vals = {}
+            for name in ("TPM2_PT_MANUFACTURER", "TPM2_PT_FIRMWARE_VERSION_1", "TPM2_PT_REVISION"):
+                i = out.find(name)
+                if i >= 0:
+                    seg = out[i:i + 200]
+                    m = __import__("re").search(r"(?:value|raw):\s*(\S+)", seg)
+                    vals[name.rsplit("_", 1)[-1].lower()] = m.group(1).strip('"') if m else "?"
+            return ", ".join(f"{k} {v}" for k, v in vals.items())
+        out = _run([_tool("pkcs11-tool"), "--module", str(module), "-L"], timeout=20).stdout.decode("utf-8", "replace")
+        keep = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("token label", "token manufacturer", "token model"))]
+        return "; ".join(keep[:3])
+    except HwKeyError as e:
+        return f"unknown ({e})"
+
+
+def selftest(kind: str, module: str | None = None, key_id: str | None = None, token: str | None = None, rounds: int = 3) -> dict:
+    """Check that this hardware works with Verfy, without touching the key Verfy uses: on a TPM a new key is made in a
+    temporary folder; on a PKCS #11 token an existing key (``key_id``) is only used, never made, so a YubiKey slot is
+    not overwritten. A report (``verfy.hw-selftest/1``) to keep or share: what was found, each step, the time a
+    signature takes."""
+    import platform
+    import sys
+    from . import __version__
+    report: dict[str, Any] = {"format": "verfy.hw-selftest/1", "verfy": __version__, "system": f"{sys.platform} {platform.machine()}",
+                              "kind": kind, "device": "", "steps": [], "ok": False}
+
+    def step(name: str, ok: bool, detail: str = "") -> bool:
+        report["steps"].append({"step": name, "ok": bool(ok), "detail": detail})
+        return ok
+    with tempfile.TemporaryDirectory() as t:
+        home = Path(t)
+        try:
+            report["device"] = _info(kind, module)
+            if kind == "tpm":
+                key = tpm_init(home)
+                step("make a P-256 key inside the TPM (fixedtpm, fixedparent)", True, key["thumbprint"])
+            else:
+                if not key_id:
+                    raise HwKeyError("give the id of a P-256 key already on the token (--id); the self-test never makes one")
+                key = pkcs11_init(home, str(module), key_id, token=token, existing=True)
+                step(f"read the public key of the token's key {key_id}", True, key["thumbprint"])
+            receipts, prev = [], "sha256:" + "0" * 64
+            for i in range(1, rounds + 1):
+                r = {"seq": i, "tool": "selftest", "verdict": "allow", "issued_at": f"2000-01-01T00:00:0{i}Z", "prev": prev}
+                receipts.append(r)
+                from .receipts import receipt_hash
+                prev = receipt_hash(r)
+            times, docs = [], []
+            for n in range(1, rounds + 1):
+                started = time.perf_counter()
+                doc = checkpoint(home, receipts[:n], key)
+                times.append((time.perf_counter() - started) * 1000)
+                doc.pop("_path", None)
+                docs.append(doc)
+            report["sign_ms"] = round(sorted(times)[len(times) // 2], 1)
+            step(f"sign {rounds} checkpoints in the hardware", True, f"median {report['sign_ms']} ms")
+            step("each signature checks with no hardware", all(check(d, receipts, key["jwk"])["ok"] for d in docs))
+            changed = receipts[:-1] + [{**receipts[-1], "verdict": "deny"}]
+            step("a changed ledger is caught", not check(docs[-1], changed, key["jwk"])["ok"])
+            other = dict(key["jwk"], x=docs[0]["jwk"]["y"])
+            step("another key is refused", not check(docs[-1], receipts, other)["ok"])
+            sigs = {d["signature"] for d in docs}
+            step("every signature is new (ECDSA with fresh randomness)", len(sigs) == len(docs))
+        except HwKeyError as e:
+            step("hardware", False, str(e))
+    report["ok"] = bool(report["steps"]) and all(s["ok"] for s in report["steps"])
+    return report
