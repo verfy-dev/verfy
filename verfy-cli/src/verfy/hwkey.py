@@ -155,51 +155,59 @@ def _run(argv: list[str], timeout: float = 60) -> subprocess.CompletedProcess:
 
 # TPM 2.0 ------------------------------------------------------------
 
-def _tpm_primary(work: Path) -> Path:
-    ctx = work / "primary.ctx"
-    _run([_tool("tpm2_createprimary"), "-C", "o", "-g", "sha256", "-G", "ecc", "-c", str(ctx)])
-    return ctx
-
-
 def _tpm_flush() -> None:
+    """Without a resource manager (tpm2-abrmd, the kernel's /dev/tpmrm0) each tool leaves what it loaded in the TPM,
+    which holds only a few objects at a time: flush them after each step. What the next step needs it loads again from
+    its saved context file."""
+    for kind in ("-t", "-l"):
+        try:
+            _run([_tool("tpm2_flushcontext"), kind], timeout=20)
+        except HwKeyError:
+            pass
+
+
+def _tpm(argv: list[str]) -> None:
     try:
-        _run([_tool("tpm2_flushcontext"), "-t"], timeout=20)
-    except HwKeyError:
-        pass
+        _run(argv)
+    finally:
+        _tpm_flush()
+
+
+def _tpm_load(work: Path, d: Path) -> Path:
+    primary, key = work / "primary.ctx", work / "key.ctx"
+    _tpm([_tool("tpm2_createprimary"), "-C", "o", "-g", "sha256", "-G", "ecc", "-c", str(primary)])
+    if not (d / "key.pub").is_file():
+        _tpm([_tool("tpm2_create"), "-C", str(primary), "-G", "ecc256:ecdsa-sha256", "-a", TPM_ATTRS,
+              "-u", str(d / "key.pub"), "-r", str(d / "key.priv")])
+    _tpm([_tool("tpm2_load"), "-C", str(primary), "-u", str(d / "key.pub"), "-r", str(d / "key.priv"), "-c", str(key)])
+    return key
 
 
 def tpm_init(home: Path) -> dict:
     d = _dir(home) / "tpm"
     d.mkdir(parents=True, exist_ok=True)
+    for f in ("key.pub", "key.priv"):
+        (d / f).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as t:
         work = Path(t)
         _tpm_flush()
-        try:
-            primary = _tpm_primary(work)
-            _run([_tool("tpm2_create"), "-C", str(primary), "-G", "ecc256:ecdsa-sha256", "-a", TPM_ATTRS,
-                  "-u", str(d / "key.pub"), "-r", str(d / "key.priv")])
-            _run([_tool("tpm2_load"), "-C", str(primary), "-u", str(d / "key.pub"), "-r", str(d / "key.priv"), "-c", str(work / "key.ctx")])
-            _run([_tool("tpm2_readpublic"), "-c", str(work / "key.ctx"), "-f", "der", "-o", str(work / "key.der")])
-            jwk = point_to_jwk((work / "key.der").read_bytes())
-        finally:
-            _tpm_flush()
+        key = _tpm_load(work, d)
+        _tpm([_tool("tpm2_readpublic"), "-c", str(key), "-f", "der", "-o", str(work / "key.der")])
+        jwk = point_to_jwk((work / "key.der").read_bytes())
     return _save_key(home, {"kind": "tpm", "attributes": TPM_ATTRS, "where": str(d)}, jwk)
 
 
 def _tpm_sign(home: Path, key: dict, msg: bytes) -> bytes:
     d = Path(key["where"])
+    if not (d / "key.pub").is_file():
+        raise HwKeyError(f"the TPM key's blobs are not in {d}")
     with tempfile.TemporaryDirectory() as t:
         work = Path(t)
         (work / "msg").write_bytes(msg)
         _tpm_flush()
-        try:
-            primary = _tpm_primary(work)
-            _run([_tool("tpm2_load"), "-C", str(primary), "-u", str(d / "key.pub"), "-r", str(d / "key.priv"), "-c", str(work / "key.ctx")])
-            _run([_tool("tpm2_sign"), "-c", str(work / "key.ctx"), "-g", "sha256", "-s", "ecdsa", "-f", "plain",
-                  "-o", str(work / "sig"), str(work / "msg")])
-            return to_der((work / "sig").read_bytes())
-        finally:
-            _tpm_flush()
+        ctx = _tpm_load(work, d)
+        _tpm([_tool("tpm2_sign"), "-c", str(ctx), "-g", "sha256", "-s", "ecdsa", "-f", "plain", "-o", str(work / "sig"), str(work / "msg")])
+        return to_der((work / "sig").read_bytes())
 
 
 # PKCS #11 -----------------------------------------------------------
