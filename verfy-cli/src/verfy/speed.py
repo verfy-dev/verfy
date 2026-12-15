@@ -92,6 +92,31 @@ def hook_process(n: int = 25) -> dict:
     return {**_pct(times[2:]), "python_start_p50": _pct(bare)["p50"]}
 
 
+def hook_daemon(n: int = 40) -> dict:
+    """0.72.0: the hook as an agent runs it (a new process each call, through the installed `verfy` command when there
+    is one), answered by the hook daemon (`verfy hookd enable`)."""
+    import shutil
+    payload = json.dumps({"session_id": "speed", "tool_name": "Bash", "tool_input": {"command": "npm test"}, "cwd": os.getcwd()})
+    from . import __version__
+    exe = shutil.which("verfy")
+    if exe:  # the installed command only when it is this Verfy, not an older one elsewhere on PATH
+        got = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)  # noqa: S603
+        exe = exe if __version__ in (got.stdout + got.stderr) else None
+    cmd = [exe] if exe else [sys.executable, "-m", "verfy"]
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "VERFY_HOME": tmp, "PYTHONIOENCODING": "utf-8"}
+        subprocess.run([*cmd, "hookd", "enable"], capture_output=True, env=env, timeout=60)  # noqa: S603
+        try:
+            times = []
+            for _ in range(n):
+                t = time.perf_counter()
+                subprocess.run([*cmd, "hook", "pre-tool-use"], input=payload, text=True, capture_output=True, env=env, timeout=60)  # noqa: S603
+                times.append((time.perf_counter() - t) * 1000)
+        finally:
+            subprocess.run([*cmd, "hookd", "disable"], capture_output=True, env=env, timeout=60)  # noqa: S603
+    return {**_pct(times[3:]), "via": "verfy" if exe else "python -m verfy"}
+
+
 def _actions() -> tuple[list[dict], dict]:
     from . import asb
     from .precheck import load_policy
@@ -146,6 +171,7 @@ def run(hook: bool = True) -> dict:
     out = {"in_process": in_process(), "recorder": recorder(), "parallel": parallel(), "memory": memory()}
     if hook:
         out["hook_process"] = hook_process()
+        out["hook_daemon"] = hook_daemon()
     out["over_target"] = [k for k, limit in TARGETS.items() if out[k].get("p95", 0) > limit]
     out["platform"] = f"{sys.platform}, Python {sys.version.split()[0]}"
     return out
@@ -153,17 +179,19 @@ def run(hook: bool = True) -> dict:
 
 def report(res: dict) -> str:
     lines = [f"Verfy decision time on this computer ({res['platform']}), milliseconds"]
-    names = {"in_process": "in-process decision", "recorder": "Recorder.guard + receipt", "hook_process": "hook process (cold start)"}
+    names = {"in_process": "in-process decision", "recorder": "Recorder.guard + receipt", "hook_process": "hook process (cold start)",
+             "hook_daemon": "hook process, with hookd"}
     par = res.get("parallel")
     if par:
         lines.append(f"  {'100 agents at once':28} n={par['n']:<5} P50 {par['p50']:>8}  P95 {par['p95']:>8}  P99 {par['p99']:>8}   {par['per_second']} decisions a second")
     if res.get("memory"):
         lines.append(f"  {'engine memory (peak)':28} {res['memory']['peak_kib']} KiB")
-    for k in ("in_process", "recorder", "hook_process"):
+    for k in ("in_process", "recorder", "hook_process", "hook_daemon"):
         r = res.get(k)
         if not r:
             continue
         target = TARGETS.get(k)
-        tail = f"   target P95 < {target:g}{'  OVER' if k in res['over_target'] else ''}" if target else f"   (Python alone starts in {r.get('python_start_p50')})"
+        tail = f"   target P95 < {target:g}{'  OVER' if k in res['over_target'] else ''}" if target else \
+            (f"   (Python alone starts in {r.get('python_start_p50')})" if k == "hook_process" else f"   (through {r.get('via')})")
         lines.append(f"  {names[k]:28} n={r['n']:<5} P50 {r['p50']:>8}  P95 {r['p95']:>8}  P99 {r['p99']:>8}{tail}")
     return "\n".join(lines)

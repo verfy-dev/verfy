@@ -12,6 +12,10 @@ def main(argv: list[str] | None = None) -> int:
         from .winsandbox import launch
         return launch(args[1:])
     if len(args) == 2 and args[0] == "hook" and not args[1].startswith("-"):
+        from . import hookd  # 0.72.0: answered from memory when `verfy hookd enable` is on, before anything heavy loads
+        code = hookd.hook(args)
+        if code is not None:
+            return code
         from . import hookenv
         code = hookenv.run(args[1])
         if code is not None:

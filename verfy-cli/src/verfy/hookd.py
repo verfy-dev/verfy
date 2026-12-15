@@ -1,0 +1,369 @@
+"""A hook that stays in memory (0.72.0): ``verfy hookd``.
+
+An agent's hook runs ``verfy hook EVENT`` on every tool call, and each run starts Python and loads Verfy again. The
+daemon loads it once and answers the hook from memory: ``verfy hook`` (entry.py) sends the call to it before loading
+anything heavy, and only falls back to answering itself when the daemon is not there. The rules are the same code, in
+the same order: the daemon runs the same hook function, one call at a time, with the caller's folder, its input bytes
+and its ``VERFY_*`` and agents' environment variables.
+
+Safety:
+- the daemon listens only on this computer: a Unix socket in Verfy's folder (0600), or on Windows a loopback port;
+- every request carries an HMAC-SHA256 with a secret only the person's own account can read (``hookd.state``, 0600),
+  and every answer carries one back over the request's nonce, so another program on the port can neither get answers
+  nor give them;
+- a daemon from another Verfy version answers nothing and stops; it also stops when its files change (an update) or
+  after six idle hours;
+- anything wrong (no daemon, a timeout, an answer that does not check) and ``verfy hook`` answers the call itself, as
+  before: the daemon makes the hook faster, never more permissive.
+
+The client side (``hook``, ``call``) imports only what Python has loaded already plus ``socket``, so the hook does not
+pay for JSON, regular expressions or OpenSSL before it knows whether the daemon answers.
+
+``verfy hookd enable`` starts it and keeps it started (the first hook call after a reboot starts it again);
+``disable``, ``status``, ``stop``.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import sys
+
+STATE = "hookd.state"
+ENABLED = "hookd.enabled"
+IDLE = 6 * 3600
+MAX = 16 * 1024 * 1024
+ENV_PREFIXES = ("VERFY_", "CLAUDE_", "CURSOR_", "GEMINI_", "CODEX_", "COPILOT_", "WINDSURF_", "DEVIN_")
+NOT_HANDLED = 254
+MAGIC_Q, MAGIC_A = b"VFYQ1", b"VFYA1"
+
+
+def _home() -> str:
+    return os.environ.get("VERFY_HOME") or os.path.join(os.path.expanduser("~"), ".verfy")
+
+
+# ---------------------------------------------------------------- framing and HMAC, with nothing to import
+
+def _sha256():
+    try:
+        from _sha2 import sha256  # built in to CPython 3.12+, no OpenSSL to load
+    except ImportError:
+        from hashlib import sha256
+    return sha256
+
+
+def hmac256(key: bytes, msg: bytes) -> str:
+    sha256 = _sha256()
+    if len(key) > 64:
+        key = sha256(key).digest()
+    key = key.ljust(64, b"\0")
+    inner = sha256(bytes(b ^ 0x36 for b in key) + msg).digest()
+    return sha256(bytes(b ^ 0x5C for b in key) + inner).hexdigest()
+
+
+def _same(a: str, b: str) -> bool:
+    try:
+        from _operator import _compare_digest
+    except ImportError:
+        from hmac import compare_digest as _compare_digest
+    return _compare_digest(a.encode("ascii", "replace"), b.encode("ascii", "replace"))
+
+
+def frame(fields: list[bytes]) -> bytes:
+    return b"".join(len(f).to_bytes(4, "big") + f for f in fields)
+
+
+def unframe(data: bytes, n: int) -> list[bytes]:
+    out, i = [], 0
+    for _ in range(n):
+        if i + 4 > len(data):
+            raise ValueError("short")
+        k = int.from_bytes(data[i:i + 4], "big")
+        out.append(data[i + 4:i + 4 + k])
+        if len(out[-1]) != k:
+            raise ValueError("short")
+        i += 4 + k
+    if i != len(data):
+        raise ValueError("trailing bytes")
+    return out
+
+
+def _recv_all(conn, limit: int = MAX) -> bytes:
+    chunks, size = [], 0
+    while True:
+        b = conn.recv(65536)
+        if not b:
+            break
+        chunks.append(b)
+        size += len(b)
+        if size > limit:
+            raise ValueError("too large")
+    return b"".join(chunks)
+
+
+def read_state(home: str) -> dict | None:
+    try:
+        with open(os.path.join(home, STATE), encoding="ascii") as f:
+            version, kind, addr, token, pid = f.read().split("\n")[:5]
+        return {"version": version, "unix": kind == "unix", "addr": addr, "token": bytes.fromhex(token), "pid": int(pid)}
+    except (OSError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- the daemon
+
+def _package_stamp() -> float:
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        return max(os.stat(os.path.join(here, n)).st_mtime for n in os.listdir(here) if n.endswith(".py"))
+    except (OSError, ValueError):
+        return 0.0
+
+
+class Daemon:
+    def __init__(self, home):
+        import secrets
+        import socket
+        import threading
+        import time
+        from . import __version__
+        self.home, self.version = str(home), __version__
+        self.token = secrets.token_bytes(32)
+        self.lock = threading.Lock()
+        self.last = time.time()
+        self.stamp = _package_stamp()
+        self.stop = False
+        self.unix = hasattr(socket, "AF_UNIX") and sys.platform != "win32"
+        os.makedirs(self.home, exist_ok=True)
+        if self.unix:
+            self.addr = os.path.join(self.home, "hookd.sock")
+            try:
+                os.unlink(self.addr)
+            except OSError:
+                pass
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            old = os.umask(0o177)
+            try:
+                self.sock.bind(self.addr)
+            finally:
+                os.umask(old)
+        else:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.bind(("127.0.0.1", 0))
+            self.addr = str(self.sock.getsockname()[1])
+        self.sock.listen(32)
+        self.sock.settimeout(30)
+
+    def write_state(self) -> None:
+        from .fileio import atomic_write
+        atomic_write(os.path.join(self.home, STATE),
+                     "\n".join([self.version, "unix" if self.unix else "tcp", self.addr, self.token.hex(), str(os.getpid())]), mode=0o600)
+
+    def serve(self) -> int:
+        import socket
+        import threading
+        import time
+        self.write_state()
+        try:
+            while not self.stop:
+                try:
+                    conn, _ = self.sock.accept()
+                except socket.timeout:
+                    if time.time() - self.last > IDLE or _package_stamp() != self.stamp:
+                        break
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+        finally:
+            self.close()
+        return 0
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        st = read_state(self.home)
+        if st and st["pid"] == os.getpid():
+            try:
+                os.unlink(os.path.join(self.home, STATE))
+            except OSError:
+                pass
+        if self.unix:
+            try:
+                os.unlink(self.addr)
+            except OSError:
+                pass
+
+    def handle(self, conn) -> None:
+        import time
+        try:
+            conn.settimeout(120)
+            data = _recv_all(conn)
+            if not data.startswith(MAGIC_Q):
+                return
+            fields = unframe(data[len(MAGIC_Q):], 8)
+            body, given = frame(fields[:7]), fields[7].decode("ascii", "replace")
+            if not _same(given, hmac256(self.token, body)):
+                return  # not ours: no answer at all
+            version, op, nonce = (f.decode("utf-8") for f in fields[:3])
+            if version != self.version:
+                code, out, err = NOT_HANDLED, "", ""
+                self.stop = True
+            elif op == "stop":
+                code, out, err = 0, "", ""
+                self.stop = True
+            elif op == "ping":
+                code, out, err = 0, self.version, ""
+            else:
+                argv = fields[3].decode("utf-8").split("\0")
+                cwd = fields[4].decode("utf-8")
+                env = dict(x.split("=", 1) for x in fields[5].decode("utf-8").split("\0") if "=" in x)
+                code, out, err = self.run(argv, cwd, env, fields[6])
+            answer = frame([str(code).encode(), out.encode("utf-8"), err.encode("utf-8")])
+            conn.sendall(MAGIC_A + answer + frame([hmac256(self.token, nonce.encode() + answer).encode()]))
+        except (OSError, ValueError, UnicodeDecodeError):
+            pass
+        finally:
+            self.last = time.time()
+            try:
+                conn.close()
+            except OSError:
+                pass
+            if self.stop:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+
+    def run(self, argv: list[str], cwd: str, env: dict, stdin: bytes) -> tuple[int, str, str]:
+        if len(argv) != 2 or argv[0] != "hook":
+            return NOT_HANDLED, "", ""
+        env = {k: v for k, v in env.items() if k.startswith(ENV_PREFIXES)}
+        with self.lock:
+            saved_env = {k: v for k, v in os.environ.items() if k.startswith(ENV_PREFIXES)}
+            saved_cwd = os.getcwd()
+            saved_io = sys.stdin, sys.stdout, sys.stderr
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                for k in saved_env:
+                    os.environ.pop(k, None)
+                os.environ.update(env)
+                if cwd and os.path.isdir(cwd):
+                    os.chdir(cwd)
+                # the caller's bytes as they came, so the hook decodes them as it would there (hook.read_input)
+                sys.stdin = io.TextIOWrapper(io.BytesIO(stdin), encoding="utf-8")
+                sys.stdout, sys.stderr = out, err
+                from . import hookenv
+                try:
+                    code = hookenv.run(argv[1])
+                except SystemExit as e:
+                    code = e.code if isinstance(e.code, int) else 1
+                if code is None:
+                    code = NOT_HANDLED
+            except Exception:  # noqa: BLE001 - the caller answers it itself
+                code = NOT_HANDLED
+            finally:
+                sys.stdin, sys.stdout, sys.stderr = saved_io
+                for k in [k for k in os.environ if k.startswith(ENV_PREFIXES)]:
+                    os.environ.pop(k, None)
+                os.environ.update(saved_env)
+                try:
+                    os.chdir(saved_cwd)
+                except OSError:
+                    pass
+        if code == NOT_HANDLED:
+            return NOT_HANDLED, "", ""
+        return int(code), out.getvalue(), err.getvalue()
+
+
+# ---------------------------------------------------------------- the client (entry.py), kept light
+
+def call(home: str, argv: list[str], stdin: bytes, *, op: str = "hook", timeout: float = 120.0) -> dict | None:
+    """The daemon's answer, checked; None when there is no daemon or its answer cannot be trusted."""
+    import socket
+    from . import __version__
+    st = read_state(str(home))
+    if st is None:
+        return None
+    nonce = os.urandom(16).hex()
+    env = "\0".join(f"{k}={v}" for k, v in os.environ.items() if k.startswith(ENV_PREFIXES) and "\0" not in v)
+    fields = [__version__.encode(), op.encode(), nonce.encode(), "\0".join(argv).encode("utf-8"), os.getcwd().encode("utf-8"),
+              env.encode("utf-8"), stdin]
+    body = frame(fields)
+    msg = MAGIC_Q + body + frame([hmac256(st["token"], body).encode()])
+    try:
+        if st["unix"]:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(0.5)
+            s.connect(st["addr"])
+        else:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(0.5)
+            s.connect(("127.0.0.1", int(st["addr"])))
+        try:
+            s.settimeout(timeout)
+            s.sendall(msg)
+            s.shutdown(socket.SHUT_WR)
+            data = _recv_all(s)
+        finally:
+            s.close()
+        if not data.startswith(MAGIC_A):
+            return None
+        code, out, err, given = unframe(data[len(MAGIC_A):], 4)
+    except (OSError, ValueError):
+        return None
+    answer = frame([code, out, err])
+    if not _same(given.decode("ascii", "replace"), hmac256(st["token"], nonce.encode() + answer)):
+        return None
+    try:
+        c = int(code)
+    except ValueError:
+        return None
+    if c == NOT_HANDLED:
+        return None
+    return {"code": c, "out": out.decode("utf-8"), "err": err.decode("utf-8")}
+
+
+def start(home) -> None:
+    """Start the daemon in the background, detached from the caller."""
+    import subprocess
+    cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "verfy"]
+    kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if sys.platform == "win32":
+        kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen([*cmd, "hookd", "run"], **kw)  # noqa: S603 - this Verfy
+
+
+def hook(argv: list[str]) -> int | None:
+    """``verfy hook EVENT`` through the daemon; None to answer it here (the input is left for that)."""
+    home = _home()
+    if not os.path.exists(os.path.join(home, ENABLED)):
+        return None
+    buf = getattr(sys.stdin, "buffer", None)
+    data = buf.read(MAX + 1) if buf is not None else sys.stdin.read().encode("utf-8")
+    ans = call(home, argv, data)
+    if ans is None:
+        sys.stdin = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
+        try:
+            if read_state(home) is None:
+                start(home)  # for the next call; this one is answered here
+        except OSError:
+            pass
+        return None
+    sys.stdout.write(ans["out"])
+    sys.stdout.flush()
+    if ans["err"]:
+        sys.stderr.write(ans["err"])
+        sys.stderr.flush()
+    return ans["code"]
+
+
+def status(home) -> dict:
+    st = read_state(str(home))
+    alive = st is not None and call(str(home), ["ping"], b"", op="ping", timeout=3) is not None
+    return {"enabled": os.path.exists(os.path.join(str(home), ENABLED)), "running": alive,
+            "pid": st["pid"] if st else None, "version": st["version"] if st else None}

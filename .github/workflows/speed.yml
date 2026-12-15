@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           verfy bench speed --json > speed-${{ matrix.os }}.json || true
-          python -c "import json,sys; d=json.load(open(sys.argv[1])); [print(k, {x: d[k].get(x) for x in ('p50','p95','p99','per_second','peak_kib','python_start_p50') if x in d[k]}) for k in ('in_process','parallel','recorder','hook_process','memory') if k in d]" speed-${{ matrix.os }}.json
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); [print(k, {x: d[k].get(x) for x in ('p50','p95','p99','per_second','peak_kib','python_start_p50') if x in d[k]}) for k in ('in_process','parallel','recorder','hook_process','hook_daemon','memory') if k in d]" speed-${{ matrix.os }}.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speed-${{ matrix.os }}

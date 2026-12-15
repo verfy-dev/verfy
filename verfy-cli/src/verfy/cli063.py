@@ -343,6 +343,12 @@ def register(sub) -> None:
     x.add_argument("url")
     x.set_defaults(fn=cmd_oauth)
 
+    p = sub.add_parser("hookd", help="0.72.0: keep the hook in memory so each tool call is answered without starting Verfy again")
+    p.add_argument("action", choices=("enable", "disable", "status", "stop", "run"),
+                   help="enable: start it and keep it started; disable: stop it and answer the hook as before; run: in the foreground")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_hookd)
+
     p = sub.add_parser("undo", help="put back files an agent changed or deleted, from Verfy's file journal")
     p.add_argument("session", nargs="?", help="the journal id from `verfy undo --list`, a session id, or latest")
     p.add_argument("--list", action="store_true", help="the sessions with changes to put back")
@@ -583,6 +589,35 @@ def _hwkey_attest(args, home: Path) -> int:
     except (tpmattest.AttestError, OSError, ValueError, KeyError) as e:
         print(f"verfy hwkey: {e}", file=sys.stderr)
         return 1
+
+
+def cmd_hookd(args) -> int:
+    """0.72.0: the hook daemon (hookd.py)."""
+    from . import hookd
+    from .cli import verfy_home
+    home = verfy_home()
+    if args.action == "run":
+        return hookd.Daemon(home).serve()
+    if args.action == "enable":
+        home.mkdir(parents=True, exist_ok=True)
+        (home / hookd.ENABLED).write_text("on\n", "utf-8")
+        if not hookd.status(home)["running"]:
+            hookd.start(home)
+            for _ in range(100):
+                if hookd.status(home)["running"]:
+                    break
+                time.sleep(0.1)
+    if args.action in ("disable", "stop"):
+        if args.action == "disable":
+            (home / hookd.ENABLED).unlink(missing_ok=True)
+        hookd.call(home, ["stop"], b"", op="stop", timeout=5)
+    st = hookd.status(home)
+    if args.json:
+        print(json.dumps(st))
+    else:
+        print(f"Hook daemon: {'running' if st['running'] else 'not running'}" + (f" (pid {st['pid']}, verfy {st['version']})" if st["running"] else "")
+              + f"; {'on: verfy hook is answered from memory' if st['enabled'] else 'off: verfy hook starts Verfy each time'}")
+    return 0 if args.action != "enable" or st["running"] else 1
 
 
 def cmd_undo(args) -> int:
