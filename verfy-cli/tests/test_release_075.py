@@ -105,14 +105,14 @@ class Signer(unittest.TestCase):
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir="/tmp"))
-        self.key = Key.generate()
+        self.pair = Key.generate()
         self.path = str(self.dir / "s.sock")
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.srv.bind(self.path)
         self.srv.listen(4)
         self.stop = False
 
-        def loop(seed=self.key.secret, public=self.key.public):
+        def loop(seed=self.pair.secret, public=self.pair.public):
             while not self.stop:
                 try:
                     c, _ = self.srv.accept()
@@ -126,8 +126,8 @@ class Signer(unittest.TestCase):
         self.srv.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def public_file(self, key=None, sock=None):
-        k = key or self.key
+    def public_file(self, pair=None, sock=None):
+        k = pair or self.pair
         from verfy.receipts import b64u
         d = {"kty": "Ed25519", "kid": k.kid, "public": b64u(k.public), "hash_salt": b64u(k.salt), "signer": {"socket": sock or self.path}}
         p = self.dir / "key.json"
@@ -139,8 +139,8 @@ class Signer(unittest.TestCase):
         self.assertIsInstance(k, RemoteKey)
         self.assertNotIn("secret", json.loads((self.dir / "key.json").read_text()))
         sig = k.sign(b"a receipt")
-        self.assertTrue(ed25519.verify(self.key.public, b"a receipt", sig))
-        self.assertEqual(k.hash_salt(), self.key.salt)
+        self.assertTrue(ed25519.verify(self.pair.public, b"a receipt", sig))
+        self.assertEqual(k.hash_salt(), self.pair.salt)
 
     def test_a_ledger_signed_by_the_signer_verifies(self):
         from verfy.receipts import Ledger, verify_ledger
@@ -149,7 +149,7 @@ class Signer(unittest.TestCase):
                    decision={"verdict": "allow", "kind": "shell", "findings": []}, outcome={"status": "ok"},
                    policy_sha256="sha256:" + "0" * 64)
         rows = [json.loads(x) for x in (self.dir / "ledger.jsonl").read_text().splitlines()]
-        self.assertTrue(verify_ledger(rows, self.key.public)["ok"])
+        self.assertTrue(verify_ledger(rows, self.pair.public)["ok"])
 
     def test_another_key_or_no_signer_is_an_error(self):
         other = Key.generate()
