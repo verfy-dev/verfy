@@ -2,7 +2,7 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
-## 0.73.0 (2026-12-15)
+## 0.73.0 (2026-12-16)
 
 The fixes for an outside audit of 0.71.0, which installed Verfy in an isolated machine and tried to get past it from
 the inside. Each finding was reproduced here first, fixed, and kept as a test and in the bypass corpus.
