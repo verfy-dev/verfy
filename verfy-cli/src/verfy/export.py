@@ -166,7 +166,7 @@ def acta(receipts: list[dict], key: Key) -> list[dict]:
             payload["sandbox_state"] = "enabled"
         if prev is not None:
             payload["previousReceiptHash"] = prev
-        sig = ed25519.sign(key.secret, canonical_bytes(payload))
+        sig = key.sign(canonical_bytes(payload))
         rec = {"payload": payload, "signature": {"alg": "EdDSA", "kid": key.kid, "sig": sig.hex()}}
         prev = hashlib.sha256(canonical_bytes(rec)).hexdigest()
         out.append(rec)
@@ -244,7 +244,7 @@ def aar(receipts: list[dict], key: Key) -> list[str]:
         if prev is not None:
             rec["prev_hash"] = prev
         rec["public_key"] = pub
-        rec["signature"] = ed25519.sign(key.secret, aar_signed_bytes(rec)).hex()
+        rec["signature"] = key.sign(aar_signed_bytes(rec)).hex()
         line = aar_line(rec)
         prev = hashlib.sha256(line.encode("utf-8")).hexdigest()
         lines.append(line)

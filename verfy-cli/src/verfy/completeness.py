@@ -286,7 +286,7 @@ def sign(res: dict, key) -> dict:
     from .receipts import b64u
     body = {**res, "unobserved": res["unobserved"][:200], "kid": key.kid, "public": b64u(key.public),
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def report(res: dict) -> str:

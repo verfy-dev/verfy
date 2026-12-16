@@ -146,7 +146,7 @@ def export_statement(receipt: dict, key, issuer: str | None = None) -> bytes:
     payload = canonical_bytes(receipt)
     protected = cbor({H_ALG: ALG_EDDSA, H_CTY: CONTENT_TYPE, H_KID: key.kid.encode(),
                       H_CWT: {CWT_ISS: issuer or key.kid, CWT_SUB: receipt_hash(receipt)}})
-    sig = ed25519.sign(key.secret, _sig_structure(protected, payload))
+    sig = key.sign(_sig_structure(protected, payload))
     return cbor(Tag(TAG_SIGN1, [protected, {}, payload, sig]))
 
 

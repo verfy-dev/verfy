@@ -1,0 +1,44 @@
+# 0.75.0: every hour, the version PyPI serves is checked against every other place that names it (the GitHub release,
+# the standalone builds, the Action, verfy.dev's home page and changelog, the release notes): scripts/release_consistency.py.
+# A release that is still being built is given two hours; after that a difference opens an issue (one, not one an hour).
+name: Release consistency
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    name: Every place says the same version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r v hours < <(curl -fsS https://pypi.org/pypi/verfy/json | python -c "
+          import json, sys, datetime as d
+          j = json.load(sys.stdin); v = j['info']['version']
+          t = min(d.datetime.fromisoformat(f['upload_time_iso_8601'].replace('Z', '+00:00')) for f in j['releases'][v])
+          print(v, int((d.datetime.now(d.timezone.utc) - t).total_seconds() // 3600))")
+          echo "PyPI serves $v, uploaded $hours hour(s) ago"
+          if python scripts/release_consistency.py "$v" > report.txt 2>&1; then cat report.txt; exit 0; fi
+          cat report.txt
+          if [ "$hours" -lt 2 ]; then echo "released under two hours ago: the builds may still be running"; exit 0; fi
+          title="Release $v: not every place says $v"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[].number')" ]; then
+            { echo "The hourly check found places that do not say $v (PyPI's version) two hours or more after the release:"; echo; echo '```'; cat report.txt; echo '```'; } > body.md
+            gh issue create --title "$title" --body-file body.md
+          fi
+          exit 1

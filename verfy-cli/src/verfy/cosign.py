@@ -122,7 +122,7 @@ def cosign_line(body: str, name: str, key: Key, timestamp: int | None = None) ->
     if not _NAME.match(name):
         raise CosignError("a witness name has no spaces or + signs")
     ts = int(time.time()) if timestamp is None else timestamp
-    sig = ed25519.sign(key.secret, _signed_message(body, ts))
+    sig = key.sign(_signed_message(body, ts))
     raw = key_id(name, COSIGNATURE, key.public) + ts.to_bytes(8, "big") + sig
     return f"{DASH} {name} {base64.b64encode(raw).decode()}"
 

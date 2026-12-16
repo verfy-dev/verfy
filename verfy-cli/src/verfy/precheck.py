@@ -751,6 +751,24 @@ def output_options(n: str, a: list[str]) -> list[str]:
                 out.append(a[i + 1])  # -sSLo FILE: flags bundled, the option last
     return out
 
+
+# 0.75.0: the commands that put a path together from pieces (`cat $(printf %s ~/.ve rfy/key.json)`); a substitution
+# that lists files (find, ls, git ls-files) is read as it was
+BUILDERS = ("printf", "echo", "tr", "rev", "base64", "xxd", "sed", "awk", "gawk", "perl", "python", "python3", "node",
+            "ruby", "cut", "paste", "printenv", "eval", "od", "openssl", "basenc", "iconv", "jq", "head", "tail", "cat")
+
+
+def _built(p: str, reading: bool = False) -> bool:
+    """``p`` is (or holds) a command substitution: any for a write, one that builds text for a read."""
+    m = re.search(r"\$\(\s*([^\s()|;&]+)|`\s*([^\s`|;&]+)", p)
+    if not m:
+        return False
+    word = (m.group(1) or m.group(2) or "").rsplit("/", 1)[-1].lower()
+    if word in BUILDERS:
+        return True
+    # a write whose whole path is a substitution (`> $(ls ~/.v*/p*)`); `report.$(date +%s).log` names its own file
+    return not reading and not re.sub(r"\$\([^()]*\)|`[^`]*`|[\"'/]", "", p).strip()
+
 def _read(s: dict) -> list[str]:
     p = list(s["inp"])
     if s["name"] in READERS:
@@ -1396,6 +1414,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             out.append(own)
         for p in _written(s):
             if "$" in p or "`" in p:
+                if _built(p):
+                    out.append(_f("VFY-SH-047", "ask", f"Writes to {p[:120]}, a path this command builds while it runs: "
+                                                       "Verfy cannot see where it leads."))
                 continue
             abs_ = ctx.path(p, here)
             own = ctx.guards_verfy(abs_)
@@ -1410,6 +1431,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
                 out.append(_f("VFY-SH-011", "deny", f"Changes {p}, which is protected (`{hit}`)."))
         for p in _read(s):
             if "$" in p or "`" in p:
+                if _built(p, reading=True):
+                    out.append(_f("VFY-SH-047", "ask", f"Reads {p[:120]}, a path this command puts together from pieces "
+                                                       "while it runs: Verfy cannot see where it leads."))
                 continue
             abs_ = ctx.path(p, here)
             if ctx.sensitive(abs_):
@@ -2277,6 +2301,9 @@ def stopped(stop: Any, agent: str) -> str | None:
     reason = f" ({str(info['reason'])[:200]})" if info.get("reason") else ""
     if info.get("by") == "team":
         return f"Your team stopped {who} in Verfy Cloud{reason}. Nothing runs until the team resumes them there."
+    if info.get("by") == "protect":  # 0.75.0: the administrator's lock is on and its policy cannot be read (syslock.py)
+        return ("Verfy's locked policy cannot be read while `sudo verfy protect on` is on, so nothing runs. An administrator "
+                "runs `sudo verfy protect on` again to put it back, or `sudo verfy protect off`.")
     if info.get("by") == "lifecycle":  # the agent registry (lifecycle.py): suspended, retired, expired or not approved
         return f"{who[0].upper()}{who[1:]} is {str(info.get('reason') or 'blocked in the agent registry')[:300]}."
     return f"A person stopped {who} with `verfy stop`{reason}. Nothing runs until a person runs `verfy resume` in a terminal."

@@ -50,7 +50,7 @@ def _iso(t: datetime) -> str:
 
 def _sign(body: dict, key: Key) -> dict:
     body = {k: v for k, v in body.items() if k != "sig"}
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def _verify(doc: dict, public: bytes) -> bool:
@@ -489,7 +489,7 @@ def agent_jwt(owner: Key, cert: dict, *, ttl: int = 3600, scope: list[str] | Non
     if audience:
         claims["aud"] = audience
     signing = _jwt_part({"alg": "EdDSA", "typ": "JWT", "kid": did_key(owner.public)}) + "." + _jwt_part(claims)
-    return signing + "." + b64u(ed25519.sign(owner.secret, signing.encode("ascii")))
+    return signing + "." + b64u(owner.sign(signing.encode("ascii")))
 
 
 def verify_agent_jwt(token: str, owner_public: bytes, *, audience: str | None = None, revocations: list[dict] | None = None,

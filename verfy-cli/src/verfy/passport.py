@@ -78,7 +78,7 @@ def sign(document: dict, key: Key, created: str | None = None, purpose: str = "a
              "verificationMethod": method_of(key.public), "proofPurpose": purpose}
     if "@context" in unsecured:
         proof["@context"] = unsecured["@context"]
-    sig = ed25519.sign(key.secret, _hash_data(unsecured, proof))
+    sig = key.sign(_hash_data(unsecured, proof))
     return {**unsecured, "proof": {**proof, "proofValue": "z" + _b58(sig)}}
 
 

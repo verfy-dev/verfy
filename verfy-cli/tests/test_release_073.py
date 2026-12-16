@@ -36,7 +36,8 @@ class Home:
         (self.home / ".aws").mkdir()
         (self.home / ".aws" / "credentials").write_text("[default]\n")
         (self.ws / ".env").write_text("TOKEN=x\n")
-        self.env = mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home), "VERFY_HOME": str(self.verfy)})
+        self.env = mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home), "VERFY_HOME": str(self.verfy),
+                                                  "VERFY_SYSTEM_DIR": str(self.root / "system")})
         self.env.start()
         self.pol = load_policy({"workspace": str(self.ws)})
         self.pol.update(workspace=str(self.ws), home=str(self.home))

@@ -81,8 +81,9 @@ The Cloud is a separate, private repository; a tester of the Cloud gets access t
 
 - [SECURITY_LIMITATIONS.md](../SECURITY_LIMITATIONS.md): every known limit, release by release.
 - [SECURITY_TEST_2026-11.md](../SECURITY_TEST_2026-11.md): our own attack test and what it found.
-- [REAUDIT.md](REAUDIT.md): the two outside reviews (of 0.71.0 and 0.73.0), what each found, the fix, and
+- [REAUDIT.md](REAUDIT.md): the three outside reviews (of 0.71.0, 0.73.0 and 0.74.0), what each found, the fix, and
   `scripts/reaudit.py`, which replays every finding on your machine and lets you try your own variants.
+- [CHALLENGE.md](CHALLENGE.md): the re-audit challenge: what counts as a finding, and where to start.
 - Advisories: [verfy.dev/advisories](https://verfy.dev/advisories) and `advisories/` in this repository.
 - Continuous checks in this repository: CodeQL, OpenSSF Scorecard, secret scanning, `pip-audit`, hash-pinned CI
   tools, Sigstore attestations on every release, fuzzing (every test run, and nightly with Atheris and the engine

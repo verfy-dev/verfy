@@ -7,7 +7,7 @@ Any program can sign receipts for its own actions too: ``verfy.record()``,
 """
 
 
-__version__ = "0.74.0"
+__version__ = "0.75.0"
 
 import os as _os  # noqa: E402
 import sys as _sys  # noqa: E402

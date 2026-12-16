@@ -112,7 +112,7 @@ def signed_result(res: dict, corpus_bytes: bytes, key, version: str) -> dict:
             "attacks": res["attacks"], "harmless": res["harmless"], "misses": [m["id"] for m in res["misses"]],
             "false_alarms": [a["id"] for a in res["false_alarms"]], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "kid": key.kid, "public": b64u(key.public)}
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def verify_result(doc: Any, corpus_bytes: bytes | None = None) -> dict:

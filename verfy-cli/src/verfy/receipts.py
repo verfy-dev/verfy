@@ -50,6 +50,10 @@ class Key:
     def generate(cls) -> "Key":
         return cls(ed25519.generate_secret(), secrets.token_bytes(32))
 
+    def sign(self, msg: bytes) -> bytes:
+        """An Ed25519 signature of ``msg`` (0.75.0: a key held by the signer signs there, see RemoteKey)."""
+        return ed25519.sign(self.secret, msg)
+
     def to_json(self, include_secret: bool = True) -> dict:
         d = {"kty": "Ed25519", "kid": self.kid, "public": b64u(self.public)}
         if include_secret:
@@ -60,6 +64,8 @@ class Key:
 
     @classmethod
     def from_json(cls, d: dict) -> "Key":
+        if "secret" not in d and isinstance(d.get("signer"), dict):
+            return RemoteKey(d)  # 0.75.0: `sudo verfy protect on --signer` moved the secret out of this file
         k = cls(unb64u(d["secret"]), unb64u(d["hash_salt"]) if d.get("hash_salt") else None)
         if d.get("public") and d["public"] != b64u(k.public):
             raise ValueError("key file is corrupt: public key does not match the secret")
@@ -85,6 +91,74 @@ class Key:
                     self.save(self.path)
         return self.salt
 
+
+
+class SignerError(OSError):
+    """Verfy's signer did not sign: it is not running, or it holds another key."""
+
+
+class RemoteKey(Key):
+    """0.75.0: a key whose secret is kept by Verfy's signer, a small program an administrator runs under another account
+    (``sudo verfy protect on --signer``, signerd.py). The file in Verfy's folder holds only the public key, the salt for
+    hashes and where the signer listens; the person's account, and an agent running as it, can ask the signer to sign
+    but cannot read the secret. Each signature is checked against the public key before it is used."""
+
+    def __init__(self, d: dict):  # noqa: D107 - no secret here on purpose
+        self.secret = b""
+        self.salt = unb64u(d["hash_salt"]) if d.get("hash_salt") else None
+        self.path = None
+        self.public = unb64u(d["public"])
+        self.kid = key_id(self.public)
+        self.signer = dict(d["signer"])
+
+    def to_json(self, include_secret: bool = True) -> dict:
+        d = {"kty": "Ed25519", "kid": self.kid, "public": b64u(self.public), "signer": self.signer}
+        if self.salt:
+            d["hash_salt"] = b64u(self.salt)
+        return d
+
+    def sign(self, msg: bytes) -> bytes:
+        import socket
+        import struct
+        path = str(self.signer.get("socket") or "")
+        if not path or not hasattr(socket, "AF_UNIX"):
+            raise SignerError("this key is held by Verfy's signer, which this system cannot reach")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(5)
+                s.connect(path)
+                s.sendall(b"S" + struct.pack(">I", len(msg)) + msg)
+                head = _recv(s, 1)
+                if head != b"\x00":
+                    raise SignerError(f"Verfy's signer refused: {_recv_rest(s)[:200]!r}")
+                sig = _recv(s, 64)
+        except OSError as e:
+            if isinstance(e, SignerError):
+                raise
+            raise SignerError(f"Verfy's signer at {path} did not answer ({e}): an administrator runs `sudo verfy protect on --signer`") from e
+        if not ed25519.verify(self.public, msg, sig):
+            raise SignerError("Verfy's signer holds another key than the one in key.json")
+        return sig
+
+    def hash_salt(self) -> bytes | None:
+        return self.salt
+
+
+def _recv(s, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        part = s.recv(n - len(buf))
+        if not part:
+            raise SignerError("Verfy's signer closed the connection")
+        buf += part
+    return buf
+
+
+def _recv_rest(s) -> bytes:
+    try:
+        return s.recv(512)
+    except OSError:
+        return b""
 
 def public_from(value: str | bytes | dict) -> bytes:
     """Accept raw bytes, base64url text, a key JSON dict or a path to one."""
@@ -134,7 +208,7 @@ def sign_receipt(body: dict, key: Key) -> dict:
     body.pop("sig", None)
     body["v"] = VERSION
     body["kid"] = key.kid
-    sig = ed25519.sign(key.secret, canonical_bytes(body))
+    sig = key.sign(canonical_bytes(body))
     return {**body, "sig": b64u(sig)}
 
 

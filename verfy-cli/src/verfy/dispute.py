@@ -79,7 +79,7 @@ def open_dispute(receipts: list[dict], seq: int, claim: str, key: Key, opened_by
         "next": "This finding comes from fixed rules, not a judgement. A person decides who is responsible; send them this file.",
         "kid": key.kid, "public": b64u(key.public),
     }
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def verify_dispute(doc: dict, public: bytes | None = None) -> dict:

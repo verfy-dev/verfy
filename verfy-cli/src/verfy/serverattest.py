@@ -195,7 +195,7 @@ def identity(command: list[str] | None = None, url: str | None = None, cwd: str 
 def statement(server: str, ident: dict, key: Key, sandbox: str = "none", at: str | None = None) -> dict:
     body = {"type": KIND, "server": server, "identity": ident, "sandbox": sandbox,
             "at": at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kid": key.kid, "public": b64u(key.public)}
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def verify(doc: Any, public: bytes | None = None) -> dict:

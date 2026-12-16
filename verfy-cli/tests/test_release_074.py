@@ -28,7 +28,7 @@ class Folder:
         self.verfy.mkdir()
         (self.verfy / "policy.json").write_text('{"mode": "enforce"}')
         (self.verfy / "key.json").write_text('{"secret": "FAKE-TEST-KEY"}')
-        self.env = mock.patch.dict(os.environ, {"VERFY_HOME": str(self.verfy)})
+        self.env = mock.patch.dict(os.environ, {"VERFY_HOME": str(self.verfy), "VERFY_SYSTEM_DIR": str(self.root / "system")})
         self.env.start()
 
     def close(self):
@@ -94,7 +94,8 @@ class AdministratorLock(unittest.TestCase):
         self.f.close()
 
     def sudo(self, action):
-        return subprocess.run(["sudo", "-n", "env", f"VERFY_HOME={self.f.verfy}", f"PYTHONPATH={ROOT / 'src'}",
+        return subprocess.run(["sudo", "-n", "env", f"VERFY_HOME={self.f.verfy}", f"VERFY_SYSTEM_DIR={os.environ['VERFY_SYSTEM_DIR']}",
+                               f"PYTHONPATH={ROOT / 'src'}",
                                sys.executable, "-m", "verfy", "protect", action], capture_output=True, text=True, timeout=60)
 
     def test_only_an_administrator_takes_it_off(self):
