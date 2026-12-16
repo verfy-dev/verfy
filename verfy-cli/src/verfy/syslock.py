@@ -218,34 +218,29 @@ def _systemd() -> bool:
 
 
 def _signer_on(home: Path, uid: str) -> str:
-    from . import ed25519
-    from .receipts import b64u, key_id, unb64u
+    from .receipts import Key, b64u, key_id, unb64u
     py = root_python()
     if not py:
         raise PermissionError("no Python only an administrator can change was found for Verfy's signer (install python3 for the system)")
     d = folder(uid)
-    secret_dir = d / "secret"
-    secret_dir.mkdir(exist_ok=True)
-    os.chown(secret_dir, 0, 0)
-    os.chmod(secret_dir, 0o700)
-    held = secret_dir / "key.json"
+    vault = d / "secret"
+    vault.mkdir(exist_ok=True)
+    os.chown(vault, 0, 0)
+    os.chmod(vault, 0o700)
+    held = vault / "key.json"
     kp = home / "key.json"
-    have = json.loads(kp.read_text("utf-8")) if kp.exists() else None
-    if have and "secret" in have:
-        full = have
-    elif held.exists():
-        full = json.loads(held.read_text("utf-8"))  # moved before: the home has only the public half
-    else:
-        from .receipts import Key
-        full = Key.generate().to_json()
-    if "hash_salt" not in full:
-        import secrets as _s
-        full["hash_salt"] = b64u(_s.token_bytes(32))
-    secret = unb64u(full["secret"])
-    pub = ed25519.public_key(secret)
-    _write(held, json.dumps(full, indent=2) + "\n", 0o600)
+    if not kp.exists() and not held.exists():
+        Key.generate().save(kp)  # no key yet: made the usual way, then moved
+    record = json.loads(kp.read_text("utf-8")) if kp.exists() else {}
+    if "signer" in record or not record:
+        record = json.loads(held.read_text("utf-8"))  # moved before: the home has only the public half
+    Key.from_json(record)  # a key file Verfy could not use is not moved (this checks its halves match)
+    if "hash_salt" not in record:
+        record["hash_salt"] = b64u(os.urandom(32))
+    _write(held, json.dumps(record, indent=2) + "\n", 0o600)
     sock = run_dir() / f"{uid}.sock"
-    public = {"kty": "Ed25519", "kid": key_id(pub), "public": b64u(pub), "hash_salt": full["hash_salt"], "signer": {"socket": str(sock)}}
+    pub = unb64u(record["public"])
+    public = {"kty": "Ed25519", "kid": key_id(pub), "public": record["public"], "hash_salt": record["hash_salt"], "signer": {"socket": str(sock)}}
     text = json.dumps(public, indent=2) + "\n"
     _write(d / "key.json", text)
     # the home's key.json: the public half only, the person's own file as before

@@ -31,6 +31,8 @@ import threading
 try:  # inside the verfy package, and as a file of its own next to ed25519.py in the signer's folder
     from . import ed25519
 except ImportError:  # pragma: no cover - the copy the service runs
+    # `python -I` leaves the script's folder off the import path; this one is root's, so it is put back by hand
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import ed25519  # type: ignore[no-redef]
 
 MAX = 1 << 20
@@ -50,7 +52,7 @@ def _recv(c: socket.socket, n: int) -> bytes:
     return buf
 
 
-def handle(c: socket.socket, secret: bytes, public: bytes) -> None:
+def handle(c: socket.socket, seed: bytes, public: bytes) -> None:
     try:
         c.settimeout(5)
         op = _recv(c, 1)
@@ -59,7 +61,7 @@ def handle(c: socket.socket, secret: bytes, public: bytes) -> None:
             if n > MAX:
                 c.sendall(b"\x01too large")
                 return
-            c.sendall(b"\x00" + ed25519.sign(secret, _recv(c, n)))
+            c.sendall(b"\x00" + ed25519.sign(seed, _recv(c, n)))
         elif op == b"P":
             c.sendall(b"\x00" + public)
         else:
@@ -77,8 +79,8 @@ def serve(uid: int, system_dir: str, run_dir: str) -> None:
     folder = os.path.join(system_dir, "users", str(uid))
     with open(os.path.join(folder, "secret", "key.json"), encoding="utf-8") as f:
         key = json.load(f)
-    secret = _b64(key["secret"])
-    public = ed25519.public_key(secret)
+    seed = _b64(key["secret"])
+    public = ed25519.public_key(seed)
     os.makedirs(run_dir, mode=0o755, exist_ok=True)
     os.chmod(run_dir, 0o755)
     path = os.path.join(run_dir, f"{uid}.sock")
@@ -99,7 +101,7 @@ def serve(uid: int, system_dir: str, run_dir: str) -> None:
     s.listen(32)
     while True:
         c, _ = s.accept()
-        threading.Thread(target=handle, args=(c, secret, public), daemon=True).start()
+        threading.Thread(target=handle, args=(c, seed, public), daemon=True).start()
 
 
 def main(argv: list[str] | None = None) -> int:

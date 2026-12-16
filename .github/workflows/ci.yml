@@ -150,6 +150,11 @@ jobs:
         run: python -m unittest -v tests.test_release_074 tests.test_release_075
       - name: The audit replay
         run: python scripts/reaudit.py
+      - name: The signer's log, when a step failed
+        if: failure()
+        run: |
+          if command -v journalctl >/dev/null; then sudo journalctl -u 'verfy-signer-*' --no-pager | tail -60; fi
+          if [ "$(uname)" = Darwin ]; then sudo launchctl print "system/dev.verfy.signer.$(id -u)" 2>&1 | tail -40 || true; fi
 
   integrations:
     name: Framework integrations

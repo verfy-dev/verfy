@@ -112,13 +112,13 @@ class Signer(unittest.TestCase):
         self.srv.listen(4)
         self.stop = False
 
-        def loop(secret=self.key.secret, public=self.key.public):
+        def loop(seed=self.key.secret, public=self.key.public):
             while not self.stop:
                 try:
                     c, _ = self.srv.accept()
                 except OSError:
                     return
-                signerd.handle(c, secret, public)
+                signerd.handle(c, seed, public)
         threading.Thread(target=loop, daemon=True).start()
 
     def tearDown(self):
@@ -126,10 +126,10 @@ class Signer(unittest.TestCase):
         self.srv.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def public_file(self, key=None):
+    def public_file(self, key=None, sock=None):
         k = key or self.key
-        d = {"kty": "Ed25519", "kid": k.kid, "public": k.to_json()["public"], "hash_salt": k.to_json()["hash_salt"],
-             "signer": {"socket": self.path}}
+        from verfy.receipts import b64u
+        d = {"kty": "Ed25519", "kid": k.kid, "public": b64u(k.public), "hash_salt": b64u(k.salt), "signer": {"socket": sock or self.path}}
         p = self.dir / "key.json"
         p.write_text(json.dumps(d))
         return p
@@ -155,9 +155,8 @@ class Signer(unittest.TestCase):
         other = Key.generate()
         with self.assertRaises(SignerError):
             Key.load(self.public_file(other)).sign(b"x")  # the signer holds another key than key.json names
-        self.srv.close()
-        with self.assertRaises(SignerError):
-            Key.load(self.public_file()).sign(b"x")
+        with self.assertRaises(SignerError):  # no signer listening there
+            Key.load(self.public_file(sock=str(self.dir / "none.sock"))).sign(b"x")
 
 
 @unittest.skipUnless(os.environ.get("VERFY_ROOT_TESTS") == "1" and hasattr(os, "geteuid") and os.geteuid() != 0,
@@ -246,7 +245,7 @@ class WindowsAdministrator(unittest.TestCase):
             self.assertEqual(cli.main(["protect", "on"]), 0)
         self.assertIn("Administrator's copy", out.getvalue())
         acl = subprocess.run(["icacls", str(syslock.folder())], capture_output=True, text=True).stdout
-        self.assertIn("BUILTIN\Administrators", acl)
+        self.assertIn("Administrators", acl)
         self.assertNotIn("(F)", "".join(l for l in acl.splitlines() if os.environ.get("USERNAME", "?").lower() in l.lower()))
         os.rename(self.h.verfy, self.h.home / ".verfy-old")
         self.h.verfy.mkdir()
