@@ -42,17 +42,31 @@ def resolve(token: str, cwd: str) -> list[str]:
         return [os.path.realpath(f) for f in found]
     try:
         if os.path.lexists(full):
-            real = os.path.realpath(full)
-            if os.path.normcase(real) != os.path.normcase(os.path.normpath(os.path.abspath(full))):
-                return [real]
             st = os.stat(full)
             if st.st_nlink > 1:  # a hard link: the same file under two names, which realpath does not show
                 twin = _guarded_inodes().get((st.st_dev, st.st_ino))
                 if twin:
                     return [twin]
+            real = os.path.realpath(full)
+            # Windows' short names (C:\Users\RUNNER~1) are the same place under another spelling, not a link
+            if os.path.normcase(real) != os.path.normcase(_long(os.path.normpath(os.path.abspath(full)))):
+                return [real]
     except (OSError, ValueError):
         pass
     return []
+
+
+def _long(path: str) -> str:
+    """``path`` with Windows' 8.3 short names written out in full (GetLongPathNameW); elsewhere as it is."""
+    if os.name != "nt":
+        return path
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+        return buf.value if 0 < n < len(buf) else path
+    except (OSError, AttributeError, ValueError):
+        return path
 
 
 def _guarded_inodes() -> dict[tuple[int, int], str]:
@@ -131,6 +145,17 @@ def variant(action: dict, cwd: str) -> tuple[dict, list[tuple[str, str]]] | None
     return ({**action, "arguments": new}, led) if led else None
 
 
+def _real_policy(policy: dict) -> dict:
+    """The policy with its home and project folders as real paths, the way the resolved paths are written: a home given
+    through a link or a short name (C:\\Users\\RUNNER~1) would otherwise not contain them."""
+    out = dict(policy)
+    for k in ("home", "workspace"):
+        v = policy.get(k)
+        if isinstance(v, str) and v and os.path.exists(os.path.expanduser(v)):
+            out[k] = os.path.realpath(os.path.expanduser(v))
+    return out
+
+
 def apply(checked: list[tuple[dict, dict]], policy: dict, cwd: str | None) -> list[tuple[dict, dict]]:
     from .precheck import check
     order = {"allow": 0, "ask": 1, "deny": 2}
@@ -148,7 +173,7 @@ def apply(checked: list[tuple[dict, dict]], policy: dict, cwd: str | None) -> li
             continue
         alt, led = v
         try:
-            seen = check(alt, policy, {})
+            seen = check(alt, _real_policy(policy), {})
         except Exception:  # noqa: BLE001
             out.append((action, decision))
             continue

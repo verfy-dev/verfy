@@ -144,7 +144,18 @@ def turn(on: bool, home: Path | None = None) -> list[dict]:
     return out
 
 
+def elevated() -> bool:
+    """This process runs as an administrator (Windows) or root: the lock is a rule such an account can step over."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (OSError, AttributeError):
+            return False
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
 def status(home: Path | None = None) -> dict:
     home = home or _home()
     return {"on": is_on(home), "files": [{"file": str(home / n), "locked": locked(home / n)} for n in GUARDED if (home / n).is_file()],
-            "platform": sys.platform}
+            "platform": sys.platform, "elevated": elevated()}

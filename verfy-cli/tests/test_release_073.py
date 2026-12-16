@@ -117,7 +117,9 @@ class OsLock(unittest.TestCase):
             with self.assertRaises(OSError):
                 with open(pol, "w") as f:
                     f.write('{"mode": "observe"}')
-        if sys.platform in ("win32", "darwin"):
+        # an administrator's token can still replace or delete the file (GitHub's Windows runners run as one): the lock is
+        # for the person's own account, and `verfy protect status` says when it runs as an administrator
+        if sys.platform in ("win32", "darwin") and not protect.elevated():
             tmp = self.h.verfy / "x.tmp"
             tmp.write_text("{}")
             for bad in (lambda: os.replace(tmp, pol), lambda: os.unlink(pol), lambda: os.rename(pol, self.h.verfy / "old.json")):

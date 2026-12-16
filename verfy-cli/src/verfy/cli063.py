@@ -638,6 +638,8 @@ def cmd_protect(args) -> int:
     print(f"Protection    {'on' if st['on'] else 'off'}")
     for f in st["files"]:
         print(f"  {'locked  ' if f['locked'] else 'unlocked'}  {f['file']}")
+    if st["on"] and st.get("elevated"):
+        print("This runs as an administrator: an administrator can still replace or delete these files; the lock is for your own account.")
     if st["on"] and sys.platform.startswith("linux"):
         print("On Linux this is read-only only: a rename over the file from Verfy's folder still works without an administrator;")
         print("  sudo chattr +i on each file stops that too.")
