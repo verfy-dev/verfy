@@ -694,8 +694,62 @@ def _written(s: dict) -> list[str]:
         p.extend(ops[1:])
     elif n == "dd":
         p.extend(x[3:] for x in a if x.startswith("of="))
+    p.extend(output_options(n, a))
+    p.extend(awk_writes(n, a))
     return [x for x in p if x and "://" not in x and (re.match(r"^[A-Za-z]:[\\/]", x) or not re.match(r"^[^/]*@?[^/]+:", x))]
 
+
+
+
+AWKS = ("awk", "gawk", "mawk", "nawk", "busybox awk")
+
+
+def awk_writes(n: str, a: list[str]) -> list[str]:
+    """0.74.0: the files an awk program writes (``print > "F"``, ``printf ... >> "F"``)."""
+    if n not in AWKS:
+        return []
+    prog, i = None, 0
+    while i < len(a):
+        x = a[i]
+        if x in ("-f", "--file"):
+            return []  # the program is in a file; scripts.py reads files
+        if x in ("-v", "-F", "--assign", "--field-separator"):
+            i += 2
+            continue
+        if x.startswith("-") and x != "-":
+            i += 1
+            continue
+        prog = x
+        break
+    if not prog:
+        return []
+    return re.findall(r'>>?\s*"([^"\n]{1,1024})"', prog)
+
+def output_options(n: str, a: list[str]) -> list[str]:
+    """0.74.0: the files a command writes through an option (``curl -o F``, ``wget -O F``, ``sort --output=F``,
+    ``openssl -out F``, ``curl -sSLo F``) or a position (``uniq IN OUT``), from patterns.json's output_options."""
+    opts = PATTERNS["output_options"].get(n)
+    if not isinstance(opts, list):
+        return []
+    out: list[str] = []
+    ops = None
+    for o in opts:
+        if o in ("#2", "#last"):
+            ops = operands(a) if ops is None else ops
+            if len(ops) >= 2:
+                out.append(ops[1] if o == "#2" else ops[-1])
+            continue
+        short = len(o) == 2 and o[0] == "-" and o[1] != "-"
+        for i, x in enumerate(a):
+            if x == o and i + 1 < len(a):
+                out.append(a[i + 1])
+            elif o.startswith("--") and x.startswith(o + "="):
+                out.append(x[len(o) + 1:])
+            elif short and x.startswith(o) and len(x) > 2:
+                out.append(x[2:])  # -oFILE
+            elif short and re.match(r"^-[A-Za-z]{2,}$", x) and x[-1] == o[1] and i + 1 < len(a):
+                out.append(a[i + 1])  # -sSLo FILE: flags bundled, the option last
+    return out
 
 def _read(s: dict) -> list[str]:
     p = list(s["inp"])

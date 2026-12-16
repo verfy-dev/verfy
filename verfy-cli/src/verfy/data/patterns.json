@@ -1843,5 +1843,100 @@
    "VFY-SH-008",
    "VFY-SH-015"
   ]
+ },
+ "output_options": {
+  "_doc": "0.74.0: the options that name a file a command writes, for each command (\"#2\": its second operand). Checked like a redirect.",
+  "curl": [
+   "-o",
+   "--output",
+   "-D",
+   "--dump-header",
+   "-c",
+   "--cookie-jar",
+   "--trace",
+   "--trace-ascii",
+   "--libcurl",
+   "--stderr",
+   "--etag-save",
+   "--hsts",
+   "--alt-svc",
+   "--output-dir"
+  ],
+  "wget": [
+   "-O",
+   "--output-document",
+   "-o",
+   "--output-file",
+   "-a",
+   "--append-output",
+   "--save-cookies",
+   "-P",
+   "--directory-prefix"
+  ],
+  "sort": [
+   "-o",
+   "--output"
+  ],
+  "iconv": [
+   "-o",
+   "--output"
+  ],
+  "gpg": [
+   "-o",
+   "--output"
+  ],
+  "base64": [
+   "-o",
+   "--output"
+  ],
+  "patch": [
+   "-o",
+   "--output"
+  ],
+  "pandoc": [
+   "-o",
+   "--output"
+  ],
+  "openssl": [
+   "-out",
+   "-keyout"
+  ],
+  "ssh-keygen": [
+   "-f"
+  ],
+  "tar": [
+   "-f",
+   "--file",
+   "-C",
+   "--directory"
+  ],
+  "unzip": [
+   "-d"
+  ],
+  "cp": [
+   "-t",
+   "--target-directory"
+  ],
+  "mv": [
+   "-t",
+   "--target-directory"
+  ],
+  "ln": [
+   "-t",
+   "--target-directory"
+  ],
+  "install": [
+   "-t",
+   "--target-directory"
+  ],
+  "uniq": [
+   "#2"
+  ],
+  "xxd": [
+   "#2"
+  ],
+  "scp": [
+   "#last"
+  ]
  }
 }

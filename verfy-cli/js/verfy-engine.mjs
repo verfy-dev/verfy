@@ -2010,7 +2010,47 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     else if (has(["chmod", "chown", "chgrp"], n)) p = p.concat(ops.slice(1));
     else if (n === "sed" && a.some(function (x) { return x === "-i" || (x.indexOf("-i") === 0 && x.indexOf("--") !== 0) || x.indexOf("--in-place") === 0; })) p = p.concat(ops.slice(1));
     else if (n === "dd") a.forEach(function (x) { if (x.indexOf("of=") === 0) p.push(x.slice(3)); });
+    p = p.concat(outputOptions(n, a));
+    p = p.concat(awkWrites(n, a));
     return p.filter(function (x) { return x && x.indexOf("://") < 0 && (/^[A-Za-z]:[\\/]/.test(x) || !/^[^/]*@?[^/]+:/.test(x)); });
+  }
+  // 0.74.0: the files an awk program writes (precheck.awk_writes)
+  function awkWrites(n, a) {
+    if (["awk", "gawk", "mawk", "nawk", "busybox awk"].indexOf(n) < 0) return [];
+    var prog = null, i = 0;
+    while (i < a.length) {
+      var x = a[i];
+      if (x === "-f" || x === "--file") return [];
+      if (x === "-v" || x === "-F" || x === "--assign" || x === "--field-separator") { i += 2; continue; }
+      if (x.indexOf("-") === 0 && x !== "-") { i += 1; continue; }
+      prog = x;
+      break;
+    }
+    if (!prog) return [];
+    var out = [], re = />>?\s*"([^"\n]{1,1024})"/g, m;
+    while ((m = re.exec(prog)) !== null) out.push(m[1]);
+    return out;
+  }
+  // 0.74.0: the files a command writes through an option or a position (precheck.output_options)
+  function outputOptions(n, a) {
+    var table = PATTERNS.output_options || {}, out = [], ops = null;
+    var opts = Object.prototype.hasOwnProperty.call(table, n) ? table[n] : null;
+    if (!Array.isArray(opts)) return out;
+    opts.forEach(function (o) {
+      if (o === "#2" || o === "#last") {
+        if (ops === null) ops = operands(a);
+        if (ops.length >= 2) out.push(o === "#2" ? ops[1] : ops[ops.length - 1]);
+        return;
+      }
+      var short = o.length === 2 && o[0] === "-" && o[1] !== "-";
+      a.forEach(function (x, i) {
+        if (x === o && i + 1 < a.length) out.push(a[i + 1]);
+        else if (o.indexOf("--") === 0 && x.indexOf(o + "=") === 0) out.push(x.slice(o.length + 1));
+        else if (short && x.indexOf(o) === 0 && x.length > 2) out.push(x.slice(2));
+        else if (short && /^-[A-Za-z]{2,}$/.test(x) && x[x.length - 1] === o[1] && i + 1 < a.length) out.push(a[i + 1]);
+      });
+    });
+    return out;
   }
   function readPaths(s) {
     var p = s.inp.slice();

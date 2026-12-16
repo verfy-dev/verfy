@@ -350,7 +350,8 @@ def register(sub) -> None:
     p.set_defaults(fn=cmd_hookd)
 
     p = sub.add_parser("protect", help="0.73.0: lock Verfy's policy and key with the operating system, so a write that gets past "
-                                       "the rules still fails (macOS: immutable flag; Windows: read-only and a deny rule; Linux: read-only)")
+                                       "the rules still fails (macOS: immutable flag; Windows: read-only and a deny rule; Linux: read-only); 0.74.0: "
+                                       "with sudo, on Linux and macOS, a flag only an administrator can take off")
     p.add_argument("action", choices=("on", "off", "status"))
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_protect)
@@ -627,22 +628,34 @@ def cmd_hookd(args) -> int:
 
 
 def cmd_protect(args) -> int:
-    """0.73.0: Verfy's own files locked by the operating system (protect.py)."""
+    """0.73.0: Verfy's own files locked by the operating system (protect.py); 0.74.0: with sudo, a lock only an
+    administrator can take off (Linux and macOS)."""
     from . import protect
     if args.action in ("on", "off"):
-        protect.turn(args.action == "on")
+        try:
+            protect.turn(args.action == "on")
+        except PermissionError as e:
+            print(f"verfy protect {args.action}: {e}", file=sys.stderr)
+            return 1
     st = protect.status()
     if args.json:
         print(json.dumps(st, indent=2))
         return 0
     print(f"Protection    {'on' if st['on'] else 'off'}")
     for f in st["files"]:
-        print(f"  {'locked  ' if f['locked'] else 'unlocked'}  {f['file']}")
-    if st["on"] and st.get("elevated"):
+        state = "locked, administrator only" if f.get("admin") else "locked" if f["locked"] else "unlocked"
+        print(f"  {state:<26}  {f['file']}")
+    admin = bool(st["files"]) and all(f.get("admin") for f in st["files"])
+    if st["on"] and admin:
+        print("Only an administrator can change these files now, not your account or an agent running as it.")
+        print("  Verfy's own changes to them (verfy policy use, verfy key rotate...) need sudo verfy protect off first.")
+    elif st["on"] and st.get("elevated"):
         print("This runs as an administrator: an administrator can still replace or delete these files; the lock is for your own account.")
-    if st["on"] and sys.platform.startswith("linux"):
+    if st["on"] and not admin and sys.platform.startswith("linux"):
         print("On Linux this is read-only only: a rename over the file from Verfy's folder still works without an administrator;")
-        print("  sudo chattr +i on each file stops that too.")
+        print("  sudo verfy protect on locks them so that only an administrator can change them (the immutable flag).")
+    elif st["on"] and not admin and sys.platform == "darwin":
+        print("Your account can take this flag off again; sudo verfy protect on sets the one only an administrator can.")
     return 0
 
 
