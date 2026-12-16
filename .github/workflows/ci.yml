@@ -129,7 +129,8 @@ jobs:
   admin-lock:
     # 0.74.0: `sudo verfy protect on`, the lock only an administrator can take off (Linux: the immutable flag; macOS:
     # the system-immutable flag), set with sudo and then tried from the runner's own account; and the replay of the
-    # outside reviews for an auditor (scripts/reaudit.py)
+    # outside reviews for an auditor (scripts/reaudit.py); 0.75.0: the administrator's copy in /etc/verfy and Verfy's
+    # signer holding the key under root (systemd on Linux, launchd on macOS), tried from the runner's own account
     name: Administrator lock and audit replay (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -146,7 +147,7 @@ jobs:
         working-directory: verfy-cli
         env:
           VERFY_ROOT_TESTS: "1"
-        run: python -m unittest -v tests.test_release_074
+        run: python -m unittest -v tests.test_release_074 tests.test_release_075
       - name: The audit replay
         run: python scripts/reaudit.py
 

@@ -181,10 +181,21 @@ def opened(path: str | os.PathLike):
             lock(p)
 
 
-def turn(on: bool, home: Path | None = None) -> list[dict]:
+def turn(on: bool, home: Path | None = None, system: bool = False, signer: bool = False) -> list[dict]:
+    """Lock or unlock Verfy's files. ``system`` (``verfy protect on`` run as an administrator, 0.75.0): also the
+    administrator's copy of the policy outside the home (syslock.py), and with ``signer`` the key moved to Verfy's
+    signer. Turning off removes that copy too, which only an administrator can."""
+    from . import syslock
     from .fileio import atomic_write
     home = home or sudo_home() or _home()
     out = []
+    if not on and syslock.state():
+        if not elevated():
+            raise PermissionError(f"the policy is {ADMIN_HINT}")
+    if on and system:
+        if not elevated():
+            raise PermissionError("the administrator's lock needs an administrator: sudo verfy protect on")
+        syslock.install(home, signer=signer)
     if sys.platform == "win32":
         # a folder that lets its files be deleted (FILE_DELETE_CHILD) lets a locked file be renamed away and replaced,
         # whatever the file's own rules say: that is denied on Verfy's folder; files there that are not locked keep the
@@ -202,6 +213,8 @@ def turn(on: bool, home: Path | None = None) -> list[dict]:
         else:
             unlock(p)
         out.append({"file": str(p), "locked": locked(p), "admin": admin_locked(p)})
+    if not on and syslock.state():
+        syslock.remove(home)
     atomic_write(home / STATE, json.dumps({"on": on}))
     owner = _sudo_owner()
     if owner:
@@ -249,4 +262,12 @@ def status(home: Path | None = None) -> dict:
     home = home or sudo_home() or _home()
     return {"on": is_on(home), "files": [{"file": str(home / n), "locked": locked(home / n), "admin": admin_locked(home / n)}
                                          for n in GUARDED if (home / n).is_file()],
-            "platform": sys.platform, "elevated": elevated()}
+            "platform": sys.platform, "elevated": elevated(), "system": _system_status()}
+
+
+def _system_status() -> dict | None:
+    from . import syslock
+    st = syslock.state()
+    if not st:
+        return None
+    return {"folder": str(syslock.folder()), "broken": bool(st.get("broken")), "signer": syslock.signer_status()}

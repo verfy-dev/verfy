@@ -75,7 +75,7 @@ def build(doc: dict, receipts: list[dict], key: Key, *, verdict: dict | None = N
         "kid": key.kid,
         "public": b64u(key.public),
     }
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def verify(claim: Any) -> dict:

@@ -42,7 +42,7 @@ def statement(old: Key, new: Key, head: str | None, seq: int, reason: str = "") 
     body = {"v": VERSION, "old_kid": old.kid, "old_public": b64u(old.public), "new_kid": new.kid, "new_public": b64u(new.public),
             "at": _now(), "old_ledger_head": head, "old_ledger_last_seq": seq, **({"reason": reason[:200]} if reason else {})}
     msg = canonical_bytes(body)
-    return {**body, "sig_old": b64u(ed25519.sign(old.secret, msg)), "sig_new": b64u(ed25519.sign(new.secret, msg))}
+    return {**body, "sig_old": b64u(old.sign(msg)), "sig_new": b64u(new.sign(msg))}
 
 
 def check_statement(st: Any) -> list[str]:

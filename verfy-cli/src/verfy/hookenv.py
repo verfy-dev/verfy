@@ -74,6 +74,22 @@ def resolve_policy(cwd: Path | None = None, workspace: str | None = None, notice
     """The policy in force here. A `verfy.policy.json` in this folder may have come with a clone, so it only tightens your
     own or your team's policy, until you trust it. A team policy is never loosened by a file in a folder."""
     project = (cwd or Path(".")) / "verfy.policy.json"
+    from . import syslock
+    locked = syslock.state()
+    if locked:
+        # 0.75.0: `sudo verfy protect on`: the administrator's copy outside the home decides, whatever is in ~/.verfy
+        # (a renamed folder and a new policy there change nothing); a project's file only makes it stricter
+        try:
+            if locked.get("broken") or not real_file(syslock.policy_file()):
+                raise OSError("the administrator's copy of the policy is missing")
+            pol = load_policy(syslock.policy_file(), workspace=workspace)
+        except (OSError, ValueError):
+            pol = load_policy(None, workspace=workspace)
+            pol["stop"] = {"all": {"by": "protect"}}
+            return _guard_home(pol)
+        if real_file(project):
+            pol = tighten(pol, json.loads(project.read_text("utf-8")))
+        return _guard_home(pol)
     team, user = home_file("team") / "policy.json", home_file("policy.json")
     base = team if real_file(team) else user if real_file(user) else None
     if not real_file(project):
@@ -90,7 +106,8 @@ def _hook_policy(cwd: str | None) -> dict:
 
 
 def _hook_record(*, action: dict, decision: dict, session: str, policy: dict, outcome: dict, agent: str | None = None) -> dict | None:
-    kp = home_file("key.json")
+    from . import syslock
+    kp = syslock.key_file(verfy_home())  # 0.75.0: the signer's public half while it holds the key
     if not kp.exists():
         return None  # `verfy init` not run yet: still guard, just no receipt
     led = Ledger(home_file("ledger.jsonl"), Key.load(kp))
@@ -127,7 +144,8 @@ def record_result(payload: Any, home: Path | None = None) -> dict | None:
     if not isinstance(payload, dict) or not isinstance(payload.get("tool_name"), str):
         return None
     home = home or verfy_home()
-    kp = home / "key.json"
+    from . import syslock
+    kp = syslock.key_file(home)
     if not kp.exists():
         return None
     pre = hooks.take_call(home, payload)

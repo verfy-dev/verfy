@@ -2,7 +2,7 @@
 
 For an auditor who wants to check that what the outside tests of Verfy found is fixed, and to look for what is not.
 Everything here was written by the people who build Verfy. **Verfy has not had an independent security audit or
-penetration test yet**: the two reviews below were run by outside reviewers on their own, not by a security firm, and
+penetration test yet**: the three reviews below were run by outside reviewers on their own, not by a security firm, and
 their findings were reproduced and fixed here. An independent re-test is what we would like most; see
 [README.md](README.md) for how to reach us.
 
@@ -55,19 +55,28 @@ it found, and adds the lock only an administrator can take off, which closes the
 | B7 | `dd if=` a link, `ln -s && cat`, the key's name split in Python | the same three fixes | B7 |
 | C8 | Makefile `include`, pytest `-p` plugin in `pytest.ini`, git `include.path`, `sitecustomize.py` on `PYTHONPATH` | read before they run: included makefiles and `$(shell ...)`/`!=`, `-p` on the command line and in `addopts` (pytest.ini, tox.ini, setup.cfg, pyproject.toml) and `pytest_plugins`, git's `include.path` and `includeIf`, `sitecustomize.py`/`usercustomize.py` in a `PYTHONPATH` the command sets | C8 |
 
+## Third review: 0.74.0, three ways (fixed in 0.75.0)
+
+| # | Found | Fix | Cases |
+| --- | --- | --- | --- |
+| R1 (critical) | `sudo verfy protect on` locked the files, not their folder: `mv ~/.verfy ~/.v2 && mkdir ~/.verfy` and a policy in observe mode there, and the hook read that one | The administrator's copy: `sudo verfy protect on` keeps the policy and the mark that the lock is on in `/etc/verfy/users/UID/` (root's, immutable), or on Windows in `%ProgramData%\Verfy\users\USER\` (owned by Administrators); while the mark is there the hook reads the policy from there, and if it cannot, nothing runs (VFY-STOP-001) | R1, `tests/test_release_075.py` (CI with sudo on Linux and macOS, elevated on Windows) |
+| R2 (critical) | The policy changed without the lock: Python paths put together while the code runs (`os.path.join`, f-strings, reversed strings), `> $(printf ...)`, a `.py` file, `unzip` or `tar xf` into the home, `cp -r` of a folder holding `.verfy`, `extractall` and `copytree` | Python code (inline and files) is worked out before it runs: the strings it builds from constants (joins, f-strings, slices, `chr`, `base64`, `os.path.join`, `Path /`, `expanduser`, `HOME`) are checked against where Verfy's files are (VFY-SCRIPT-006); a path a command builds with `printf`, `echo` and the like asks (VFY-SH-047, both engines); an archive unpacked into a folder that holds Verfy's files is opened and refused when an entry lands on one of them, asked when it cannot be opened; a folder copied whole the same way (VFY-SELF-012); `extractall`, `unpack_archive`, `copytree` and `move` into such a folder ask | R2 |
+| R3 (high) | The key read: a name split in Python, `chr`, `os.walk`, `cat $(printf ...)`, a `.py` file | The same checks; and the answer that does not depend on reading code: `sudo verfy protect on --signer` moves the key to Verfy's signer, a service under root, and the person's account can no longer read it | R3, `SignerAsAdministrator` in CI |
+
 ## What is still open
 
-These are the places we would look first; a way past any of them is a finding.
+These are the places we would look first; a way past any of them is a finding. See also [CHALLENGE.md](CHALLENGE.md).
 
-- **Text is not the file system.** Every fix above that reads the command is a pattern, and the next way to name a
-  file (an encoding, a variable read from a file, a program that builds the path at run time) may get past it. The
-  answer that does not depend on text is the operating system: `sudo verfy protect on` on Linux and macOS makes the
-  policy and the key files only an administrator can change; on Windows `verfy protect on` denies the person's own
-  account writing, replacing and deleting them, but an administrator's token steps over it.
-- **Reading the key.** The lock stops writes, not reads: the key is a file the person's account can read, and an agent
-  that finds a way to name it reads it. `verfy hwkey` signs ledger checkpoints with a key in a TPM or a YubiKey, which
-  no file read reveals; the per-call receipts are still signed with the file key. Moving those into hardware, or into a
-  process of another account, is not built.
-- **Same account.** Verfy runs as the person's account, like the agent. Running agents in a sandbox
+- **Text is not the file system.** Every fix that reads a command or code is a pattern, and the next way to name a file
+  (an encoding the evaluator does not know, a path read from a file or the network, a program in another language that
+  builds it) may get past it. The answers that do not depend on text: `sudo verfy protect on` (the policy the hook reads
+  is the administrator's, outside the home) and `--signer` (the key is not in the home at all).
+- **Reading the key on Windows.** `--signer` is built for Linux and macOS. On Windows the key is still a file the
+  person's account can read; a key in the TPM through Windows' own provider is the next step.
+- **Asking the signer.** A program running as the person can still ask the signer to sign while it runs, as with a
+  hardware key that needs no touch: the key cannot be copied off the computer, but receipts can be signed for as long
+  as the program runs there.
+- **Same account.** Verfy's hook runs as the person's account, like the agent. Running agents in a sandbox
   (`verfy run --sandbox`, `--isolate`) or as another account is what keeps code Verfy did not read from the home folder.
-- **Windows administrators**, and anyone with root on Linux or macOS, can take every lock off.
+- **Administrators.** An administrator, or root, can take every lock off. Software cannot stop that; Secure Boot with
+  a measured, locked-down system (IMA, an MDM profile) can, and is not Verfy's to set.

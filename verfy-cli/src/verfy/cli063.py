@@ -354,6 +354,8 @@ def register(sub) -> None:
                                        "with sudo, on Linux and macOS, a flag only an administrator can take off")
     p.add_argument("action", choices=("on", "off", "status"))
     p.add_argument("--json", action="store_true")
+    p.add_argument("--signer", action="store_true", help="0.75.0, with sudo on Linux and macOS: move the signing key to Verfy's "
+                   "signer, a service under the administrator's account, so your account (and an agent) can no longer read it")
     p.set_defaults(fn=cmd_protect)
 
     p = sub.add_parser("undo", help="put back files an agent changed or deleted, from Verfy's file journal")
@@ -632,8 +634,11 @@ def cmd_protect(args) -> int:
     administrator can take off (Linux and macOS)."""
     from . import protect
     if args.action in ("on", "off"):
+        if args.signer and not protect.elevated():
+            print("verfy protect on --signer: needs an administrator: sudo verfy protect on --signer", file=sys.stderr)
+            return 1
         try:
-            protect.turn(args.action == "on")
+            protect.turn(args.action == "on", system=protect.elevated() and args.action == "on", signer=bool(args.signer))
         except PermissionError as e:
             print(f"verfy protect {args.action}: {e}", file=sys.stderr)
             return 1
@@ -646,6 +651,14 @@ def cmd_protect(args) -> int:
         state = "locked, administrator only" if f.get("admin") else "locked" if f["locked"] else "unlocked"
         print(f"  {state:<26}  {f['file']}")
     admin = bool(st["files"]) and all(f.get("admin") for f in st["files"])
+    sysl = st.get("system")
+    if sysl:
+        print(f"Administrator's copy  {sysl['folder']}" + ("  (cannot be read: nothing runs)" if sysl.get("broken") else ""))
+        print("  The hook takes the policy from there, whatever is in your Verfy folder.")
+        sig = sysl.get("signer")
+        if sig:
+            print(f"  Signer: {'running, ' + sig['kid'] if sig.get('running') else 'NOT running: ' + str(sig.get('error'))}"
+                  " (your account cannot read the signing key)")
     if st["on"] and admin:
         print("Only an administrator can change these files now, not your account or an agent running as it.")
         print("  Verfy's own changes to them (verfy policy use, verfy key rotate...) need sudo verfy protect off first.")

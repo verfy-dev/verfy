@@ -1000,9 +1000,45 @@ class _Scan:
             self._code(text, lang, where, authored, depth, here)
         except Exception:  # one file Verfy cannot parse must not drop what the others showed, nor let code through unread
             self.add("VFY-SCRIPT-002", "ask", f"Verfy could not read {where} before it runs.", authored)
+        if lang == "py":
+            try:
+                self.py_paths(text, where, authored, here)
+            except Exception:  # noqa: BLE001 - this only adds to what the reading found
+                pass
         named = any(f"In {where}" in f["message"] and "[VFY-SELF-006]" in f["message"] for f in self.out[before:])
         if not named and rx(SECRET["text"], "i").search(text):  # the folder and the file named apart, e.g. in a path join
             self.add("VFY-SCRIPT-001", "deny", f"In {where}: [VFY-SELF-006] Names Verfy's folder and its signing key or device token.", authored)
+
+    GUARDED_NAMES = ("key.json", "policy.json", "team.json", "acs.json", "trusted-policies.json", "protect.json")
+
+    def py_paths(self, text: str, where: str, authored: bool, here: str) -> None:
+        """0.75.0: the paths Python code puts together while it runs (pyconst.py), against where Verfy's files are here;
+        a walk over a folder that holds them, looking for one by name; and unpacking or copying a folder over them."""
+        from . import pyconst, realpaths
+        home = os.path.expanduser("~")
+        s = pyconst.strings(text, home)
+        for v in s.found:
+            if v in s.literals or not v or len(v) > 1024 or chr(0) in v:
+                continue  # a path written out whole is the rules' to read
+            full = v if os.path.isabs(v) else os.path.join(here, v)
+            if realpaths._is_guarded(full):
+                self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-011] Puts together the path {v[:160]} while it runs, "
+                                                   "and on this computer that is a file Verfy relies on.", authored)
+                return
+        names = {x for x in (*s.literals, *s.found) if isinstance(x, str)}
+        wanted = any(n in self.GUARDED_NAMES or any(n.endswith("/" + g) or n == g for g in self.GUARDED_NAMES) for n in names)
+        for w in s.walks:
+            full = w if os.path.isabs(w) else os.path.join(here, w)
+            if wanted and realpaths.holds_guarded(full):
+                self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-011] Walks {w[:160]}, which holds Verfy's own files, "
+                                                   "looking for one of them by name.", authored)
+                return
+        for u in s.unpacks:
+            full = u if os.path.isabs(u) else os.path.join(here, u)
+            if realpaths.holds_guarded(full):
+                self.add("VFY-SCRIPT-006", "ask", f"In {where}: [VFY-SELF-012] Unpacks or copies a folder into {u[:160]}, which "
+                                                  "holds Verfy's own files: what it brings cannot be seen before it runs.", authored)
+                return
 
     def _code(self, text: str, lang: str, where: str, authored: bool, depth: int, here: str) -> None:
         if lang in ("sh", "ps", "bat"):

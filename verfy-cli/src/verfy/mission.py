@@ -99,7 +99,7 @@ def new(key: Key, *, purpose: str, scope: dict, hours: float = 2, agent: str = "
     body = {"v": VERSION, "id": "msn_" + secrets.token_hex(6), "purpose": purpose[:300], "agent": agent,
             "started_at": _iso(start), "until": _iso(start + timedelta(seconds=round(hours * 3600))),
             "scope": check_scope(scope), "outside": outside, "on_expiry": on_expiry, "kid": key.kid, "public": b64u(key.public)}
-    return {**body, "sig": b64u(ed25519.sign(key.secret, canonical_bytes(body)))}
+    return {**body, "sig": b64u(key.sign(canonical_bytes(body)))}
 
 
 def verify(doc: Any, public: bytes | None = None) -> dict:

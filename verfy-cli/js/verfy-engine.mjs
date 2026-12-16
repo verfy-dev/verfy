@@ -2052,6 +2052,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     });
     return out;
   }
+  // 0.75.0: a path built by a command substitution (precheck._built)
+  var BUILDERS = ["printf", "echo", "tr", "rev", "base64", "xxd", "sed", "awk", "gawk", "perl", "python", "python3", "node",
+    "ruby", "cut", "paste", "printenv", "eval", "od", "openssl", "basenc", "iconv", "jq", "head", "tail", "cat"];
+  function built(p, reading) {
+    var m = /\$\(\s*([^\s()|;&]+)|`\s*([^\s`|;&]+)/.exec(p);
+    if (!m) return false;
+    var word = (m[1] || m[2] || "").split("/").pop().toLowerCase();
+    if (BUILDERS.indexOf(word) >= 0) return true;
+    return !reading && !p.replace(/\$\([^()]*\)|`[^`]*`|["'\/]/g, "").trim();
+  }
   function readPaths(s) {
     var p = s.inp.slice();
     if (has(READERS, s.name)) {
@@ -2562,7 +2572,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var own = verfyCommand(s);
       if (own) out.push(own);
       written(s).forEach(function (wp) {
-        if (wp.indexOf("$") >= 0 || wp.indexOf("`") >= 0) return;
+        if (wp.indexOf("$") >= 0 || wp.indexOf("`") >= 0) {
+          if (built(wp, false)) out.push(F("VFY-SH-047", "ask", "Writes to " + wp.slice(0, 120) + ", a path this command builds while it runs: Verfy cannot see where it leads."));
+          return;
+        }
         abs = ctx.path(wp, here);
         var mine = ctx.guardsVerfy(abs);
         if (mine) { out.push(selfFinding(mine, wp)); return; }
@@ -2572,7 +2585,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         if (hit) out.push(F("VFY-SH-011", "deny", "Changes " + wp + ", which is protected (`" + hit + "`)."));
       });
       readPaths(s).forEach(function (rp) {
-        if (rp.indexOf("$") >= 0 || rp.indexOf("`") >= 0) return;
+        if (rp.indexOf("$") >= 0 || rp.indexOf("`") >= 0) {
+          if (built(rp, true)) out.push(F("VFY-SH-047", "ask", "Reads " + rp.slice(0, 120) + ", a path this command puts together from pieces while it runs: Verfy cannot see where it leads."));
+          return;
+        }
         if (ctx.sensitive(ctx.path(rp, here))) sensitiveReads.push(rp);
       });
       if (envDump(s)) envDumped = true;
@@ -3443,6 +3459,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var info = isObj(hit) ? hit : {}, reason = info.reason ? " (" + String(info.reason).slice(0, 200) + ")" : "";
     if (info.by === "team") return "Your team stopped " + who + " in Verfy Cloud" + reason + ". Nothing runs until the team resumes them there.";
     // the agent registry (lifecycle.py): suspended, retired, expired or not approved
+    if (info.by === "protect") return "Verfy's locked policy cannot be read while `sudo verfy protect on` is on, so nothing runs. An administrator runs `sudo verfy protect on` again to put it back, or `sudo verfy protect off`.";
     if (info.by === "lifecycle") return who.charAt(0).toUpperCase() + who.slice(1) + " is " + String(info.reason || "blocked in the agent registry").slice(0, 300) + ".";
     return "A person stopped " + who + " with `verfy stop`" + reason + ". Nothing runs until a person runs `verfy resume` in a terminal.";
   }
