@@ -126,6 +126,30 @@ jobs:
           # the self-test a person runs on their own TPM, here on swtpm: its report in the job log
           PYTHONPATH=src python -m verfy hwkey test --tpm
 
+  admin-lock:
+    # 0.74.0: `sudo verfy protect on`, the lock only an administrator can take off (Linux: the immutable flag; macOS:
+    # the system-immutable flag), set with sudo and then tried from the runner's own account; and the replay of the
+    # outside reviews for an auditor (scripts/reaudit.py)
+    name: Administrator lock and audit replay (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The lock, from sudo and from the person's account
+        working-directory: verfy-cli
+        env:
+          VERFY_ROOT_TESTS: "1"
+        run: python -m unittest -v tests.test_release_074
+      - name: The audit replay
+        run: python scripts/reaudit.py
+
   integrations:
     name: Framework integrations
     runs-on: ubuntu-latest

@@ -85,7 +85,7 @@ One HTML file with no script and nothing loaded from outside. It holds no secret
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/verfy-dev/verfy
-    rev: cli-v0.73.0
+    rev: cli-v0.74.0
     hooks:
       - id: verfy-mcp-config     # static check of the MCP configs in the commit; starts nothing
 ```
@@ -250,7 +250,7 @@ Commit `verfy.lock`; a pull request that changes a tool then fails until someone
 ```yaml
 - uses: actions/setup-python@v7
   with: { python-version: "3.13" }
-- run: pip install "verfy==0.73.0" && verfy lock check --config .mcp.json --lock verfy.lock
+- run: pip install "verfy==0.74.0" && verfy lock check --config .mcp.json --lock verfy.lock
 ```
 
 `lock check` starts each stdio server command from the config, as your MCP client would: pin package versions and pass keys as CI secrets. Remote servers (a `url` in the config) are asked for their tools over Streamable HTTP with the config's `headers`. Write a key as `${MCP_TOKEN}` and set `MCP_TOKEN` from a CI secret:
@@ -889,6 +889,7 @@ verfy hwkey init --tpm && verfy hwkey sign --rekor  # the ledger's head signed i
 verfy hwkey test --tpm --json                    # does this TPM (or YubiKey: --pkcs11 MODULE --id 02) work with Verfy? (0.71.0)
 verfy hookd enable                               # the hook answered from memory: 16.6 ms on Linux, 41 on Windows, 51 on macOS (0.72.0)
 verfy protect on                                 # lock Verfy's policy and key with the operating system (0.73.0)
+sudo verfy protect on                            # the same, and only an administrator can take it off (Linux, macOS; 0.74.0)
 verfy oauth login https://mcp.example.com/mcp    # sign in to a remote MCP server so the gateway can guard it (0.72.0)
 verfy hwkey attest -o bundle.json                # show a verifier the key is in a real TPM (0.72.0)
 verfy inventory --cyclonedx > ai-bom.json       # every agent and MCP server here, guarded or not, as CycloneDX 1.6 (0.70.0)

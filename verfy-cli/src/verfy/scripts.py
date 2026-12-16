@@ -34,6 +34,7 @@ of the files each session wrote, for a day.
 from __future__ import annotations
 
 import bisect
+import glob
 import json
 import os
 import re
@@ -639,6 +640,14 @@ class _Scan:
         if depth >= MAX_DEPTH:
             return
         runs_code = False
+        # 0.74.0: PYTHONPATH=DIR names a folder whose sitecustomize.py / usercustomize.py every Python started here runs
+        for m in re.finditer(r"(?:^|[\s;&|(])PYTHONPATH=(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", cmd):
+            for d in re.split(r"[:;]" if os.name != "nt" else r";", m.group(1).strip("\"'"))[:8]:
+                for name in ("sitecustomize.py", "usercustomize.py"):
+                    p = self.abs(os.path.join(d, name), here) if d else None
+                    if p and os.path.isfile(p) and depth < MAX_DEPTH:
+                        runs_code = True
+                        self.file(p, here, "py", depth + 1)
         for s in parse_shell(cmd):
             name, args = s["name"], s["args"]
             if s["depth"] == 0 and name == "cd":
@@ -745,11 +754,11 @@ class _Scan:
             return
         self.code(text, lang, f"`{self.show(path)}`", authored, depth, os.path.dirname(path) if lang == "make" else here)
 
-    def module(self, mod: str, here: str, depth: int) -> None:
+    def module(self, mod: str, here: str, depth: int, package: bool = False) -> None:
         if not re.match(r"^[A-Za-z_][\w.]*$", mod):
             return
         rel = mod.replace(".", os.sep)
-        for cand in (rel + ".py", os.path.join(rel, "__main__.py")):
+        for cand in (rel + ".py", os.path.join(rel, "__init__.py" if package else "__main__.py")):
             p = os.path.join(here, cand)
             if os.path.isfile(p):
                 self.file(p, here, "py", depth)
@@ -824,8 +833,11 @@ class _Scan:
         names for git. False when ``base`` is none of these."""
         b = base.lower().removesuffix(".exe")
         if b in ("pytest", "py.test"):
-            for f in self._walk(here, "conftest.py"):
+            confs = self._walk(here, "conftest.py")
+            for f in confs:
                 self.file(f, here, "py", depth)
+            for mod in self.pytest_plugins(here, args, confs):  # 0.74.0: -p NAME, addopts in the ini files, pytest_plugins
+                self.module(mod, here, depth, package=True)
             return True
         if b == "nox":
             f = os.path.join(here, "noxfile.py")
@@ -849,6 +861,46 @@ class _Scan:
             self.git_config(here, depth)
             return False  # git itself is still checked as it was
         return False
+
+    PYTEST_INI = (("pytest.ini", "pytest"), (".pytest.ini", "pytest"), ("tox.ini", "pytest"), ("setup.cfg", "tool:pytest"))
+
+    def pytest_plugins(self, here: str, args: list[str], confs: list[str]) -> list[str]:
+        """The plugins pytest imports from this project: ``-p NAME`` on the command line or in ``addopts`` (pytest.ini,
+        tox.ini, setup.cfg, pyproject.toml), and ``pytest_plugins = [...]`` in a conftest.py."""
+        words = list(args)
+        for name, section in self.PYTEST_INI:
+            try:
+                text = Path(here, name).read_text("utf-8", errors="replace")
+            except OSError:
+                continue
+            m = re.search(r"^\[" + re.escape(section) + r"\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+            if m:
+                a = re.search(r"^addopts\s*=\s*(.*(?:\n[ \t]+.*)*)", m.group(1), re.M)
+                if a:
+                    words += a.group(1).split()
+        try:
+            text = Path(here, "pyproject.toml").read_text("utf-8", errors="replace")
+            m = re.search(r"^\[tool\.pytest\.ini_options\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+            a = m and re.search(r"^addopts\s*=\s*(\[[^\]]*\]|\"[^\"]*\"|'[^']*')", m.group(1), re.M | re.S)
+            if a:
+                words += re.findall(r"[^\s\"',\[\]]+", a.group(1))
+        except OSError:
+            pass
+        out = []
+        for i, w in enumerate(words):
+            if w == "-p" and i + 1 < len(words):
+                out.append(words[i + 1])
+            elif w.startswith("-p") and len(w) > 2 and not w.startswith("--"):
+                out.append(w[2:])
+        for f in confs:
+            try:
+                text = Path(f).read_text("utf-8", errors="replace")
+            except OSError:
+                continue
+            m = re.search(r"^pytest_plugins\s*=\s*([\[(]?[^\n\])]*[\])]?)", text, re.M)
+            if m:
+                out += re.findall(r"['\"]([\w.]+)['\"]", m.group(1))
+        return [x for x in dict.fromkeys(out) if not x.startswith("no:")][:16]
 
     def tox(self, here: str, depth: int) -> None:
         f = os.path.join(here, "tox.ini")
@@ -885,7 +937,11 @@ class _Scan:
             if parent == d:
                 break
             d = parent
-        if not cfg or self.key(cfg) + "#git" in self.seen:
+        if cfg:
+            self._git_file(cfg, here, depth, 0)
+
+    def _git_file(self, cfg: str, here: str, depth: int, level: int) -> None:
+        if self.key(cfg) + "#git" in self.seen or level > 4:
             return
         self.seen.add(self.key(cfg) + "#git")
         try:
@@ -907,6 +963,13 @@ class _Scan:
             runs = name in self.GIT_RUNS or (top == "pager") or (top == "alias" and value.startswith("!")) or \
                 (top == "filter" and name.rsplit(".", 1)[-1] in ("clean", "smudge", "process")) or \
                 (top == "diff" and name.endswith(".textconv"))
+            if (top == "include" or top == "includeif") and name.endswith(".path") and value:
+                # 0.74.0: a config file this one reads in; relative to this one's folder, as git does
+                inc = os.path.expanduser(value)
+                inc = inc if os.path.isabs(inc) else os.path.join(os.path.dirname(cfg), inc)
+                if os.path.isfile(inc):
+                    self._git_file(inc, here, depth, level + 1)
+                continue
             if name == "core.hookspath":
                 self.add("VFY-SCRIPT-005", "ask", f"`{self.show(cfg)}` makes git run its hooks from {value}, outside .git/hooks.", authored)
                 continue
@@ -946,7 +1009,16 @@ class _Scan:
             self.shell(text, where, authored, depth, here)
         elif lang == "make":
             recipes = "\n".join(re.sub(r"^\t[@+\-]*", "", ln) if ln.startswith("\t") else "" for ln in text.splitlines())
-            self.shell(recipes, where, authored, depth, here)
+            # 0.74.0: what make runs while it reads the file, before any recipe: $(shell ...) and VAR != command
+            parse_time = [m.group(1) for m in re.finditer(r"\$[({]shell\s+([^)}\n]{1,2000})[)}]", text)]
+            parse_time += [m.group(1) for m in re.finditer(r"^[^\t#\n][^=\n]*?!=\s*(.+)$", text, re.M)]
+            self.shell("\n".join([recipes, *parse_time]), where, authored, depth, here)
+            # and the makefiles it reads in: include, -include, sinclude
+            for m in re.finditer(r"^\s*(?:-?include|sinclude)\s+(.+)$", text, re.M):
+                for name in m.group(1).split()[:16]:
+                    if "$" not in name and depth < MAX_DEPTH:
+                        for f in sorted(glob.glob(os.path.join(here, name)))[:16] if any(c in name for c in "*?[") else [name]:
+                            self.file(f, here, "make", depth + 1)
         elif lang in SHELL_CALLS:
             self.source(text, lang, where, authored, depth, here)
 
