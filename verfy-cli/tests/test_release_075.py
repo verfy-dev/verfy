@@ -127,9 +127,12 @@ class Signer(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def public_file(self, pair=None, sock=None):
-        k = pair or self.pair
-        from verfy.receipts import b64u
-        d = {"kty": "Ed25519", "kid": k.kid, "public": b64u(k.public), "hash_salt": b64u(k.salt), "signer": {"socket": sock or self.path}}
+        """The key file `sudo verfy protect on --signer` leaves in the home: the saved key without its secret half."""
+        full = self.dir / "full.json"
+        (pair or self.pair).save(full)
+        d = {k: v for k, v in json.loads(full.read_text()).items() if k != "secret"}
+        full.unlink()
+        d["signer"] = {"socket": sock or self.path}
         p = self.dir / "key.json"
         p.write_text(json.dumps(d))
         return p
