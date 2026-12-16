@@ -77,6 +77,16 @@ def atomic_write(path: str | os.PathLike, text: str, mode: int = 0o644, durable:
     flush to disk, for state that is only a cache (the hook writes some on every call, and a flush is slow on Windows):
     after a power cut such a file may be older, never torn."""
     p = Path(path)
+    if p.name in ("policy.json", "key.json", "trusted-policies.json", "team.json", "acs.json"):
+        # 0.73.0: one of the files `verfy protect on` locks: opened for this write and locked again (protect.py)
+        from .protect import opened
+        with opened(p):
+            _atomic_write(p, text, mode, durable)
+        return
+    _atomic_write(p, text, mode, durable)
+
+
+def _atomic_write(p: Path, text: str, mode: int, durable: bool) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)

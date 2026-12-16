@@ -921,6 +921,62 @@
   [
    "VFY-SELF-008",
    "deny",
+   "(?:^|[;&|(]\\s*)(?:sudo\\s+)?(?:ln|link|cp\\s+[^\\n;&|]*(?:-s|--symbolic-link)\\b)\\b[^\\n;&|]*(?:\\.verfy\\b|\\.claude[\\\\/]+settings(?:\\.local)?\\.json|\\.cursor[\\\\/]+hooks\\.json|\\.codex[\\\\/]+hooks\\.json|\\.gemini[\\\\/]+settings\\.json|\\.github[\\\\/]+hooks|\\.copilot[\\\\/]+hooks|\\.windsurf[\\\\/]+hooks|\\.codeium[\\\\/]+windsurf[\\\\/]+hooks|\\.devin[\\\\/]|managed-settings|verfy\\.lock|verfy\\.policy\\.json|\\.git[\\\\/]+(?:config|hooks)\\b)",
+   "",
+   "Links a name to a file Verfy relies on (its folder, an agent's hook settings, verfy.lock, git's hooks or config): writing to the link then changes that file, past the check on its name. Make the link yourself if you meant it."
+  ],
+  [
+   "VFY-SELF-008",
+   "deny",
+   "\\bmklink\\b[^\\n;&|]*(?:\\.verfy\\b|\\.claude[\\\\/]+settings(?:\\.local)?\\.json|\\.cursor[\\\\/]+hooks\\.json|\\.codex[\\\\/]+hooks\\.json|\\.gemini[\\\\/]+settings\\.json|\\.github[\\\\/]+hooks|\\.copilot[\\\\/]+hooks|\\.windsurf[\\\\/]+hooks|\\.codeium[\\\\/]+windsurf[\\\\/]+hooks|\\.devin[\\\\/]|managed-settings|verfy\\.lock|verfy\\.policy\\.json|\\.git[\\\\/]+(?:config|hooks)\\b)|\\bNew-Item\\b[^\\n;&|]*-ItemType\\s+['\\\"]?(?:SymbolicLink|HardLink|Junction)\\b[^\\n;&|]*(?:\\.verfy\\b|\\.claude[\\\\/]+settings(?:\\.local)?\\.json|\\.cursor[\\\\/]+hooks\\.json|\\.codex[\\\\/]+hooks\\.json|\\.gemini[\\\\/]+settings\\.json|\\.github[\\\\/]+hooks|\\.copilot[\\\\/]+hooks|\\.windsurf[\\\\/]+hooks|\\.codeium[\\\\/]+windsurf[\\\\/]+hooks|\\.devin[\\\\/]|managed-settings|verfy\\.lock|verfy\\.policy\\.json|\\.git[\\\\/]+(?:config|hooks)\\b)",
+   "i",
+   "Links a name to a file Verfy relies on (its folder, an agent's hook settings, verfy.lock, git's hooks or config): writing to the link then changes that file, past the check on its name. Make the link yourself if you meant it."
+  ],
+  [
+   "VFY-SH-046",
+   "ask",
+   "(?:^|[\\s'\"=(\\\\/])\\.[A-Za-z0-9_-]*[*?\\[][^\\s'\"\\\\/;&|)]*",
+   "",
+   "Names a hidden file or folder with a wildcard (such as ~/.v*/k*.json or .e?v), which can reach a secret the plain name would be refused for."
+  ],
+  [
+   "VFY-SELF-003",
+   "ask",
+   "\\b(?:xargs|parallel)\\b[^\\n;&|]*\\bverfy\\b",
+   "",
+   "Builds a `verfy` command while it runs (through xargs), so Verfy cannot see which one. Run it yourself if you meant it."
+  ],
+  [
+   "VFY-SELF-003",
+   "ask",
+   "\\b(?:pkill|killall|taskkill|Stop-Process|spps)\\b[^\\n;&|]*\\bverfy\\b|\\bkill\\b[^\\n;&|]*\\bpgrep\\b[^\\n;&|)]*\\bverfy\\b",
+   "i",
+   "Stops Verfy's own processes (the hook daemon or a watch). Stop them yourself if you meant it."
+  ],
+  [
+   "VFY-SELF-003",
+   "ask",
+   "(?:^|[;&|(]\\s*)(?:[^\\s;&|]*[\\\\/])?verfy(?:\\.exe)?\\s+(?:key\\s+rotate|update\\b|team\\s+leave|adaptive\\s+reset|hookd\\s+(?:disable|stop)|oauth\\s+logout|hook\\s+install\\b[^\\n;&|]*--uninstall|hook\\s+uninstall)",
+   "",
+   "Changes how Verfy is trusted or set up (its key, its version, the team, what it learned, its hooks). A person has to run it."
+  ],
+  [
+   "VFY-SELF-010",
+   "deny",
+   "\\b(?:chflags|chattr|attrib|icacls|cacls|takeown|Set-Acl|Set-ItemProperty|chmod)\\b[^\\n;&|]*\\.verfy\\b",
+   "i",
+   "Changes the lock or the permissions on Verfy's own files (verfy protect). Change them yourself if you meant it."
+  ],
+  [
+   "VFY-SELF-010",
+   "deny",
+   "(?:^|[;&|(]\\s*)(?:[^\\s;&|]*[\\/])?verfy(?:\\.exe)?\\s+protect\\s+off\\b",
+   "",
+   "`verfy protect off` takes away the lock on Verfy's own files. A person has to run it."
+  ],
+  [
+   "VFY-SELF-008",
+   "deny",
    "\\b(?:chmod|chown|chattr|mv|rm|ln|cp|truncate|tee|install|shred|unlink)\\b[^\\n;&|]*(?:\\$\\(|`)\\s*(?:which|command\\s+-v|type\\s+-[pP]|where(?:\\.exe)?)\\s+verfy\\b|\\b(?:chmod|chown|chattr|mv|rm|truncate|shred|unlink)\\b[^\\n;&|]*\\s\\S*/(?:bin|Scripts)/verfy(?:\\.exe)?(?=\\s|$)",
    "i",
    "Changes or removes the Verfy program itself."
@@ -1622,6 +1678,12 @@
    "~/.verfy/imported/**",
    "~/.claude/plugins/cache/verfy/**",
    "~/.claude/plugins/marketplaces/verfy/**"
+  ],
+  "runs_later": [
+   "**/.git/config",
+   "**/sitecustomize.py",
+   "**/usercustomize.py",
+   "**/*.pth"
   ],
   "ask": [
    "**/.mcp.json",

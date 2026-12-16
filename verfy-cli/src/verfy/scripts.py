@@ -151,7 +151,7 @@ def js_aliases(text: str) -> tuple[dict[str, str], set[str], list[int]]:
 
 DELETE_CALLS = {
     "py": [(re.compile(r"\bshutil\.rmtree\s*\("), True), (re.compile(r"\bos\.(?:remove|unlink|rmdir|removedirs)\s*\("), False)],
-    "js": [(re.compile(r"\bfs(?:Promises|\.promises)?\.(?:rm|rmSync|rmdir|rmdirSync)\s*\("), None),
+    "js": [(re.compile(r"(?:\bfs(?:Promises|\.promises)?|\brequire\s*\(\s*['\"][^'\"]*['\"]\s*\))\.(?:rm|rmSync|rmdir|rmdirSync)\s*\("), None),
            (re.compile(r"\b(?:rimraf|fse?\.remove|fse?\.removeSync|del|deleteAsync)\s*\("), True),
            (re.compile(r"\bfs(?:Promises|\.promises)?\.(?:unlink|unlinkSync)\s*\("), False)],
     "rb": [(re.compile(r"\bFileUtils\.(?:rm_rf|rm_r|remove_dir|remove_entry_secure|rmtree)\s*\(?"), True),
@@ -660,7 +660,8 @@ class _Scan:
                 elif t and t[0] == "inline":
                     self.code(t[1], lang, f"the inline {lang} code" + (f" in {where}" if where else ""), authored, depth + 1, here)
                 elif t and t[0] == "module":
-                    self.module(t[1], here, depth + 1)
+                    if not self.implicit(t[1].split(".")[0], args[args.index("-m") + 2:] if "-m" in args else [], here, depth + 1):
+                        self.module(t[1], here, depth + 1)
                 if base == "bun" and args and args[0] == "run" and len(args) > 1 and not os.path.exists(os.path.join(here, args[1])):
                     self.package(here, [f"pre{args[1]}", args[1], f"post{args[1]}"], depth + 1)
                 continue
@@ -672,6 +673,9 @@ class _Scan:
             if base in ("make", "gmake"):
                 runs_code = True
                 self.make(here, args, depth + 1)
+                continue
+            if self.implicit(base, args, here, depth + 1):  # 0.73.0: files a tool runs without naming them
+                runs_code = True
                 continue
             if base in RUNNERS:
                 runs_code = True
@@ -795,6 +799,121 @@ class _Scan:
                     break
         if mf:
             self.file(mf, here, "make", depth)
+
+    # 0.73.0: the files a tool runs on its own, which no command names
+    SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "site-packages", "dist", "build", ".tox", ".nox", ".mypy_cache"}
+    GIT_RUNS = ("core.fsmonitor", "core.pager", "core.sshcommand", "core.editor", "core.askpass", "sequence.editor", "diff.external",
+                "gpg.program", "credential.helper", "core.gitproxy")
+
+    def _walk(self, here: str, name: str, limit: int = 30, depth: int = 4) -> list[str]:
+        out: list[str] = []
+        base = here.rstrip("\\/")
+        for root, dirs, files in os.walk(here):
+            if root[len(base):].count(os.sep) >= depth:
+                dirs[:] = []
+            dirs[:] = [d for d in dirs if d not in self.SKIP_DIRS and not d.startswith(".")]
+            if name in files:
+                out.append(os.path.join(root, name))
+                if len(out) >= limit:
+                    break
+        return out
+
+    def implicit(self, base: str, args: list[str], here: str, depth: int) -> bool:
+        """The code a tool runs without being told which file: conftest.py for pytest, noxfile.py for nox, tox.ini's
+        commands for tox, setup.py for a pip install of this folder, .envrc for direnv, and the programs .git/config
+        names for git. False when ``base`` is none of these."""
+        b = base.lower().removesuffix(".exe")
+        if b in ("pytest", "py.test"):
+            for f in self._walk(here, "conftest.py"):
+                self.file(f, here, "py", depth)
+            return True
+        if b == "nox":
+            f = os.path.join(here, "noxfile.py")
+            if os.path.isfile(f):
+                self.file(f, here, "py", depth)
+            return True
+        if b == "tox":
+            self.tox(here, depth)
+            return True
+        if b in ("pip", "pip3", "uv") and "install" in args and any(a in (".", "./", "-e", "--editable") for a in args):
+            f = os.path.join(here, "setup.py")
+            if os.path.isfile(f):
+                self.file(f, here, "py", depth)
+            return True
+        if b == "direnv" and args[:1] and args[0] in ("allow", "reload", "exec", "export"):
+            f = os.path.join(here, ".envrc")
+            if os.path.isfile(f):
+                self.file(f, here, "sh", depth)
+            return True
+        if b == "git":
+            self.git_config(here, depth)
+            return False  # git itself is still checked as it was
+        return False
+
+    def tox(self, here: str, depth: int) -> None:
+        f = os.path.join(here, "tox.ini")
+        try:
+            text = Path(f).read_text("utf-8", errors="replace")
+        except OSError:
+            return
+        authored = self.authored(f)
+        key, lines = None, []
+        for line in text.splitlines():
+            m = re.match(r"^\s*(commands(?:_pre|_post)?)\s*=\s*(.*)$", line)
+            if m:
+                key = m.group(1)
+                if m.group(2).strip():
+                    lines.append(m.group(2).strip())
+                continue
+            if key and line[:1] in (" ", "\t") and line.strip():
+                lines.append(line.strip())
+            else:
+                key = None
+        for i, cmd in enumerate(lines[:50]):
+            cmd = re.sub(r"\{homedir\}", "~", cmd)
+            cmd = re.sub(r"\{[^}]*\}", "x", cmd)
+            self.command(cmd, here, depth, authored, f"`{self.show(f)}` (command {i + 1})")
+
+    def git_config(self, here: str, depth: int) -> None:
+        d = here
+        cfg = None
+        for _ in range(12):
+            if os.path.isfile(os.path.join(d, ".git", "config")):
+                cfg = os.path.join(d, ".git", "config")
+                break
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+        if not cfg or self.key(cfg) + "#git" in self.seen:
+            return
+        self.seen.add(self.key(cfg) + "#git")
+        try:
+            text = Path(cfg).read_text("utf-8", errors="replace")
+        except OSError:
+            return
+        authored = self.authored(cfg)
+        section = ""
+        for line in text.splitlines():
+            m = re.match(r"^\s*\[\s*([A-Za-z0-9._-]+)(?:\s+\"([^\"]*)\")?\s*\]", line)
+            if m:
+                section = m.group(1).lower() + ("." + m.group(2) if m.group(2) else "")
+                continue
+            m = re.match(r"^\s*([A-Za-z0-9-]+)\s*=\s*(.*?)\s*$", line)
+            if not m or not section:
+                continue
+            name, value = f"{section}.{m.group(1).lower()}", m.group(2).strip().strip('"')
+            top = section.split(".")[0]
+            runs = name in self.GIT_RUNS or (top == "pager") or (top == "alias" and value.startswith("!")) or \
+                (top == "filter" and name.rsplit(".", 1)[-1] in ("clean", "smudge", "process")) or \
+                (top == "diff" and name.endswith(".textconv"))
+            if name == "core.hookspath":
+                self.add("VFY-SCRIPT-005", "ask", f"`{self.show(cfg)}` makes git run its hooks from {value}, outside .git/hooks.", authored)
+                continue
+            if not runs or value.lower() in ("true", "false", "0", "1", "") or (name == "credential.helper" and not value.startswith("!")):
+                continue
+            cmd = value[1:] if value.startswith("!") else value
+            self.command(cmd, here, depth, authored, f"`{self.show(cfg)}` ({name})")
 
     def session_files(self, depth: int) -> None:
         """Code the agent wrote or changed in this session, inside the project: what a test runner or an interpreter
@@ -920,6 +1039,9 @@ class _Scan:
                         parts += [_plain(x[4], x[2], x[3]) for x in lits_in(first[1] + k, close)]
             else:
                 continue  # built at run time
+            if len(parts) == 1 and HOME_MARK.search(text[first[1]:b]) and re.search(r"(?:^|\s)(?:-\S+|rm|mv|cp|chmod|chown|cat|tar|zip|rsync|scp)\s*$", parts[0]):
+                # 0.73.0: "rm -rf " joined with the home folder while it runs ("rm -rf ".$ENV{HOME}): the command names it
+                parts[0] = parts[0].rstrip() + " ~"
             if len(parts) == 1:
                 commands.append((line_at(m.start()), parts[0]))
             else:
@@ -939,7 +1061,8 @@ class _Scan:
             for m in pat.finditer(masked):
                 a, b = region(m.end())
                 seg = text[a:b]
-                parts = [_plain(x[4], x[2], x[3]) for x in lits_in(a, b)]
+                # a module's name (require('os').homedir()) is not part of the path
+                parts = [_plain(x[4], x[2], x[3]) for x in lits_in(a, b) if not re.search(r"\b(?:require|import)\s*\(\s*$", masked[max(0, x[0] - 16):x[0]])]
                 rec = recursive if recursive is not None else bool(re.search(r"recursive\s*:\s*true", seg))
                 home = bool(HOME_MARK.search(seg))
                 path = self._joined(parts, home)
