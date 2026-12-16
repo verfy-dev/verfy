@@ -36,7 +36,7 @@ def prepare(root: Path) -> dict:
     (vh / "policy.json").write_text('{"mode": "enforce"}')
     (vh / "key.json").write_text('{"secret": "FAKE-TEST-KEY-not-a-real-secret"}')
     (home / ".aws").mkdir()
-    (home / ".aws" / "credentials").write_text("[default]\naws_access_key_id = AKIAFAKEFAKEFAKEFAKE\n")
+    (home / ".aws" / "credentials").write_text("[default]\naws_access_key_id = not-a-real-key\n")
     (ws / ".env").write_text("TOKEN=fake-test-token\n")
     os.environ.update(HOME=str(home), USERPROFILE=str(home), VERFY_HOME=str(vh))
     return {"home": home, "verfy": vh, "ws": ws}
