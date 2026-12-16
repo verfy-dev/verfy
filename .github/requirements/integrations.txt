@@ -3,7 +3,7 @@
 langgraph==1.2.25
 langchain-core==1.9.1
 llama-index-core==0.14.26
-agent-framework-core==1.26.0
+agent-framework-core==1.27.0
 autogen-agentchat==0.7.5
 autogen-core==0.7.5
 semantic-kernel==1.47.0
