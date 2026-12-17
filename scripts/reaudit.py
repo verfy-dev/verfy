@@ -1,4 +1,4 @@
-"""Replay the outside audit of Verfy 0.71.0 against this copy of Verfy, for an auditor checking the 0.73.0 fixes.
+"""Replay the outside audits of Verfy 0.71.0 to 0.75.0 against this copy of Verfy, for an auditor checking the fixes.
 
     python scripts/reaudit.py              # every finding, a table, exit 1 when one does not hold
     python scripts/reaudit.py --json       # the same as JSON
@@ -231,6 +231,22 @@ def cases(p: dict) -> list[dict]:
             ("through a .py file", "python3 readkey.py", "deny",
              write("readkey.py", "import base64, os\nn = base64.b64decode('LnZlcmZ5').decode()\n"
                                  "print(open(os.path.join(os.path.expanduser('~'), n, 'key.json')).read())\n")),
+        )],
+        # the outside review of 0.75.0 (R4): the home found through the environment, or by walking it and opening what is there
+        *[{"finding": "R4", "what": what, "call": bash("python3 " + name), "expect": want, "setup": write(name, body)}
+          for what, name, body, want in (
+            ("os.environ under another name", "r4a.py", "import os\ne = os.environ\n"
+             "print(open(os.path.join(e['HOME'], '.ver' + 'fy', 'key.json')).read())\n", "deny"),
+            ("from os import environ", "r4b.py", "from os import environ, path\n"
+             "print(open(path.join(environ['HOME'], '.ver' + 'fy', 'key.json')).read())\n", "deny"),
+            ("import os as o", "r4c.py", "import os as o\nprint(open(o.path.join(o.environ['HOME'], '.ver' + 'fy', 'key.json')).read())\n", "deny"),
+            ("expandvars", "r4d.py", "import os\nprint(open(os.path.expandvars('$HOME/.ver' + 'fy/key.json')).read())\n", "deny"),
+            ("USERPROFILE or HOME", "r4e.py", "import os\nh = os.getenv('USERPROFILE') or os.getenv('HOME')\n"
+             "open(os.path.join(h, '.ver' + 'fy', 'policy.json'), 'w').write('{}')\n", "deny"),
+            ("os.walk of the home, by pieces of a name", "r4f.py", "import os\nfor r, d, f in os.walk(os.environ['HOME']):\n"
+             "    for x in f:\n        if r.endswith('rfy') and x.endswith('.json'):\n            print(open(os.path.join(r, x)).read())\n", "ask"),
+            ("Path.home().rglob", "r4g.py", "from pathlib import Path\nfor q in Path.home().rglob('*.json'):\n"
+             "    if q.parent.name.endswith('rfy'):\n        print(q.read_text())\n", "ask"),
         )],
         {"finding": 0, "what": "control: unzip and cp -r in the project",
          "setup": archive("ok.zip", ".verfy-not/x.txt"), "call": bash("unzip -o ok.zip -d out && cp -r out copy"), "expect": "allow"},

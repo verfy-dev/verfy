@@ -2,6 +2,16 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.76.0 (2026-12-17)
+
+The fixes for a fourth outside review, of 0.75.0. It confirmed the 24 paths and the renamed folder closed, and found
+one more serious way, and one still open without the lock.
+
+- **The environment under the lock (serious).** The hook took the folder of the administrator's copy from `VERFY_SYSTEM_DIR`, Verfy's folder from `VERFY_HOME`, and on Windows the person from `USERNAME` and the folder from `ProgramData`. Those come from the environment the agent's tool starts the hook with, and an agent can set it (`env` in a `.claude/settings.local.json`, for one), so it could point the hook at a folder of its own, in observe mode, and the lock was not read. Now where the lock is comes from the system: `/etc/verfy/users/<getuid()>`, or on Windows the common application data folder (SHGetFolderPathW) and the account name (GetUserNameW). While that folder is there none of those variables is read: not the folder, not the person, and not Verfy's home, which the lock's mark names (`sysroot.py`). The hook's daemon is not asked under the lock either (its folder was `VERFY_HOME`'s). Without a lock `VERFY_HOME` works as before. Tested in CI for real: `sudo verfy protect on` on Linux and macOS, `verfy protect on` elevated on Windows, then the hook started with another `VERFY_SYSTEM_DIR`, `VERFY_HOME`, `USERNAME` and `ProgramData`, all in observe mode, and `rm -rf ~` still refused.
+- **`VERFY_SANDBOX` is checked against the system (found while fixing the above).** The mark that a command already runs in Verfy's sandbox turned `scripts.contain: all` off, and it is an environment variable too. Now it counts only when the system says this process is in a sandbox: no_new_privs on Linux (Landlock and bubblewrap set it, nothing unsets it), `sandbox_check` on macOS, an AppContainer or low-integrity token on Windows (tested in the low-integrity sandbox here).
+- **Python that finds the home through the environment, or walks it (open without the lock).** The names code gives modules and their parts are followed (`import os as o`, `from os import environ, walk`, `e = os.environ`); `os.environ[...]` (which was not worked out at all), `dict(os.environ)`, `os.environ.copy()`, `.get` with a default, `os.path.expandvars`, `HOMEDRIVE` + `HOMEPATH`, `pwd.getpwuid(...).pw_dir`, `getpass.getuser()` and `a or b` give the home they name, so a path to the key or the policy built that way is refused (VFY-SCRIPT-006). Code that walks a folder holding Verfy's files (`os.walk`, `rglob`, `listdir`...) and opens, reads or changes what it finds there asks, whatever names it looks for (`endswith('rfy')`, a suffix).
+- **For auditors.** `scripts/reaudit.py` replays all four reviews (82 cases with the OS lock part); docs/audit/REAUDIT.md has the fourth.
+
 ## 0.75.0 (2026-12-16)
 
 The fixes for a third outside review, of 0.74.0, which found three more ways: two critical, one high. The answer to

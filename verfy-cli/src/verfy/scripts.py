@@ -1033,6 +1033,11 @@ class _Scan:
                 self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-011] Walks {w[:160]}, which holds Verfy's own files, "
                                                    "looking for one of them by name.", authored)
                 return
+            if s.touches and realpaths.holds_guarded(full):
+                # 0.76.0: looks for them by pieces of a name (endswith('rfy'), a suffix) and opens what it finds
+                self.add("VFY-SCRIPT-006", "ask", f"In {where}: [VFY-SELF-011] Walks {w[:160]}, which holds Verfy's own files, "
+                                                  "and opens or changes files it finds there.", authored)
+                return
         for u in s.unpacks:
             full = u if os.path.isabs(u) else os.path.join(here, u)
             if realpaths.holds_guarded(full):

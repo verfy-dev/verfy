@@ -31,12 +31,15 @@ ADMINS, SYSTEM = "*S-1-5-32-544", "*S-1-5-18"
 
 
 def root() -> Path:
+    """The administrator's folder. While the system has a lock for this person (sysroot.py), that one, whatever
+    VERFY_SYSTEM_DIR or ProgramData say (0.76.0); else VERFY_SYSTEM_DIR (tests), else the system's place."""
+    from . import sysroot
+    if sysroot.locked_folder() is not None:
+        return Path(sysroot.os_root())
     env = os.environ.get("VERFY_SYSTEM_DIR")
     if env:
         return Path(env)
-    if sys.platform == "win32":
-        return Path(os.environ.get("ProgramData") or r"C:\ProgramData") / "Verfy"
-    return Path("/etc/verfy")
+    return Path(sysroot.os_root())
 
 
 def run_dir() -> Path:
@@ -47,12 +50,10 @@ def run_dir() -> Path:
 
 
 def user_id() -> str:
-    """Whose lock: the person's uid (the one who ran sudo, under sudo), or their user name on Windows."""
-    if sys.platform == "win32" or not hasattr(os, "geteuid"):
-        return (os.environ.get("USERNAME") or "user").lower()
-    if os.geteuid() == 0 and os.environ.get("SUDO_UID", "").isdigit():
-        return os.environ["SUDO_UID"]
-    return str(os.getuid())
+    """Whose lock: the person's uid (the one who ran sudo, under sudo), or their account name on Windows, from the
+    system and not from USERNAME (0.76.0)."""
+    from . import sysroot
+    return sysroot.os_user()
 
 
 def folder(uid: str | None = None) -> Path:

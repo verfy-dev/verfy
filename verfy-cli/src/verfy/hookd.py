@@ -345,6 +345,9 @@ def start(home) -> None:
 
 def hook(argv: list[str]) -> int | None:
     """``verfy hook EVENT`` through the daemon; None to answer it here (the input is left for that)."""
+    from .sysroot import locked_folder
+    if locked_folder() is not None:
+        return None  # 0.76.0: under an administrator's lock the hook answers itself; the daemon's folder is VERFY_HOME's
     home = _home()
     if not os.path.exists(os.path.join(home, ENABLED)):
         return None

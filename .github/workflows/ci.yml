@@ -147,7 +147,7 @@ jobs:
         working-directory: verfy-cli
         env:
           VERFY_ROOT_TESTS: "1"
-        run: python -m unittest -v tests.test_release_074 tests.test_release_075
+        run: python -m unittest -v tests.test_release_074 tests.test_release_075 tests.test_release_076
       - name: The audit replay
         run: python scripts/reaudit.py
       - name: The signer's log, when a step failed
