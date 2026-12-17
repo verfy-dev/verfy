@@ -448,7 +448,9 @@ class HookDaemon(unittest.TestCase):
         before = os.environ.get("VERFY_SANDBOX")
         with mock.patch.dict(os.environ, {"VERFY_POLICY": str(pol), "VERFY_SANDBOX": "linux-landlock"}):
             inside = self.hookd.call(self.home, ["hook", "pre-tool-use"], data)
-        self.assertNotIn("VFY-RUN-001", inside["out"])  # already inside the sandbox: nothing to hold
+            code, out = self.direct(data)
+        self.assertEqual((inside["code"], inside["out"]), (code, out))  # the caller's policy and mark, as the hook here sees them
+        self.assertNotEqual(out, "")  # 0.76.0: the mark alone, outside a sandbox, no longer lets every command run unheld
         self.assertEqual(os.environ.get("VERFY_SANDBOX"), before)  # the daemon put its own environment back
 
     def swap_state(self, **change):

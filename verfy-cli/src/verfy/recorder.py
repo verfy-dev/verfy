@@ -61,6 +61,7 @@ from . import limits as limitslib
 from . import team as teamlib
 from .fileio import FileLock
 from .receipts import Key, Ledger, read_ledger, receipt_hash, verify_ledger
+from ._util import verfy_home as _verfy_home
 
 log = logging.getLogger("verfy")
 
@@ -258,7 +259,7 @@ class Recorder:
             raise RecordError(f"upload must be one of {', '.join(UPLOAD_MODES)}")
         if on_error not in ("log", "raise"):
             raise RecordError("on_error must be 'log' or 'raise'")
-        self.home = Path(home) if home is not None else Path(os.environ.get("VERFY_HOME") or Path.home() / ".verfy")
+        self.home = Path(home) if home is not None else _verfy_home()
         self.include_args = bool(include_args)
         self.field_hashes = bool(field_hashes)
         self.upload = upload

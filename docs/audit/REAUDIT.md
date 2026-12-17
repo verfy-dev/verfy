@@ -63,6 +63,13 @@ it found, and adds the lock only an administrator can take off, which closes the
 | R2 (critical) | The policy changed without the lock: Python paths put together while the code runs (`os.path.join`, f-strings, reversed strings), `> $(printf ...)`, a `.py` file, `unzip` or `tar xf` into the home, `cp -r` of a folder holding `.verfy`, `extractall` and `copytree` | Python code (inline and files) is worked out before it runs: the strings it builds from constants (joins, f-strings, slices, `chr`, `base64`, `os.path.join`, `Path /`, `expanduser`, `HOME`) are checked against where Verfy's files are (VFY-SCRIPT-006); a path a command builds with `printf`, `echo` and the like asks (VFY-SH-047, both engines); an archive unpacked into a folder that holds Verfy's files is opened and refused when an entry lands on one of them, asked when it cannot be opened; a folder copied whole the same way (VFY-SELF-012); `extractall`, `unpack_archive`, `copytree` and `move` into such a folder ask | R2 |
 | R3 (high) | The key read: a name split in Python, `chr`, `os.walk`, `cat $(printf ...)`, a `.py` file | The same checks; and the answer that does not depend on reading code: `sudo verfy protect on --signer` moves the key to Verfy's signer, a service under root, and the person's account can no longer read it | R3, `SignerAsAdministrator` in CI |
 
+## Fourth review: 0.75.0, one way and one still open (fixed in 0.76.0)
+
+| # | Found | Fix | Cases |
+| --- | --- | --- | --- |
+| R4a (serious) | The hook took where the lock is from the environment (`VERFY_SYSTEM_DIR`, `VERFY_HOME`, on Windows `USERNAME` and `ProgramData`); an agent that sets the hook's environment (`env` in `.claude/settings.local.json`) points it at a folder of its own | Where the lock is comes from the system (`getuid()`, SHGetFolderPathW, GetUserNameW); while it is there none of those variables is read, Verfy's home is the one the lock's mark names, and the hook's daemon is not asked (`sysroot.py`); `VERFY_SANDBOX` counts only inside a sandbox the system reports | `tests/test_release_076.py` (`TheRealLockAndTheEnvironment` with sudo on Linux and macOS, `TheRealLockOnWindows` elevated) |
+| R4b (open without the lock) | A path to the policy or the key built from `os.environ` under another name, or found by `os.walk` of the home | Names given to modules followed; `os.environ[...]`, `dict(os.environ)`, `.copy()`, `expandvars`, `HOMEDRIVE`+`HOMEPATH`, `pwd`, `getpass` and `a or b` worked out (VFY-SCRIPT-006); a walk of a folder holding Verfy's files that opens what it finds asks | R4 |
+
 ## What is still open
 
 These are the places we would look first; a way past any of them is a finding. See also [CHALLENGE.md](CHALLENGE.md).

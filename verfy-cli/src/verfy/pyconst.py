@@ -10,6 +10,12 @@ are on this computer.
 
 It also says what the code does with folders: walking one (``os.walk``, ``glob``, ``rglob``, ``listdir``...), and
 unpacking or copying into one (``extractall``, ``copytree``, ``unpack_archive``, ``move``).
+
+0.76.0 (an outside review of 0.75.0): names the code gives modules and functions (``import os as o``, ``from os import
+environ, walk``, ``e = os.environ``) are followed; ``os.environ[...]``, ``dict(os.environ)``, ``os.environ.copy()``,
+``os.path.expandvars``, ``HOMEDRIVE`` + ``HOMEPATH``, ``pwd.getpwuid(...).pw_dir``, ``getpass.getuser()`` and ``a or b``
+give the home they name; and it says whether the code opens, reads or changes files (``touches``), for a walk over a
+folder that holds Verfy's files that then opens what it finds, whatever names it looks for.
 """
 
 from __future__ import annotations
@@ -22,6 +28,19 @@ import os
 MAX_NODES = 20000
 MAX_LEN = 4096
 _HOME_VARS = ("HOME", "USERPROFILE")
+# the modules whose names the code may give another name (import os as o, e = os.environ)
+_MODULES = ("os", "posixpath", "ntpath", "pathlib", "glob", "shutil", "base64", "codecs", "pwd", "getpass", "zipfile",
+            "tarfile", "io", "subprocess")
+# calls that open, read or change a file
+_TOUCH = {"open", "read_text", "read_bytes", "write_text", "write_bytes", "copy", "copy2", "copyfile", "replace", "rename",
+          "unlink", "remove", "symlink_to", "hardlink_to", "link", "symlink", "chmod", "truncate"}
+
+
+class _Env:
+    """os.environ, as a value: indexing it or .get on it gives the variables the code can be sure of (the home)."""
+
+
+ENV = _Env()
 
 
 class _Unknown(Exception):
@@ -36,6 +55,16 @@ class Strings:
         self.walks: list[str] = []      # folders the code walks or lists
         self.unpacks: list[str] = []    # folders it unpacks or copies into
         self.literals: set[str] = set()
+        self.alias: dict[str, str] = {}  # a name the code gave a module or one of its parts -> the dotted name
+        self.touches = False             # the code opens, reads or changes files
+
+    def dotted(self, n: ast.AST) -> str:
+        d = _dotted(n)
+        if d:
+            head, dot, rest = d.partition(".")
+            if head in self.alias:
+                return self.alias[head] + dot + rest
+        return d
 
     # ------------------------------------------------------------------ evaluation
 
@@ -58,6 +87,17 @@ class Strings:
         if isinstance(n, ast.Name):
             if n.id in self.env:
                 return self.env[n.id]
+            if self.alias.get(n.id) == "os.environ":
+                return ENV
+            raise _Unknown
+        if isinstance(n, ast.BoolOp) and isinstance(n.op, ast.Or):
+            for e in n.values:  # the first that is worked out and not empty: `os.getenv("USERPROFILE") or os.getenv("HOME")`
+                try:
+                    v = self.val(e, d)
+                except _Unknown:
+                    continue
+                if v:
+                    return v
             raise _Unknown
         if isinstance(n, (ast.List, ast.Tuple)):
             return [self.val(e, d) for e in n.elts]
@@ -82,6 +122,8 @@ class Strings:
             raise _Unknown
         if isinstance(n, ast.Subscript):
             base = self.val(n.value, d)
+            if base is ENV:
+                return self._env_var(self.val(n.slice, d))
             if isinstance(n.slice, ast.Slice):
                 lo = self.val(n.slice.lower, d) if n.slice.lower else None
                 hi = self.val(n.slice.upper, d) if n.slice.upper else None
@@ -92,14 +134,15 @@ class Strings:
                 return base[self.val(n.slice, d)]
             if isinstance(base, (str, list)):
                 return base[self.val(n.slice, d)]  # type: ignore[index]
-            if _is_environ(n.value):
-                return self._env_var(self.val(n.slice, d))
             raise _Unknown
         if isinstance(n, ast.Attribute):
-            if _dotted(n) in ("os.sep", "os.path.sep"):
+            dn = self.dotted(n)
+            if dn in ("os.sep", "os.path.sep"):
                 return "/"
-            if _dotted(n) == "os.environ":
-                raise _Unknown
+            if dn == "os.environ":
+                return ENV
+            if n.attr == "pw_dir" and isinstance(n.value, ast.Call) and self.dotted(n.value.func) in ("pwd.getpwuid", "pwd.getpwnam"):
+                return self.home
             raise _Unknown
         if isinstance(n, ast.Call):
             return self._call(n, d)
@@ -108,10 +151,27 @@ class Strings:
     def _env_var(self, name: object) -> str:
         if name in _HOME_VARS:
             return self.home
+        if name in ("HOMEDRIVE", "HOMEPATH"):
+            drive, rest = os.path.splitdrive(self.home)
+            return drive if name == "HOMEDRIVE" else rest
+        if name == "VERFY_HOME":
+            from ._util import verfy_home
+            return str(verfy_home())
         raise _Unknown
 
+    def _expandvars(self, s: str) -> str:
+        import re
+
+        def one(m):
+            name = m.group(1) or m.group(2) or m.group(3)
+            try:
+                return self._env_var(name)
+            except _Unknown:
+                return m.group(0)
+        return re.sub(r"\$\{(\w+)\}|\$(\w+)|%(\w+)%", one, s)
+
     def _call(self, n: ast.Call, d: int) -> object:
-        f = _dotted(n.func)
+        f = self.dotted(n.func)
         args = n.args
         if any(isinstance(a, ast.Starred) for a in args):
             raise _Unknown
@@ -127,8 +187,25 @@ class Strings:
             return os.path.join(*parts) if parts else "."
         if f in ("Path.home", "pathlib.Path.home") or (f == "os.path.expanduser" and not args):
             return self.home
-        if f in ("os.getenv", "os.environ.get"):
-            return self._env_var(a(0))
+        if f in ("os.getenv", "os.environ.get") or (name == "get" and isinstance(n.func, ast.Attribute)
+                                                     and _quiet(self.val, n.func.value, d) is ENV):
+            try:
+                return self._env_var(a(0))
+            except _Unknown:
+                if len(args) > 1:
+                    return a(1)
+                raise
+        if (f in ("dict",) and len(args) == 1 and _quiet(self.val, args[0], d) is ENV) or (
+                name == "copy" and not args and isinstance(n.func, ast.Attribute) and _quiet(self.val, n.func.value, d) is ENV):
+            return ENV
+        if f in ("os.path.expandvars", "posixpath.expandvars", "ntpath.expandvars"):
+            v = a(0)
+            if isinstance(v, str):
+                return self._expandvars(v)
+        if f in ("pwd.getpwuid", "pwd.getpwnam"):
+            return ["", "", 0, 0, "", self.home, ""]
+        if f in ("getpass.getuser", "os.getlogin"):
+            return os.path.basename(self.home.rstrip("/\\"))
         if f in ("chr",):
             v = a(0)
             if isinstance(v, int):
@@ -194,6 +271,23 @@ class Strings:
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             return self
         nodes = list(ast.walk(tree))[:MAX_NODES]
+        # the names the code gives modules and their parts
+        for n in nodes:
+            if isinstance(n, ast.Import):
+                for al in n.names:
+                    if al.asname and al.name.split(".")[0] in _MODULES:
+                        self.alias[al.asname] = al.name
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level and n.module.split(".")[0] in _MODULES:
+                for al in n.names:
+                    if al.name != "*":
+                        self.alias[al.asname or al.name] = f"{n.module}.{al.name}"
+        for _ in range(2):
+            for n in nodes:
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
+                        and isinstance(n.value, (ast.Attribute, ast.Name)):
+                    dn = self.dotted(n.value)
+                    if dn and dn.split(".")[0] in _MODULES and dn != n.targets[0].id:
+                        self.alias[n.targets[0].id] = dn
         # names first, in the order the code assigns them (twice, for names that use names assigned later in the text)
         for _ in range(2):
             for n in nodes:
@@ -219,8 +313,10 @@ class Strings:
         return self
 
     def _what_it_does(self, n: ast.Call) -> None:
-        f = _dotted(n.func)
+        f = self.dotted(n.func)
         name = n.func.attr if isinstance(n.func, ast.Attribute) else (f.rsplit(".", 1)[-1] if f else "")
+        if name in _TOUCH or f in ("io.open", "os.open"):
+            self.touches = True
 
         def first(default="."):
             if not n.args:
@@ -275,8 +371,11 @@ def _dotted(n: ast.AST) -> str:
     return ""
 
 
-def _is_environ(n: ast.AST) -> bool:
-    return _dotted(n) == "os.environ"
+def _quiet(fn, *args):
+    try:
+        return fn(*args)
+    except Exception:  # noqa: BLE001 - not worked out
+        return None
 
 
 def strings(text: str, home: str) -> Strings:

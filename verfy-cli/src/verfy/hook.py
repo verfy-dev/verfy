@@ -564,7 +564,7 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
             verdict = "allow"
             for _, d in checked:
                 d["contained"] = contain.MARK
-    elif verdict == "allow" and to_action is action_from_payload and payload.get("tool_name") == "Bash"             and (policy.get("scripts") if isinstance(policy.get("scripts"), dict) else {}).get("contain") == "all"             and not os.environ.get("VERFY_SANDBOX"):
+    elif verdict == "allow" and to_action is action_from_payload and payload.get("tool_name") == "Bash"             and (policy.get("scripts") if isinstance(policy.get("scripts"), dict) else {}).get("contain") == "all"             and not _inside_sandbox():
         # 0.68.0 (scripts.contain: all): every shell command runs inside this system's sandbox; one that cannot be held
         # here is refused rather than run outside it (fail closed)
         from . import contain
@@ -1039,3 +1039,9 @@ INSTALL: dict[str, tuple[str, Callable[..., Path], Callable[[dict], tuple[dict, 
 COMMANDS = {"claude-code": PRE_TOOL_COMMAND, "cursor": CURSOR_COMMAND, "codex": "verfy hook codex", "gemini": "verfy hook gemini",
             "copilot": "verfy hook copilot", "windsurf": "verfy hook windsurf",
             "devin": "verfy hook devin"}
+
+
+def _inside_sandbox() -> bool:
+    """0.76.0: VERFY_SANDBOX counts only when the system says this process is in a sandbox (sandbox.really_inside)."""
+    from .sandbox import really_inside
+    return really_inside(os.environ)

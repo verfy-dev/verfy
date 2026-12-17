@@ -240,3 +240,60 @@ def running_in(command: list[str] | None = None, env=os.environ) -> str | None:
         return "srt"
     args = [Path(a).name.removesuffix(".exe") if i == 0 else a for i, a in enumerate(command or [])]
     return "srt" if args[:1] == ["verfy"] and args[1:2] == ["run"] and "--sandbox" in args[:args.index("--") if "--" in args else None] else None
+
+
+def really_inside(env=os.environ) -> bool:
+    """0.76.0: the mark (VERFY_SANDBOX) counts only when this process is in a sandbox by what the system says about it.
+    The mark is an environment variable, and an agent can set the environment the hook starts with (``env`` in a
+    ``.claude/settings.local.json``); with the mark alone it could turn ``scripts.contain: all`` off.
+
+    - Linux: no_new_privs is set (Landlock and srt's bubblewrap set it, and nothing can unset it);
+    - macOS: ``sandbox_check`` says this process is under a Seatbelt profile;
+    - Windows: the token is an AppContainer's, or has low integrity (the two sandboxes Verfy starts there).
+    """
+    if not env.get(MARK_ENV):
+        return False
+    import sys
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/self/status", encoding="ascii", errors="replace") as f:
+                return any(line.split()[:2] == ["NoNewPrivs:", "1"] for line in f)
+        if sys.platform == "darwin":
+            import ctypes
+            lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            lib.sandbox_check.restype = ctypes.c_int
+            return lib.sandbox_check(os.getpid(), None, 0) != 0
+        if sys.platform == "win32":
+            return _windows_contained()
+    except (OSError, AttributeError, ValueError):
+        return False
+    return False
+
+
+def _windows_contained() -> bool:
+    import ctypes
+    from ctypes import wintypes
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    adv.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    adv.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+    adv.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+    adv.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+    adv.GetSidSubAuthority.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    tok = wintypes.HANDLE()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(tok)):  # TOKEN_QUERY
+        return False
+    try:
+        flag, n = wintypes.DWORD(0), wintypes.DWORD(0)
+        if adv.GetTokenInformation(tok, 29, ctypes.byref(flag), 4, ctypes.byref(n)) and flag.value:  # TokenIsAppContainer
+            return True
+        buf = ctypes.create_string_buffer(256)
+        if not adv.GetTokenInformation(tok, 25, buf, 256, ctypes.byref(n)):  # TokenIntegrityLevel
+            return False
+        sid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]  # TOKEN_MANDATORY_LABEL.Label.Sid
+        count = adv.GetSidSubAuthorityCount(sid)[0]
+        level = adv.GetSidSubAuthority(sid, count - 1)[0]
+        return level < 0x2000  # below medium: low (0x1000) or untrusted
+    finally:
+        k32.CloseHandle(tok)

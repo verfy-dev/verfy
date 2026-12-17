@@ -83,6 +83,10 @@ jobs:
         env:
           VERFY_ADMIN_TESTS: "1"
         run: python -m unittest -v tests.test_release_065.WindowsNetwork tests.test_release_065.NoExecTemp tests.test_release_063.AppContainer tests.test_release_067.NetworkScript tests.test_release_066.WindowsNewProgram
+      - name: The administrator's copy in ProgramData, and an environment that names another (0.75.0, 0.76.0)
+        # elevated, as GitHub's Windows runners are: the real %ProgramData%\Verfy, removed again by each test
+        working-directory: verfy-cli
+        run: python -m unittest -v tests.test_release_075.WindowsAdministrator tests.test_release_076.TheRealLockOnWindows tests.test_release_076.TheSandboxMark tests.test_release_076.TheEnvironmentUnderTheLock
 
   hardware-keys:
     # 0.70.0: verfy hwkey against a TPM 2.0 (swtpm, the TCG reference TPM run in software) and a PKCS #11 token
@@ -147,7 +151,7 @@ jobs:
         working-directory: verfy-cli
         env:
           VERFY_ROOT_TESTS: "1"
-        run: python -m unittest -v tests.test_release_074 tests.test_release_075
+        run: python -m unittest -v tests.test_release_074 tests.test_release_075 tests.test_release_076
       - name: The audit replay
         run: python scripts/reaudit.py
       - name: The signer's log, when a step failed

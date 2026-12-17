@@ -24,6 +24,7 @@ from urllib.parse import quote, urlparse
 
 from . import merkle, witness
 from .fileio import FileLock, atomic_write
+from ._util import verfy_home as _verfy_home
 
 DEFAULT_LOG_URL = "https://verfy.dev/api/v1/log"
 HEADS_KEPT = 200
@@ -107,7 +108,7 @@ class Log:
         self.url = check_log_url(url)
         self.transport = transport or http_transport
         self._keys = keys
-        self.home = Path(home) if home is not None else Path(os.environ.get("VERFY_HOME") or Path.home() / ".verfy")
+        self.home = Path(home) if home is not None else _verfy_home()
 
     @property
     def keys(self) -> dict[str, bytes]:

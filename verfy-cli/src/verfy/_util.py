@@ -21,7 +21,12 @@ VERDICT_RANK = {"deny": 2, "ask": 1, "allow": 0}
 
 
 def verfy_home() -> Path:
-    """Where Verfy keeps its key, receipts and policy: $VERFY_HOME, or ~/.verfy."""
+    """Where Verfy keeps its key, receipts and policy: $VERFY_HOME, or ~/.verfy. While an administrator's lock is on,
+    the folder the lock names, whatever VERFY_HOME says (0.76.0: an agent can set the hook's environment)."""
+    from .sysroot import locked_home
+    locked = locked_home()
+    if locked:
+        return Path(locked)
     return Path(os.environ.get("VERFY_HOME") or Path.home() / ".verfy")
 
 

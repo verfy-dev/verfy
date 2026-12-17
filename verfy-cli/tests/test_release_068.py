@@ -233,7 +233,7 @@ class ContainAll(unittest.TestCase):
 
     def test_already_inside_the_sandbox(self):
         pol = load_policy({"scripts": {"contain": "all"}})
-        with mock.patch.dict(os.environ, {"VERFY_SANDBOX": "linux-landlock"}):
+        with mock.patch.dict(os.environ, {"VERFY_SANDBOX": "linux-landlock"}), mock.patch.object(hook, "_inside_sandbox", return_value=True):
             self.assertIsNone(hook.run_pre_tool_use(self.payload("ls -la"), get_policy=lambda cwd: pol, record=None))
 
     def test_setting(self):
