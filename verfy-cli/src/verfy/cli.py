@@ -143,7 +143,8 @@ def cmd_init(args) -> int:
     agents = agentlib.found(Path.home())
     if hook is None and agents and _interactive():
         # asked, never assumed: it changes the agents' own settings
-        items = agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy")
+        items = agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy",
+                              launch=agentlib.launcher(shutil.which("verfy")))
         print()
         _print_setup_plan(items)
         todo = [i for i in items if i["state"] in ("add", "wrap")]
@@ -153,7 +154,8 @@ def cmd_init(args) -> int:
     if hook:
         if agentlib.BY_KEY["claude-code"] not in agents:  # --hook always meant Claude Code's hook
             agents.insert(0, agentlib.BY_KEY["claude-code"])
-        items = agentlib.apply(agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy"))
+        items = agentlib.apply(agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy",
+                                             launch=agentlib.launcher(shutil.which("verfy"))))
         _print_setup_done(items)
         if any(i["kind"] == "hook" and i["state"] != "error" for i in items):
             _daemon_on(False)
@@ -2525,7 +2527,8 @@ def cmd_setup(args) -> int:
         print("Name one with --agent if it is installed somewhere else.")
         return 0
     items = agentlib.plan(agents, home, cwd, args.project, "verfy" if args.project else (shutil.which("verfy") or "verfy"),
-                          watch_servers=getattr(args, "watch_servers", False), contain_servers=getattr(args, "contain_servers", False))
+                          watch_servers=getattr(args, "watch_servers", False), contain_servers=getattr(args, "contain_servers", False),
+                          launch=agentlib.launcher(shutil.which("verfy")))
     if args.hooks_only:
         items = [i for i in items if i["kind"] == "hook"]
     return _setup_finish(args, items)
@@ -2544,16 +2547,29 @@ def _invoking_home() -> Path:
 
 
 def _setup_system(args) -> int:
-    """Machine-wide hooks for Claude Code and Cursor, which an agent running as you cannot change or remove."""
-    items = agentlib.system_plan(sys.platform, shutil.which("verfy"))
+    """Machine-wide hooks for Claude Code and Cursor, which an agent running as you cannot change or remove. 0.78.0:
+    they run the administrator's copy of Verfy's code (syscopy.py), which an agent running as you cannot change either."""
+    from . import syscopy
+    copy = syscopy.plan(sys.platform)
+    items = agentlib.system_plan(sys.platform, shutil.which("verfy"), copy=copy)
     cleanup = agentlib.user_hook_cleanup(_invoking_home())
+    state = {"on": "in place", "add": "to make", "error": f"cannot be made: {copy.get('error')}"}[copy["state"]]
+    print(f"{'Verfy code':<13} {_short(copy['path'])}  (the administrator's copy, {state})")
+    for note in copy.get("notes") or []:
+        print(f"{'':<13} note: {note}")
+    if copy["state"] == "error":
+        return 1
     if not args.write:
         _print_setup_plan(items + cleanup)
-        todo = [i for i in items + cleanup if i["state"] == "add"]
+        todo = [i for i in items + cleanup if i["state"] == "add"] + ([copy] if copy["state"] == "add" else [])
         print("\n" + ("Nothing changed yet. Run `verfy setup --system --write` " + ("as an administrator" if os.name == "nt" else "with sudo")
                       + " to do this; a backup of every changed file is kept." if todo else "Verfy's hooks are already machine-wide here."))
         return 0
-    done = agentlib.apply_system(items, cleanup)
+    done = agentlib.apply_system(items, cleanup, copy=copy)
+    if copy.get("done"):
+        print(f"{'Verfy code':<13} {_short(copy['path'])}  (copied; only an administrator can change it; checked each time the hook starts)")
+    elif copy["state"] == "error":
+        print(f"{'Verfy code':<13} {_short(copy['path'])}  (not made: {copy['error']})")
     _print_setup_done(done)
     if any(i.get("done") for i in done if i["kind"] == "system"):
         print("              Restart Claude Code and Cursor. An agent running as you cannot change these files; one started as an")
@@ -2621,6 +2637,13 @@ def _setup_undo(args) -> int:
         agentlib.apply(todo)
         if any(i.get("done") and i["kind"] == "hook" for i in todo):
             _daemon_off()  # 0.77.0: setup turned the hook daemon on; taking the hooks out turns it off again
+        if args.system and not any(i["state"] == "error" for i in items):
+            from . import syscopy
+            try:
+                if syscopy.remove(sys.platform):
+                    print(f"{'Verfy code':<13} the administrator's copy is removed")
+            except OSError as e:
+                print(f"{'Verfy code':<13} the administrator's copy could not be removed: {e}")
     for item in shown:
         print("\n".join(_undo_line(item, bool(item.get("done")))))
     failed = any(i["state"] == "error" for i in items)
@@ -2709,6 +2732,10 @@ def _install_hook(project: bool, write: bool, agent: str = "claude-code") -> tup
     if not isinstance(current, dict):
         raise ValueError(f"{path} does not hold a JSON object")
     updated, changed = add(current)
+    # 0.78.0: a hook that cannot run refuses the call ("onFailure": "block"; `|| exit 2` on Linux and macOS). `verfy` from
+    # PATH, as this command always wrote it; `verfy setup --write` writes the full path
+    updated = agentlib.pinned(updated, "verfy")
+    changed = changed or updated != current
     text = json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
     if changed and write:
         if path.exists():

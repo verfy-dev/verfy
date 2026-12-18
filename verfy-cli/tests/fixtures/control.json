@@ -3681,7 +3681,7 @@
    "action": {
     "tool": "Bash",
     "arguments": {
-     "command": "git push --force origin main"
+     "command": "git push --force origin release/1.2"
     }
    },
    "policy": {
@@ -3722,7 +3722,7 @@
    "action": {
     "tool": "Bash",
     "arguments": {
-     "command": "git push --force origin main"
+     "command": "git push --force origin release/1.2"
     }
    },
    "policy": {
@@ -3761,7 +3761,7 @@
    "action": {
     "tool": "Bash",
     "arguments": {
-     "command": "git push --force upstream main"
+     "command": "git push --force upstream release/1.2"
     }
    },
    "policy": {
@@ -3844,7 +3844,7 @@
    "action": {
     "tool": "Bash",
     "arguments": {
-     "command": "git push --force origin main"
+     "command": "git push --force origin release/1.2"
     }
    },
    "policy": {
@@ -4290,7 +4290,7 @@
    }
   },
   {
-   "name": "the private key still is",
+   "name": "the private key still is (0.78.0: refused, not asked about)",
    "action": {
     "tool": "Bash",
     "arguments": {
@@ -4302,13 +4302,13 @@
     "now": "2026-11-26T12:00:00Z"
    },
    "expect": {
-    "verdict": "ask",
+    "verdict": "deny",
     "kind": "shell",
     "findings": [
      {
-      "rule": "VFY-SH-007",
-      "verdict": "ask",
-      "message": "Reads the sensitive file ~/.ssh/id_ed25519."
+      "rule": "VFY-SH-049",
+      "verdict": "deny",
+      "message": "Reads ~/.ssh/id_ed25519, a private key or a file of credentials: an agent has no reason to read it. Run it yourself if you meant it."
      }
     ]
    }

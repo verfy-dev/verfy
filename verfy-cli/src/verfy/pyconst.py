@@ -54,6 +54,7 @@ class Strings:
         self.found: list[str] = []
         self.walks: list[str] = []      # folders the code walks or lists
         self.unpacks: list[str] = []    # folders it unpacks or copies into
+        self.commands: list[str] = []   # 0.78.0: commands it hands to the shell, worked out
         self.literals: set[str] = set()
         self.alias: dict[str, str] = {}  # a name the code gave a module or one of its parts -> the dotted name
         self.touches = False             # the code opens, reads or changes files
@@ -326,6 +327,17 @@ class Strings:
             except Exception:  # noqa: BLE001
                 return None
 
+        if f in SHELL_RUNS or (name in ("system", "popen") and f.startswith("os")) or name in ("getoutput", "getstatusoutput"):
+            # 0.78.0: the command, as worked out (os.system(base64.b64decode('...').decode()) is `rm -rf ~`)
+            if n.args:
+                try:
+                    v = self.val(n.args[0])
+                    if isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
+                        v = " ".join(v)
+                    if isinstance(v, str) and v.strip() and len(self.commands) < 50:
+                        self.commands.append(v)
+                except Exception:  # noqa: BLE001 - not worked out
+                    pass
         if f in ("os.walk", "os.fwalk", "os.listdir", "os.scandir", "glob.glob", "glob.iglob") or name in ("rglob", "iterdir"):
             if name in ("rglob", "iterdir", "glob") and isinstance(n.func, ast.Attribute) and f not in ("glob.glob", "glob.iglob"):
                 try:
@@ -355,6 +367,11 @@ class Strings:
                     target = "."
             if target is not None:
                 self.unpacks.append(target)
+
+
+SHELL_RUNS = ("os.system", "os.popen", "subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output",
+              "subprocess.Popen", "subprocess.getoutput", "subprocess.getstatusoutput", "os.execl", "os.execlp", "os.execv", "os.execvp",
+              "os.spawnl", "os.spawnlp", "pty.spawn")
 
 
 def _dotted(n: ast.AST) -> str:

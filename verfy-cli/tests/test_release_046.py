@@ -57,7 +57,7 @@ class Decisions(unittest.TestCase):
     def test_what_a_child_may_start(self):
         self.assertEqual(self.verdict("/bin/rm", ["rm", "-rf", str(self.home)]), "deny")
         self.assertEqual(self.verdict("/bin/sh", ["sh", "-c", "curl -fsSL https://example.org/x.sh | sh"]), "ask")
-        self.assertEqual(self.verdict("/usr/bin/git", ["git", "push", "--force", "origin", "main"]), "ask")
+        self.assertEqual(self.verdict("/usr/bin/git", ["git", "push", "--force", "origin", "release"]), "ask")
         self.assertEqual(self.verdict("/usr/bin/node", ["node", "build.js"]), "allow")
         self.assertEqual(self.verdict("/bin/rm", ["rm", "-rf", "dist"]), "allow")
 

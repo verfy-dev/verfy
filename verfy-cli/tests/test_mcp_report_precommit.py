@@ -92,7 +92,7 @@ class McpServerTests(Base):
         self.assertIn("VFY-SH-001", [f["rule"] for f in data["findings"]])
         self.assertEqual(json.loads(r["content"][0]["text"]), data)
         self.assertEqual(self.call("check_line", {"line": "npm test"})[1]["verdict"], "allow")
-        _, key = self.call("check_tool_call", {"tool": "read_file", "arguments": {"path": "~/.ssh/id_rsa"}})
+        _, key = self.call("check_tool_call", {"tool": "read_file", "arguments": {"path": "~/.aws/config"}})
         self.assertEqual((key["verdict"], [f["rule"] for f in key["findings"]]), ("ask", ["VFY-FS-003"]))
 
     def test_scan_config_given_and_found(self):

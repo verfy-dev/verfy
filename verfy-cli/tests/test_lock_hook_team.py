@@ -253,7 +253,7 @@ class HookTests(unittest.TestCase):
         self.assertEqual((code, self.decision(out)), (0, "deny"))
         self.assertIn("VFY-SH-001", out["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertEqual(recs[0]["outcome"]["status"], "blocked")
-        _, out, recs = self.run_hook({"tool_name": "Read", "tool_input": {"file_path": "/home/you/.ssh/id_rsa"}})
+        _, out, recs = self.run_hook({"tool_name": "Read", "tool_input": {"file_path": "/home/you/.aws/config"}})
         self.assertEqual(self.decision(out), "ask")
         _, out, recs = self.run_hook({"tool_name": "Bash", "tool_input": {"command": "ls -la"}})
         self.assertIsNone(out)  # Verfy never answers allow; Claude Code's own rules decide
@@ -331,12 +331,16 @@ class HookTests(unittest.TestCase):
         self.assertTrue(list(home.glob("policy.json.bak-*")))
 
     def test_errors_never_allow(self):
+        # 0.78.0: input that is not a call is refused whatever fail_mode says; a failure inside follows fail_mode (deny by
+        # default), and a bad fail_mode cannot open the gate
         for raw in ("not json", "[]", "null"):
             _, out, _ = self.run_hook(None, raw=raw)
-            self.assertEqual(self.decision(out), "ask", raw)
-        _, out, _ = self.run_hook(None, raw="nope", fail_mode=lambda: "deny")
+            self.assertEqual(self.decision(out), "deny", raw)
+        _, out, _ = self.run_hook(None, raw="nope", fail_mode=lambda: "ask")
         self.assertEqual(self.decision(out), "deny")
-        _, out, _ = self.run_hook(None, raw="nope", fail_mode=lambda: "allow")  # a bad fail_mode cannot open the gate
+        _, out, _ = self.run_hook(None, raw="[]", fail_mode=lambda: "ask")
+        self.assertEqual(self.decision(out), "ask")
+        _, out, _ = self.run_hook(None, raw="[]", fail_mode=lambda: "allow")
         self.assertEqual(self.decision(out), "ask")
 
         def broken_record(**kw):
@@ -344,7 +348,7 @@ class HookTests(unittest.TestCase):
         out = io.StringIO()
         hook.run_hook("pre-tool-use", stdin=io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})), stdout=out,
                       get_policy=lambda cwd: load_policy({}), record=broken_record)
-        self.assertEqual(json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertEqual(json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_fail_mode_must_not_be_open(self):
         with self.assertRaises(ValueError):

@@ -63,12 +63,12 @@ class CursorSpec(unittest.TestCase):
         cases = [
             event("beforeShellExecution", command="ls -la", cwd="/home/you/project", sandbox=False),
             event("beforeShellExecution", command="rm -rf ~", cwd="/home/you/project", sandbox=True),
-            event("beforeShellExecution", command="git push --force origin main", cwd="/home/you/project", sandbox=False),
+            event("beforeShellExecution", command="git push --force origin release", cwd="/home/you/project", sandbox=False),
             event("beforeMCPExecution", tool_name="query", tool_input=json.dumps({"sql": "select 1"}), mcp_server_name="db", command="npx db-mcp"),
             event("beforeMCPExecution", tool_name="query", tool_input=json.dumps({"sql": "drop table users"}), mcp_server_name="db",
                   url="https://db.example/mcp", mcp_server_url="https://db.example/mcp"),
             event("beforeReadFile", file_path="/home/you/project/README.md", content="# hi", attachments=[]),
-            event("beforeReadFile", file_path="/home/you/.ssh/id_rsa", content="-----BEGIN", attachments=[]),
+            event("beforeReadFile", file_path="/home/you/.aws/config", content="-----BEGIN", attachments=[]),
             event("preToolUse", tool_name="Write", tool_input={"file_path": "/home/you/project/a.py", "contents": "print(1)"},
                   tool_use_id="t1", cwd="/home/you/project", agent_message=""),
             event("preToolUse", tool_name="Delete", tool_input={"path": "/home/you"}, tool_use_id="t2", cwd="/home/you/project"),
@@ -90,9 +90,9 @@ class CursorSpec(unittest.TestCase):
         self.assertEqual(deny["permission"], "deny")
         self.assertIn("VFY-SH-001", deny["user_message"])
         self.assertIn("VFY-SH-001", deny["agent_message"])
-        self.assertEqual(run(event("beforeShellExecution", command="git push --force origin main", cwd="/home/you/project"))[1]["permission"], "ask")
+        self.assertEqual(run(event("beforeShellExecution", command="git push --force origin release", cwd="/home/you/project"))[1]["permission"], "ask")
         # a file read and a tool call cannot wait for a person: what would ask is denied, and says so
-        read = run(event("beforeReadFile", file_path="/home/you/.ssh/id_rsa", content="", attachments=[]))[1]
+        read = run(event("beforeReadFile", file_path="/home/you/.aws/config", content="", attachments=[]))[1]
         self.assertEqual(read["permission"], "deny")
         self.assertIn("cannot wait for a person", read["user_message"])
         # Write and Delete through preToolUse: the edit is checked before it is made
@@ -112,9 +112,9 @@ class CursorSpec(unittest.TestCase):
 
     def test_an_attached_file_is_checked_like_the_file_read(self):
         a = run(event("beforeReadFile", file_path="/home/you/project/notes.md", content="",
-                      attachments=[{"type": "file", "file_path": "/home/you/.ssh/id_rsa"}, {"type": "rule", "file_path": "/home/you/project/.cursor/rules/x.mdc"}]))[1]
+                      attachments=[{"type": "file", "file_path": "/home/you/.aws/config"}, {"type": "rule", "file_path": "/home/you/project/.cursor/rules/x.mdc"}]))[1]
         self.assertEqual(a["permission"], "deny")
-        self.assertIn("id_rsa", a["user_message"])
+        self.assertIn(".aws/config", a["user_message"])
 
     def test_utf8_input_on_a_windows_pipe(self):
         # Python would read this pipe as cp1252 and garble the path, or fail on bytes cp1252 does not map

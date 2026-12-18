@@ -47,7 +47,7 @@ class GrantTests(Home):
         self.assertEqual(r["findings"][0]["waived"], "grant")
         # another agent, another command: the rules as before
         self.assertEqual(check(PUSH, pol, {"agent": "cursor"})["verdict"], "ask")
-        other = {"tool": "Bash", "arguments": {"command": "git push --force origin main"}}
+        other = {"tool": "Bash", "arguments": {"command": "git push --force origin release"}}
         self.assertEqual(check(other, pol, {"agent": "claude-code"})["verdict"], "ask")
 
     def test_a_grant_never_lifts_a_deny_or_what_guards_verfy(self):
@@ -129,7 +129,7 @@ class GrantTests(Home):
                 calls = ToolCalls(rec, system="test", kinds=None, kind="other", guard=None, record_result=True)
                 calls.start(1, "run_shell", {"command": "git push --force origin release/2.3"})  # the grant covers it
                 with self.assertRaises(ActionDenied):
-                    calls.start(2, "run_shell", {"command": "git push --force origin main"})  # outside it: asks, on_ask denies
+                    calls.start(2, "run_shell", {"command": "git push --force origin release"})  # outside it: asks, on_ask denies
                 with self.assertRaises(ActionDenied):
                     calls.start(3, "run_shell", {"command": "rm -rf ~"})
             finally:

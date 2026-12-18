@@ -58,10 +58,10 @@ class CopilotSpec(unittest.TestCase):
             (copilot("bash", {"command": "ls -la"}), None),
             (copilot("bash", {"command": "rm -rf ~"}), "deny"),
             (copilot("powershell", {"command": "Remove-Item -Recurse -Force ~"}), "deny"),
-            (copilot("bash", {"command": "git push --force origin main"}), "ask"),
+            (copilot("bash", {"command": "git push --force origin release"}), "ask"),
             (copilot("create", {"path": "/home/you/.claude/settings.json", "file_text": "{}"}), "deny"),
             (copilot("edit", {"path": "/home/you/project/a.py", "old_str": "a", "new_str": "b"}), None),
-            (copilot("str_replace_editor", {"command": "view", "path": "/home/you/.ssh/id_rsa"}), "ask"),
+            (copilot("str_replace_editor", {"command": "view", "path": "/home/you/.aws/config"}), "ask"),
             (copilot("view", {"path": "/home/you/.verfy/key.json"}), "deny"),
             (copilot("web_fetch", {"url": f"http://{META}/latest/meta-data/"}), "deny"),
         ]
@@ -122,7 +122,7 @@ class DevinSpec(unittest.TestCase):
         self.assertEqual(run("devin", devin("exec", {"command": "ls -la", "shell_id": "main"}))[:2], (0, None))
 
     def test_ask_becomes_a_block_that_says_why(self):
-        code, answer, _ = run("devin", devin("exec", {"command": "git push --force origin main", "shell_id": "main"}))
+        code, answer, _ = run("devin", devin("exec", {"command": "git push --force origin release", "shell_id": "main"}))
         self.assertEqual((code, answer["decision"]), (2, "block"))
         self.assertIn("cannot wait for a person", answer["reason"])
 

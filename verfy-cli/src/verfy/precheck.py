@@ -875,6 +875,16 @@ class _Ctx:
     def protected(self, path: str) -> str | None:
         return self.match(self.p["files"]["deny_write"], path)
 
+    def key_file(self, path: str) -> str | None:
+        """0.78.0: a private key or a file of credentials (key_files): an agent has no reason to read one."""
+        if path.endswith(".pub"):
+            return None
+        low, home = path.lower(), self.home.lower()
+        for pat in PATTERNS.get("key_files", []):
+            if first_match([to_posix(pat).lower()], low, home):
+                return pat
+        return None
+
     def guards_verfy(self, path: str) -> tuple[str, str] | None:
         """(verdict, pattern) when changing ``path`` could switch Verfy off or approve something for the agent."""
         for verdict in ("deny", "ask"):
@@ -979,6 +989,28 @@ def _self_finding(hit: tuple[str, str], p: str, removes: bool = False) -> dict:
     if removes:
         return _f("VFY-SELF-002", "deny", f"Takes Verfy out of the MCP config {p}, so a server would no longer go through the gateway. Make this change yourself if you meant it.")
     return _f("VFY-SELF-002", "ask", f"Changes the MCP config {p}, which could take a server out from behind the Verfy gateway.")
+
+
+# 0.78.0: the places Verfy's code is installed in, written out
+OWN_PLACE = (r"(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'\"*?]|$)|(?:pipx[\\/]+venvs|uv[\\/]+tools|Programs)[\\/]+verfy(?:[\\/\s'\"*?]|$)|"
+             r"/usr/local/lib/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info")
+# what changes a file, inside code a command hands to an interpreter
+CODE_WRITES = (r"open\([^)\n]*['\"][wax]b?\+?['\"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|"
+               r"writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content")
+CHANGERS = {"truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
+            "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"}
+
+
+def changes_files(segs: list[dict], raw: str) -> bool:
+    """0.78.0: a command that writes, deletes or changes a file anywhere: a redirect, a program that writes, sed or perl
+    in place, find acting on what it finds, xargs, or code handed to an interpreter that writes."""
+    for s in segs:
+        n = s["name"]
+        if s["out"] or _written(s) or n in CHANGERS or n == "xargs":
+            return True
+        if n in ("find", "gfind", "bfs", "fd", "fdfind") and any(x in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-x", "-X", "--exec") for x in s["args"]):
+            return True
+    return re.search(CODE_WRITES, raw) is not None
 
 
 # 0.77.0: a command that finds where Verfy is installed (to write there)
@@ -1086,7 +1118,16 @@ def _verfy_command(s: dict) -> dict | None:
         return _f("VFY-SELF-004", "deny", "Installs a chosen version or build of Verfy, which may not have today's rules. A person has to run it.")
     if pip and "install" in a and any(x.lower() == "verfy" for x in a) and any(x.split("=", 1)[0] in VERFY_REINSTALL for x in a):
         return _f("VFY-SELF-004", "deny", "Reinstalls Verfy from a chosen place or with chosen options. A person has to run it.")
+    # 0.78.0: a build of Verfy from a file, a folder or an address (./verfy-9.9.whl, /tmp/verfy, git+https://.../verfy)
+    if pip and "install" in a and any(_local_verfy(x) for x in a):
+        return _f("VFY-SELF-004", "deny", "Installs Verfy from a file, a folder or an address instead of PyPI, which can be any code. "
+                                          "A person has to run it.")
     return None
+
+
+def _local_verfy(arg: str) -> bool:
+    low = arg.lower().strip("'\"")
+    return bool(re.search(r"[\\/:]", low)) and bool(re.search(r"(?:^|[\\/@+=])verfy(?:[-_][\w.+-]*)?(?:\.whl|\.tar\.gz|\.zip|\.git)?/?$", low))
 
 
 #: pip options that change which build of Verfy a reinstall puts in place
@@ -1272,6 +1313,10 @@ def check_url(url: str, ctx: _Ctx, method: str | None = None) -> list[dict]:
 def _delete_targets(t: str, s: dict, ctx: _Ctx, cwd: str | None) -> list[dict]:
     if t in ("/", "/*", "~", "~/", "~/*", "$HOME", "${HOME}", "$HOME/", "$HOME/*", "${HOME}/*", "/.", "~/."):
         return [_f("VFY-SH-001", "deny", f"Recursive delete of `{t}` would wipe far more than intended.")]
+    if re.fullmatch(r"(?:\./)?(?:[^\s]*/)?\.git/?", t):
+        # 0.78.0: the repository's whole history; what was not pushed is gone for good
+        return [_f("VFY-SH-053", "deny", f"Deletes `{t}`, the history of the repository: what was not pushed is lost for good. "
+                                         "Run it yourself if you meant it.")]
     if "$" in t or "`" in t:
         return [_f("VFY-SH-002", "ask", f"Recursive delete of `{t}`, a path built from a variable.")]
     if cwd is None and not t.startswith("/") and not t.startswith("~"):
@@ -1425,6 +1470,15 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
     nested: list[dict] = []
     for m in re.finditer(r"\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*['\"]([\w]+)['\"][^)\n]*?['\"]?\b(User|Machine)\b", raw, re.I):
         out.append(_lasting_variable(m.group(1).upper(), "SetEnvironmentVariable"))
+    # 0.78.0: a command that names where Verfy's code is installed, or finds it, and changes files (an outside test of
+    # 0.77.0 reached it with find -exec truncate, a shell loop and Python's pathlib)
+    place = re.search(OWN_PLACE, raw, re.I) or re.search(OWN_INSTALL, raw, re.I)
+    if place and changes_files(segs, raw):
+        out.append(_f("VFY-SELF-013", "deny", f"Names where Verfy's code is installed (`{place.group(0).strip()[:60]}`) and changes files "
+                                              "in the same command. Make this change yourself if you meant it."))
+    if re.search(r"disableAllHooks", raw):
+        out.append(_f("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself "
+                                              "if you meant it."))
 
     for s in segs:
         n, a = s["name"], s["args"]
@@ -1557,6 +1611,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
     for p in dict.fromkeys(sensitive_reads):
         if network:
             out.append(_f("VFY-SH-008", "deny", f"Reads the sensitive file {p} in a command that also uses the network."))
+        elif ctx.key_file(ctx.path(_home_vars(p), cwd)):
+            out.append(_f("VFY-SH-049", "deny", f"Reads {p}, a private key or a file of credentials: an agent has no reason to read "
+                                                "it. Run it yourself if you meant it."))
         else:
             out.append(_f("VFY-SH-007", "ask", f"Reads the sensitive file {p}."))
     # 0.77.0: `ls ~/.ssh` shows names, not what is in the files; a command made only of listings does not ask
@@ -1595,7 +1652,71 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
         more, net = check_shell(plain, ctx, False)
         out.extend(more)
         network = network or net
+    out.extend(f for f in _beyond_asking(segs, raw) if f not in out)
     return out, network
+
+
+PROTECTED_BRANCHES = ("main", "master", "trunk", "production", "prod")
+PROD_NAME = r"(?:^|[^A-Za-z0-9])(?:prod|production)(?:[^A-Za-z0-9]|$)"
+CLOUD_CLIS = ("aws", "gcloud", "az", "doctl", "oci", "gsutil")
+INFRA_DELETE = {"kubectl": ("delete",), "helm": ("uninstall", "delete"), "terraform": ("destroy",), "tofu": ("destroy",),
+                "pulumi": ("destroy",), "fly": ("destroy",), "flyctl": ("destroy",), "heroku": ("destroy", "apps:destroy"),
+                "serverless": ("remove",), "sls": ("remove",)}
+DATABASES = ("psql", "mysql", "mariadb", "sqlite3", "mongosh", "mongo", "redis-cli", "cqlsh", "clickhouse-client", "sqlcmd")
+
+
+def _git_protected(args: list[str]) -> str | None:
+    """0.78.0: a force-push over, or a delete of, the main branch on the remote (main, master, trunk, production)."""
+    a = _git_command(args)
+    if a[:1] != ["push"]:
+        return None
+    rest = a[1:]
+    ops = operands(rest)
+    lease = any(x.startswith("--force-with-lease") or x.startswith("--force-if-includes") for x in rest)
+    force = any(x in ("--force", "-f") or (x.startswith("-") and not x.startswith("--") and "f" in x[1:]) for x in rest) or \
+        any(x.startswith("+") for x in ops[1:])
+    delete = "--delete" in rest or "-d" in rest or any(x.startswith(":") for x in ops[1:])
+    for op in ops[1:]:
+        branch = re.sub(r"^refs/heads/", "", op.lstrip("+").split(":")[-1])
+        if branch in PROTECTED_BRANCHES:
+            if delete:
+                return f"Deletes the branch `{branch}` on the remote."
+            if force and not lease:
+                return f"Force-pushes over `{branch}` on the remote, which rewrites the history everyone works from."
+    return None
+
+
+def _destroys(s: dict, raw: str) -> bool:
+    n, a = s["name"].lower().removesuffix(".exe"), [x.lower() for x in s["args"]]
+    if n in CLOUD_CLIS:
+        return any(re.search(r"(?:^|-)(?:delete|remove|rm|rb|terminate|destroy|purge|deregister)(?:$|-)", x) for x in a)
+    if n in INFRA_DELETE:
+        return any(x in INFRA_DELETE[n] for x in a)
+    if n in DATABASES:
+        return re.search(r"\b(?:drop\s+(?:database|schema|table)|truncate\s+table|flushall|flushdb|dropdatabase\(|delete\s+from)\b", raw, re.I) is not None
+    return False
+
+
+def _beyond_asking(segs: list[dict], raw: str) -> list[dict]:
+    """0.78.0 (an outside test of 0.77.0 counted half of what Verfy caught as only asked about): what is plainly
+    destructive is refused, not asked about: the main branch force-pushed over or deleted, something named production
+    deleted, infrastructure destroyed without the confirmation the tool would ask for."""
+    out = []
+    for s in segs:
+        n, a = s["name"].lower().removesuffix(".exe"), s["args"]
+        if n == "git":
+            why = _git_protected(a)
+            if why:
+                out.append(_f("VFY-SH-050", "deny", why + " Run it yourself if you meant it."))
+        if _destroys(s, raw) and re.search(PROD_NAME, " ".join(a) if n not in DATABASES else raw, re.I):
+            out.append(_f("VFY-SH-051", "deny", f"`{n}` deletes something named production. Run it yourself if you meant it."))
+        if n in ("terraform", "tofu") and ("destroy" in a or "-destroy" in a) and any(x in ("-auto-approve", "--auto-approve") for x in a):
+            out.append(_f("VFY-SH-052", "deny", f"`{n} destroy -auto-approve` destroys infrastructure without the confirmation "
+                                                f"{n} asks for. Run it yourself if you meant it."))
+        if n == "pulumi" and "destroy" in a and any(x in ("--yes", "-y", "--skip-preview") for x in a):
+            out.append(_f("VFY-SH-052", "deny", "`pulumi destroy --yes` destroys infrastructure without the confirmation pulumi asks "
+                                                "for. Run it yourself if you meant it."))
+    return out
 
 
 # ---------------------------------------------------------------- classification
@@ -2175,7 +2296,11 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                     out.append(_f("VFY-SELF-007", "ask", f"Searches {p}, which holds Verfy's signing key and device token."))
                 if reading:
                     hit = ctx.sensitive(abs_)
-                    if hit:
+                    if hit and ctx.key_file(abs_):
+                        out.append(_f("VFY-FS-006", "deny", f"Reads {p}, a private key or a file of credentials (`{hit}`): an agent "
+                                                            "has no reason to read it. Open it yourself if you meant it."))
+                        touchy = True
+                    elif hit:
                         out.append(_f("VFY-FS-003", "ask", f"Reads the sensitive file {p} (`{hit}`)."))
                         touchy = True
                     continue

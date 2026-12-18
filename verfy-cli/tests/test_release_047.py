@@ -76,7 +76,7 @@ class Contract(Base):
         self.assertEqual(e.exception.verdict, "deny")
         self.assertIn("VFY-SH-001", [f["rule"] for f in e.exception.findings])
         with self.assertRaises(ActionDenied):  # ask, and on_ask is deny
-            c.start(2, "run_shell", {"command": "git push --force origin main"})
+            c.start(2, "run_shell", {"command": "git push --force origin release"})
         c.start(3, "run_shell", {"command": "ls -la"})
         c.end(3, "run_shell", True, "a.txt")
         statuses = [r["outcome"]["status"] for r in self.receipts()]
@@ -84,7 +84,7 @@ class Contract(Base):
 
     def test_a_person_can_approve_an_ask(self):
         c = self.calls(on_ask=lambda req: "ann@example.com")
-        decision = c.start(1, "run_shell", {"command": "git push --force origin main"})
+        decision = c.start(1, "run_shell", {"command": "git push --force origin release"})
         self.assertEqual(decision["approved_by"], "ann@example.com")
 
     def test_a_check_that_fails_is_a_deny(self):
