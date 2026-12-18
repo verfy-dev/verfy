@@ -310,7 +310,8 @@ class FullPath(unittest.TestCase):
             self.assertEqual(it["state"], "add")
             p.write_text(it["text"])
             cmds = [h["command"] for e in json.loads(p.read_text())["hooks"].values() for g in e for h in g["hooks"]]
-            self.assertEqual(sorted(cmds), ["/opt/v/bin/verfy hook post-tool-use", "/opt/v/bin/verfy hook pre-tool-use", "/opt/v/bin/verfy hook prompt"])
+            self.assertEqual(sorted(hook.bare_command(c) for c in cmds), ["verfy hook post-tool-use", "verfy hook pre-tool-use", "verfy hook prompt"])
+            self.assertTrue(all(c.startswith("/opt/v/bin/verfy hook ") for c in cmds), cmds)  # 0.78.0: `|| exit 2` on Linux and macOS
             again = agents.plan([agents.BY_KEY["claude-code"]], d, d / "proj", False, "/opt/v/bin/verfy")[0]
             self.assertEqual(again["state"], "on")
             self.assertTrue(agents.without_user_hooks(json.loads(p.read_text()))[1])

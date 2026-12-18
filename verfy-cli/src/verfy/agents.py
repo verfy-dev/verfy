@@ -332,9 +332,9 @@ def system_command(exe: str | None) -> str:
     return exe if exe and " " not in exe else "verfy"
 
 
-def claude_system_settings(verfy: str) -> dict:
+def claude_system_settings(verfy: str, platform: str | None = None) -> dict:
     return {"hooks": {
-        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{verfy} hook pre-tool-use{hooks.fail_closed()}",
+        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{verfy} hook pre-tool-use{hooks.fail_closed(platform)}",
                                                     "timeout": 10, **hooks.ON_FAILURE}]}],
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{verfy} hook prompt", "timeout": 10}]}],
     }}
@@ -359,9 +359,9 @@ def system_plan(platform: str, exe: str | None, root: Path | None = None, copy: 
 
     path = place("claude-code")
     item = {"agent": BY_KEY["claude-code"], "kind": "system", "path": path}
-    want = json.dumps(claude_system_settings(verfy), indent=2) + "\n"
+    want = json.dumps(claude_system_settings(verfy, platform), indent=2) + "\n"
     try:
-        same = path.exists() and json.loads(path.read_text("utf-8-sig")) == claude_system_settings(verfy)
+        same = path.exists() and json.loads(path.read_text("utf-8-sig")) == claude_system_settings(verfy, platform)
         item.update(state="on" if same else "add", text=want)
     except (OSError, ValueError) as e:
         item.update(state="error", error=f"cannot read it: {e}")

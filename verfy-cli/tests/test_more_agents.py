@@ -555,7 +555,8 @@ class SystemHookTests(unittest.TestCase):
         items = agents.system_plan("linux", "/usr/local/bin/verfy", root=self.root)
         done = agents.apply_system(items, agents.user_hook_cleanup(self.home))
         claude_sys = json.loads(items[0]["path"].read_text("utf-8"))
-        self.assertEqual(claude_sys["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/usr/local/bin/verfy hook pre-tool-use")
+        self.assertEqual(claude_sys["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/usr/local/bin/verfy hook pre-tool-use || exit 2")
+        self.assertEqual(claude_sys["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block")  # 0.78.0
         self.assertEqual(claude_sys["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "/usr/local/bin/verfy hook prompt")
         cursor_sys = json.loads(items[1]["path"].read_text("utf-8"))
         self.assertEqual(cursor_sys["hooks"]["preToolUse"][0]["command"], "/usr/local/bin/verfy hook cursor")
