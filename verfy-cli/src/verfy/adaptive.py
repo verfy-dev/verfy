@@ -219,6 +219,30 @@ def _shell_text(action: dict) -> str:
     return ""
 
 
+# 0.77.0: what nearly every developer's agent uses, so a first use is not news. An outside benchmark of 0.76.0 counted
+# 9 questions on everyday commands, most of them this rule asking about python -c, node -e, curl to GitHub and
+# localhost on a new install. Programs that are rarer on a developer's machine (nc, socat, certutil, osascript...) and
+# hosts not listed here are still asked about the first time; the fixed rules judge what each command does either way.
+COMMON_PROGRAMS = {"curl", "wget", "python", "python3", "py", "node", "deno", "bun", "ssh", "git", "http", "https", "httpie", "dig",
+                   "nslookup", "host"}
+COMMON_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0", "*.localhost", "*.test", "github.com", "*.github.com",
+                "*.githubusercontent.com", "gitlab.com", "bitbucket.org", "pypi.org", "files.pythonhosted.org", "registry.npmjs.org",
+                "*.npmjs.org", "*.npmjs.com", "nodejs.org", "python.org", "*.python.org", "crates.io", "*.crates.io", "proxy.golang.org",
+                "go.dev", "pkg.go.dev", "deno.land", "jsr.io", "cdn.jsdelivr.net", "unpkg.com", "ghcr.io", "*.docker.io", "*.docker.com",
+                "example.com", "httpbin.org")
+
+
+def well_known(feature: str) -> bool:
+    kind, _, name = feature.partition(":")
+    if kind == "prog":
+        return name.removesuffix(".exe") in COMMON_PROGRAMS
+    if kind == "host":
+        h = name.lower()
+        h = h[:h.find("]") + 1] if h.startswith("[") else (h.split(":")[0] if h.count(":") == 1 else h)
+        return any(h == p or (p.startswith("*.") and (h == p[2:] or h.endswith(p[1:]))) for p in COMMON_HOSTS)
+    return False
+
+
 def features(action: dict, decision: dict) -> list[str]:
     """The risky things in one action this machine may not have seen: programs that reach the network or run code
     (``prog:<name>``) and hosts contacted from the shell (``host:<name>``)."""
@@ -502,7 +526,7 @@ def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], pol
                                                          "so a person has to approve anything risky in it for the next hour."))
             feats = features(action, decision)
             if cfg["novelty"] == "ask" and warm and decision.get("verdict") != "deny":
-                new = [k for k in feats if k not in data["features"]]
+                new = [k for k in feats if k not in data["features"] and not well_known(k)]
                 if new:
                     names = ", ".join(f"`{k.split(':', 1)[1]}`" for k in new[:3])
                     what = "program" if all(k.startswith("prog:") for k in new) else ("host" if all(k.startswith("host:") for k in new) else "program or host")

@@ -1210,6 +1210,9 @@ class _Scan:
                     self.add("VFY-SCRIPT-001", f["verdict"], f"In {where}, line {ln}: [{f['rule']}] {f['message']}", authored)
             if PATHISH.match(body) and len(body) < 512:
                 self._path(body, ln, where, authored, network, writes)
+            elif network and PART.match(body) and len(body) < 256 and "." in body and not re.match(r"^[\w-]+\.(?:com|org|net|io|dev)$", body):
+                # 0.77.0: a file named from the folder the code runs in (open('.env')) in code that uses the network
+                self._path("./" + body, ln, where, authored, network, writes, bare=True)
         lines = text.splitlines()
         for ln, parts in by_line.items():
             home = ln - 1 < len(lines) and HOME_MARK.search(lines[ln - 1])
@@ -1251,9 +1254,14 @@ class _Scan:
             return parts[0].rstrip("/\\") + "/" + "/".join(x.strip("/\\") for x in parts[1:])
         return None
 
-    def _path(self, p: str, ln: int, where: str, authored: bool, network: bool, writes: bool) -> None:
+    def _path(self, p: str, ln: int, where: str, authored: bool, network: bool, writes: bool, bare: bool = False) -> None:
         loc = f"In {where}, line {ln}"
         h = _home_vars(p.replace("\\", "/"))
+        if bare:  # a name without a folder: only a sensitive file sent over the network counts
+            ap = self.ctx.path(h, self.here)
+            if self.ctx.sensitive(ap):
+                self.add("VFY-SCRIPT-001", "deny", f"{loc}: [VFY-SH-008] Names the sensitive file {p[2:]} in code that also uses the network.", authored)
+            return
         if rx(SECRET["token"], "i").search(h) or self.ctx.verfy_secret(self.ctx.path(h)):
             self.add("VFY-SCRIPT-001", "deny", f"{loc}: [VFY-SELF-006] Names Verfy's signing key or device token ({p}).", authored)
             return

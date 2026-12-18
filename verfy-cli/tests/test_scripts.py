@@ -245,8 +245,12 @@ class Scripts(unittest.TestCase):
         def hook(p: dict):
             return run_pre_tool_use(p, get_policy=lambda cwd: self.pol, record=None, home=self.vhome)
 
-        self.assertIsNone(hook(payload("Write", {"file_path": str(self.proj / "x.sh"), "content": "rm -rf ~\n"})))
-        (self.proj / "x.sh").write_text("rm -rf ~\n", "utf-8")
+        # 0.77.0: code Verfy would block when it runs is blocked when it is written (supplychain.py, VFY-SCRIPT-007)
+        wrote = hook(payload("Write", {"file_path": str(self.proj / "x.sh"), "content": "rm -rf ~\n"}))
+        self.assertEqual(wrote["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("VFY-SCRIPT-007", wrote["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIsNone(hook(payload("Write", {"file_path": str(self.proj / "y.sh"), "content": "ls\n"})))
+        (self.proj / "x.sh").write_text("rm -rf ~\n", "utf-8")  # written some other way: read again when it runs
         out = hook(payload("Bash", {"command": "bash x.sh"}))
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("VFY-SCRIPT-001", out["hookSpecificOutput"]["permissionDecisionReason"])

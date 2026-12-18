@@ -483,7 +483,7 @@ def devin_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | Non
 
 def devin_hook_installed(home: Path | None = None) -> bool:
     try:
-        return "verfy hook devin" in devin_config_path(False, home=home).read_text("utf-8-sig")
+        return re.search(r"verfy(?:\.[eE][xX][eE])?[\"']?\s+hook devin", devin_config_path(False, home=home).read_text("utf-8-sig")) is not None
     except OSError:
         return False
 
@@ -515,6 +515,11 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
         raise ValueError("hook input must be a JSON object")
     if to_action is action_from_payload and not payload.get("tool_name"):
         return fail_safe("no tool name in the hook input")
+    if to_action is action_from_payload and payload.get("tool_name") in ("Bash", "PowerShell"):
+        ti = payload.get("tool_input")
+        if not isinstance(ti, dict) or not isinstance(ti.get("command"), str) or not ti["command"].strip():
+            # 0.77.0: a shell call without a command is not one Claude Code sends; it is not let through unread
+            return fail_safe(f"a {payload['tool_name']} call without a command", "deny")
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     policy = get_policy(cwd)
     tracked = str(payload.get("session_id") or "") if home and (policy.get("session") or {}).get("after_outside_text", "off") != "off" else ""
@@ -539,6 +544,10 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     checked = [(action, check(action, policy, context)) for action in actions]
     # what a command starts: the scripts it runs, read before they run (scripts.py)
     checked = scripts.apply(home, session, checked, policy, cwd)
+    # 0.77.0: what is written into files other tools run later (package.json, CI, conftest.py...), and code written
+    # now that Verfy would block when it runs (supplychain.py)
+    from . import supplychain
+    checked = supplychain.apply(checked, policy, cwd)
     # 0.73.0: the paths as this computer resolves them: wildcards expanded, symbolic links followed (realpaths.py)
     from . import realpaths
     checked = realpaths.apply(checked, policy, cwd)
@@ -582,6 +591,15 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
                 d.setdefault("findings", []).insert(0, {"rule": "VFY-RUN-001", "verdict": "deny", "message":
                     "Cannot be held in this system's sandbox here (on Windows only a plain command, with no shell syntax, can be), "
                     "and the policy runs every command there (scripts.contain: all)."})
+    gone = unattended(policy) if verdict == "ask" else None
+    if gone:
+        # 0.77.0: a question nobody is there to answer is a refusal (policy "unattended": {"ask": "deny"})
+        verdict = "deny"
+        for _, d in checked:
+            if d.get("verdict") == "ask":
+                d["verdict"] = "deny"
+                d.setdefault("findings", []).insert(0, {"rule": "VFY-RUN-002", "verdict": "deny", "message":
+                    f"Would ask, but no one is here to answer ({gone}), so it is refused (policy unattended.ask: deny)."})
     status = {"allow": "pending", "ask": "asked", "deny": "blocked"}[verdict]
     if home is not None and (home / "rollout.json").exists():  # a new policy tried in the shadow (verfy policy rollout)
         from . import rollout
@@ -894,6 +912,22 @@ AGENTS: dict[str, tuple[Callable[[Any], dict], Callable[[dict], Any], Callable[[
 
 # ---------------------------------------------------------------- install
 
+_VERFY_HOOK = re.compile(r"""^.*?(?:^|[\\/\s"'])verfy(?:\.[eE][xX][eE])?["']?\s+(hook(?:\s.*)?)$""", re.S)
+
+
+def bare_command(command: Any) -> Any:
+    """``verfy hook X`` for a hook command that runs Verfy, whether it names ``verfy`` from PATH or by its full path
+    (0.77.0: ``verfy setup`` writes the full path); anything else as it is."""
+    if not isinstance(command, str):
+        return command
+    m = _VERFY_HOOK.match(command.strip())
+    return "verfy " + m.group(1) if m else command
+
+
+def is_verfy_command(command: Any) -> bool:
+    return isinstance(command, str) and bare_command(command) != command or (isinstance(command, str) and command.strip().startswith("verfy hook"))
+
+
 def settings_path(project: bool, cwd: Path | None = None) -> Path:
     if project:
         return (cwd or Path.cwd()) / ".claude" / "settings.json"
@@ -915,7 +949,7 @@ def with_cursor_hook(config: dict, command: str = CURSOR_COMMAND) -> tuple[dict,
         entries = hooks.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f"`hooks.{event}` in hooks.json is not a list")
-        if not any(isinstance(e, dict) and e.get("command") == command for e in entries):
+        if not any(isinstance(e, dict) and bare_command(e.get("command")) == bare_command(command) for e in entries):
             entries.append({"command": command, **CURSOR_ENTRY.get(event, {"failClosed": True})})
             changed = True
     return config, changed
@@ -933,7 +967,7 @@ def with_hook(settings: dict, command: str = PRE_TOOL_COMMAND, *, event: str = "
         raise ValueError(f"`hooks.{event}` in the settings file is not a list")
     for group in pre:
         for h in (group or {}).get("hooks", []) if isinstance(group, dict) else []:
-            if isinstance(h, dict) and str(h.get("command", "")).startswith("verfy hook"):
+            if isinstance(h, dict) and is_verfy_command(h.get("command")):
                 return out, False
     pre.append(entry or {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 10}]})
     return out, True
@@ -976,7 +1010,7 @@ def with_copilot_hook(config: dict) -> tuple[dict, bool]:
     if not isinstance(pre, list):
         raise ValueError("`hooks.preToolUse` in the hooks file is not a list")
     cmd = "verfy hook copilot"
-    if any(isinstance(h, dict) and cmd in (h.get("command"), h.get("bash"), h.get("powershell")) for h in pre):
+    if any(isinstance(h, dict) and cmd in (bare_command(h.get("command")), bare_command(h.get("bash")), bare_command(h.get("powershell"))) for h in pre):
         return out, False
     pre.append({"type": "command", "command": cmd, "bash": cmd, "powershell": cmd, "timeoutSec": 30})
     return out, True
@@ -993,7 +1027,7 @@ def with_windsurf_hook(config: dict) -> tuple[dict, bool]:
         entries = hooks.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f"`hooks.{event}` in hooks.json is not a list")
-        if not any(isinstance(e, dict) and e.get("command") == "verfy hook windsurf" for e in entries):
+        if not any(isinstance(e, dict) and bare_command(e.get("command")) == "verfy hook windsurf" for e in entries):
             entries.append({"command": "verfy hook windsurf", "show_output": True})
             changed = True
     return out, changed
@@ -1039,6 +1073,30 @@ INSTALL: dict[str, tuple[str, Callable[..., Path], Callable[[dict], tuple[dict, 
 COMMANDS = {"claude-code": PRE_TOOL_COMMAND, "cursor": CURSOR_COMMAND, "codex": "verfy hook codex", "gemini": "verfy hook gemini",
             "copilot": "verfy hook copilot", "windsurf": "verfy hook windsurf",
             "devin": "verfy hook devin"}
+
+
+UNATTENDED = (("GITHUB_ACTIONS", "GitHub Actions"), ("GITLAB_CI", "GitLab CI"), ("BUILDKITE", "Buildkite"), ("JENKINS_URL", "Jenkins"),
+              ("TF_BUILD", "Azure Pipelines"), ("CIRCLECI", "CircleCI"), ("TEAMCITY_VERSION", "TeamCity"), ("CI", "CI"))
+
+
+def unattended(policy: dict, env: Any = None) -> str | None:
+    """0.77.0: why no person is there to answer a question, or None. An outside benchmark of 0.76.0 noted that an agent
+    run in CI or headless cannot be asked: the question only waits there. With ``"unattended": {"ask": "deny"}`` in the
+    policy a question becomes a refusal on a CI service (CI, GITHUB_ACTIONS, ...) or with VERFY_UNATTENDED=1; with
+    ``"when": "always"`` too, everywhere (the `ci` template). Off by default: a question stays a question."""
+    pol = policy.get("unattended") if isinstance(policy.get("unattended"), dict) else {}
+    if pol.get("ask", "ask") != "deny":
+        return None
+    if pol.get("when") == "always":
+        return "the policy says no one is watching"
+    env = os.environ if env is None else env
+    if str(env.get("VERFY_UNATTENDED", "")).lower() in ("1", "true", "yes", "on"):
+        return "VERFY_UNATTENDED is set"
+    for var, name in UNATTENDED:
+        v = str(env.get(var, "")).strip().lower()
+        if v and v not in ("0", "false", "no", "off"):
+            return name
+    return None
 
 
 def _inside_sandbox() -> bool:

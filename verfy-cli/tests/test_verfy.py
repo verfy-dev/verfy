@@ -397,7 +397,7 @@ class CLI(unittest.TestCase):
             code, out, _ = self.run_cli("scan", "--json", "--", PY, "-m", "verfy.demo_server", "--poisoned")
         finally:
             os.environ["PYTHONPATH"] = env_pp
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 2)  # 0.77.0: a high or critical finding exits 2, as the scan of configs does
         self.assertEqual(json.loads(out)["grade"], "F")
 
     def test_init_wrap_and_ledger(self):

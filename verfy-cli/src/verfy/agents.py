@@ -102,6 +102,9 @@ def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str, wa
                 if not isinstance(current, dict):
                     raise ValueError("not a JSON object")
                 updated, changed = add(current)
+                if not project:  # 0.77.0: the person's own files name Verfy by its full path; a project's stay portable
+                    updated = pinned(updated, launcher(exe))
+                    changed = changed or updated != current
                 item.update(state="add" if changed else "on", text=json.dumps(updated, indent=2, ensure_ascii=False) + "\n")
                 if changed:
                     pending[path] = item["text"]
@@ -370,7 +373,33 @@ def system_plan(platform: str, exe: str | None, root: Path | None = None) -> lis
 
 def is_verfy_hook(command: object) -> bool:
     """True for a hook command that runs Verfy: `verfy hook ...`, also with a full path or `.exe`."""
-    return isinstance(command, str) and re.search(r"""(?:^|[\\/\s"'])verfy(?:\.exe)?["']?\s+hook(?:\s|$)""", command) is not None
+    return isinstance(command, str) and re.search(r"""(?:^|[\\/\s"'])verfy(?:\.[eE][xX][eE])?["']?\s+hook(?:\s|$)""", command) is not None
+
+
+def launcher(exe: str | None) -> str:
+    """0.77.0: how a hook in the person's own settings starts Verfy: by the full path `verfy setup` found, so another
+    `verfy` earlier on PATH cannot stand in for it (an outside benchmark of 0.76.0 asked for this). Quoted when it has
+    a space or a backslash (Claude Code runs a hook through a shell: Git Bash on Windows). `verfy` from PATH when the
+    path is not known."""
+    if not exe or not (exe.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", exe)) or re.search(r"""["$`\n%!]""", exe):
+        return "verfy"
+    # in double quotes bash keeps a backslash that is not before $ ` " \ or a new line, and cmd.exe keeps them all
+    return f'"{exe}"' if re.search(r"""[\s\\'&()^;|<>]""", exe) else exe
+
+
+def pinned(config: object, prefix: str) -> object:
+    """``config`` with each of Verfy's hook commands starting Verfy as ``prefix`` (see launcher)."""
+    if isinstance(config, dict):
+        out = {}
+        for k, v in config.items():
+            if k in ("command", "bash", "powershell") and isinstance(v, str) and hooks.is_verfy_command(v):
+                out[k] = prefix + hooks.bare_command(v)[len("verfy"):]
+            else:
+                out[k] = pinned(v, prefix)
+        return out
+    if isinstance(config, list):
+        return [pinned(x, prefix) for x in config]
+    return config
 
 
 def without_user_hooks(config: dict, prune: bool = False) -> tuple[dict, bool]:

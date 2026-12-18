@@ -282,6 +282,8 @@ def tighten(base: dict, project: Any) -> dict:
         out["messages"] = {**(out.get("messages") or {}), "send": _stricter((out.get("messages") or {}).get("send", "ask"), sends)}
     if project.get("on_ask") == "deny":
         out["on_ask"] = "deny"
+    if part("unattended").get("ask") == "deny":  # 0.77.0: a repository may turn questions nobody can answer into refusals
+        out["unattended"] = {"ask": "deny", **({"when": "always"} if part("unattended").get("when") == "always" else {})}
     if project.get("mode") == "enforce":  # a cloned policy can end observe mode, never start it
         out["mode"] = "enforce"
     project_dlp = part("dlp")

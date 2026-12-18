@@ -250,13 +250,20 @@ def cmd_mode(args) -> int:
     if observe and not _person("verfy policy observe"):
         return 1
     pol = _read_user_policy()
+    days = getattr(args, "days", None) if observe else None
+    pol.pop("observe_until", None)
     if observe:
         pol["mode"] = "observe"
+        if days:
+            # 0.77.0: observe for a first week, then enforce on its own (precheck.settle reads it)
+            from datetime import datetime, timedelta, timezone
+            pol["observe_until"] = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     else:
         pol.pop("mode", None)
     p = _write_user_policy(pol)
     if observe:
-        print(f"Observe mode ({p}): nothing is blocked; each receipt records what would have happened (decision.would).")
+        print(f"Observe mode ({p}): nothing is blocked; each receipt records what would have happened (decision.would)."
+              + (f" Until {pol['observe_until']}, then Verfy enforces again by itself." if days else ""))
         print("What guards Verfy, a stop and protected paths stay on. `verfy today` lists what would have been blocked; `verfy policy enforce` ends it.")
     else:
         print(f"Enforcing again ({p}).")
@@ -1529,6 +1536,7 @@ def cmd_mandate(args) -> int:
 def register(sub, pol) -> None:
     from .tsa import DEFAULT_TSA
     x = pol.add_parser("observe", help="record what the rules would do, block nothing (what guards Verfy stays on)")
+    x.add_argument("--days", type=int, help="0.77.0: only for this many days, then enforce again by itself (a first week: --days 7)")
     x.set_defaults(fn=cmd_mode)
     x = pol.add_parser("enforce", help="end observe mode")
     x.set_defaults(fn=cmd_mode)

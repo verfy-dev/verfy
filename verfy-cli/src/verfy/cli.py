@@ -44,7 +44,7 @@ from .policy import DEFAULT_POLICY, TEMPLATES, load_policy, policy_digest, tight
 from .precheck import check
 from .receipts import Key, Ledger, key_id, public_from, read_ledger, receipt_hash, salted_digest, verify_ledger
 from .recorder import RecordError
-from .scanner import scan, tool_pin
+from .scanner import SEVERITY_RANK, scan, tool_pin
 
 EXIT = {"allow": 0, "ask": 1, "deny": 2}
 GRADES = "ABCDF"
@@ -155,6 +155,13 @@ def cmd_init(args) -> int:
             agents.insert(0, agentlib.BY_KEY["claude-code"])
         items = agentlib.apply(agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy"))
         _print_setup_done(items)
+        if any(i["kind"] == "hook" and i["state"] != "error" for i in items):
+            _daemon_on(False)
+    elif hook is None and agents and not _interactive():
+        # 0.77.0: said, not left out quietly: with no terminal to ask in, no agent's settings are changed
+        names = ", ".join(a.label for a in agents[:4])
+        print(f"\nHooks         NOT added: no terminal to ask in, and they change the settings of {names}.")
+        print("              Add them with `verfy init --hook` or `verfy setup --write`.")
     code = args.code or os.environ.get("VERFY_ENROLL_CODE")
     if code:
         if not args.url:
@@ -512,6 +519,12 @@ def cmd_scan(args) -> int:
                     print(json.dumps(static, indent=2, ensure_ascii=False))
                 else:
                     print_config_scan(static)
+                    if static["servers"]:
+                        # 0.77.0: said plainly; a poisoned tool description is only seen once the server is asked for its tools
+                        print(c("\nOnly the configs were read: no server was started, so no tool description was checked. "
+                                "`verfy scan --config FILE --live` starts each server and reads what its tools say.", "33"))
+                if getattr(args, "exit_zero", False):
+                    return 0
                 worst = max((cfgscan.SEVERITY_RANK[f["severity"]] for s in static["servers"] for f in s["findings"]), default=0)
                 return 2 if worst >= cfgscan.SEVERITY_RANK["high"] else (1 if worst >= cfgscan.SEVERITY_RANK["medium"] else 0)
             if not args.json:
@@ -538,7 +551,13 @@ def cmd_scan(args) -> int:
         limit = GRADES.index(args.fail_under.upper())
         if any(GRADES.index(r["grade"]) > limit for r in reports):
             return 1
-    return 0
+        return 0
+    if getattr(args, "exit_zero", False):
+        return 0
+    # 0.77.0: the same exit codes as the scan of configs, so CI can stop on a finding: 2 high or critical, 1 medium
+    worst = max((SEVERITY_RANK.get(f["severity"], 0) for r in reports for t in r.get("tools", []) for f in t.get("findings", [])),
+                default=0)
+    return 2 if worst >= SEVERITY_RANK["high"] else (1 if worst >= SEVERITY_RANK["medium"] else 0)
 
 
 # ---------------------------------------------------------------- check
@@ -2600,6 +2619,8 @@ def _setup_undo(args) -> int:
         return 0
     if args.write:
         agentlib.apply(todo)
+        if any(i.get("done") and i["kind"] == "hook" for i in todo):
+            _daemon_off()  # 0.77.0: setup turned the hook daemon on; taking the hooks out turns it off again
     for item in shown:
         print("\n".join(_undo_line(item, bool(item.get("done")))))
     failed = any(i["state"] == "error" for i in items)
@@ -2627,6 +2648,8 @@ def _setup_finish(args, items: list[dict]) -> int:
         return 1 if any(i["state"] == "error" for i in items) else 0
     done = agentlib.apply(items)
     _print_setup_done(done)
+    if any(i["kind"] == "hook" and i["state"] != "error" for i in done):
+        _daemon_on(getattr(args, "no_daemon", False))
     # 0.60.0: the hook sees the command an agent asks for, not what that command starts later; say how to watch that too
     if any(i.get("agent") is agentlib.BY_KEY.get("claude-code") and i["state"] != "error" for i in done):
         from . import shellwatch
@@ -2638,6 +2661,43 @@ def _setup_finish(args, items: list[dict]) -> int:
     print("  Other agents    to check every program an agent starts, start it with: verfy launch codex (or gemini, ...)")
     _print_protection()
     return 1 if any(i["state"] == "error" for i in items) else 0
+
+
+def _daemon_on(skip: bool) -> None:
+    """0.77.0: the hook answered from memory (hookd.py) is on wherever setup adds a hook: an outside benchmark of 0.76.0
+    measured 135 ms a call without it (CI measures 16.6 ms with it on Linux). Only the mark is written here; the next
+    hook call starts the daemon. `verfy hookd disable` or `--no-daemon` keeps it off."""
+    from . import hookd
+    home = verfy_home()
+    mark = home / hookd.ENABLED
+    if skip or os.environ.get("VERFY_HOOKD") == "off":
+        return
+    if mark.exists():
+        return
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        mark.write_text("on\n", "utf-8")
+        print("  Hook daemon     on: the hook answers from memory, started by the next call (off: verfy hookd disable)")
+    except OSError:
+        pass
+
+
+def _daemon_off() -> None:
+    from . import hookd
+    home = verfy_home()
+    mark = home / hookd.ENABLED
+    if not mark.exists():
+        return
+    try:
+        mark.unlink()
+        hookd.call(str(home), ["stop"], b"", op="stop", timeout=5)
+    except OSError:
+        pass
+    try:
+        home.rmdir()  # only when setup made it for the mark and nothing else is in it
+    except OSError:
+        pass
+    print("Hook daemon     off")
 
 
 def _install_hook(project: bool, write: bool, agent: str = "claude-code") -> tuple[Path, bool, str]:
@@ -2693,7 +2753,7 @@ def _hook_state(path: Path, agent: str) -> str:
     except (OSError, ValueError):
         return "unreadable"
     # on when Verfy's hook is there, also from an older Verfy that added fewer hooks (verfy setup --write adds the rest)
-    return "on" if not missing or hooks.COMMANDS[agent] in json.dumps(current) else "off"
+    return "on" if not missing or hooks.COMMANDS[agent] in json.dumps(agentlib.pinned(current, "verfy")) else "off"
 
 
 def cmd_self_verify(args) -> int:
@@ -3108,6 +3168,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--server", help="name to show for the server")
     p.add_argument("--lock", help="verfy.lock to compare tool definitions with (drift shows as VFY-SCAN-014)")
     p.add_argument("--fail-under", metavar="GRADE", help="exit 1 if any server grades worse than this (A-F)")
+    p.add_argument("--exit-zero", dest="exit_zero", action="store_true", help="exit 0 whatever is found (by default: 2 for a high or critical finding, 1 for a medium one)")
     p.add_argument("--timeout", type=float, default=30.0)
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_scan)
@@ -3408,6 +3469,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--watch-servers", dest="watch_servers", action="store_true",
                    help="start each local MCP server under the watch too, so every program a server starts is checked (verfy proxy --watch)")
     p.add_argument("--hooks-only", action="store_true", help="add the hooks and leave the MCP configs as they are")
+    p.add_argument("--no-daemon", dest="no_daemon", action="store_true", help="leave the hook daemon off (verfy hookd): each hook call then starts Verfy itself")
     p.add_argument("--system", action="store_true", help="put the Claude Code and Cursor hooks in machine-wide files that an agent running as you cannot change (needs administrator rights or sudo)")
     p.add_argument("--undo", action="store_true", help="take Verfy out again: its hooks, the gateway in front of MCP servers and the sandboxed terminal; everything else in those files, and your key and receipts, stay (shows the changes; --write makes them)")
     p.add_argument("--sandbox-terminal", choices=["on", "off"], help="make the terminal of VS Code, Cursor and Windsurf open inside the sandbox, so their AI agents' commands run there (on Windows through WSL2; nothing changes if the sandbox is not installed)")

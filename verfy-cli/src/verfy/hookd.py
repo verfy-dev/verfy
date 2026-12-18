@@ -33,7 +33,9 @@ STATE = "hookd.state"
 ENABLED = "hookd.enabled"
 IDLE = 6 * 3600
 MAX = 16 * 1024 * 1024
-ENV_PREFIXES = ("VERFY_", "CLAUDE_", "CURSOR_", "GEMINI_", "CODEX_", "COPILOT_", "WINDSURF_", "DEVIN_")
+ENV_PREFIXES = ("VERFY_", "CLAUDE_", "CURSOR_", "GEMINI_", "CODEX_", "COPILOT_", "WINDSURF_", "DEVIN_",
+                # 0.77.0: whether a person is there to answer (hook.unattended)
+                "CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "CIRCLECI")
 NOT_HANDLED = 254
 MAGIC_Q, MAGIC_A = b"VFYQ1", b"VFYA1"
 
