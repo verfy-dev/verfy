@@ -176,7 +176,10 @@ class UpdateCommandTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("MCP servers   2 in 1 config(s)", out)
         self.assertIn("hook added", out)
-        self.assertIn("verfy hook pre-tool-use", (claude / ".claude" / "settings.json").read_text("utf-8"))
+        # 0.77.0: by the full path of verfy where it is known (agents.launcher)
+        cmd = json.loads((claude / ".claude" / "settings.json").read_text("utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        from verfy import hook as hooks_
+        self.assertEqual(hooks_.bare_command(cmd), "verfy hook pre-tool-use")
         self.assertIn("Verfy Cloud   enrolled as dev_1 with https://verfy.example.com for Acme", out)
         self.assertIn("upload on their own", out)
         self.assertEqual(enroll.call_args.args[1:3], ("https://verfy.example.com", "GOOD-CODE"))

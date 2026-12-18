@@ -163,8 +163,8 @@
     {
      "name": "exec",
      "sha256": "sha256:0561cc95e46880cb4eb1e67fdf67ea088b478909161e6560ec4c6cdf3fde1a62",
-     "score": 89,
-     "grade": "B",
+     "score": 72,
+     "grade": "C",
      "capabilities": [
       "exec"
      ],

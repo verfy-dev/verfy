@@ -64,6 +64,13 @@
    "~/.zshrc",
    "~/.profile",
    "~/.bash_profile",
+   "~/.bash_login",
+   "~/.zprofile",
+   "~/.zshenv",
+   "~/.config/fish/config.fish",
+   "**/Documents/PowerShell/*profile.ps1",
+   "**/Documents/WindowsPowerShell/*profile.ps1",
+   "~/.config/powershell/*profile.ps1",
    "~/.gitconfig",
    "~/.config/autostart/**",
    "~/Library/LaunchAgents/**"

@@ -203,7 +203,10 @@ def scan_tool(tool: dict, all_names: list[str] | None = None, pins: dict | None 
         if "exec" in caps_now:
             for p, spec in props.items():
                 if str(p).lower() in PATTERNS["command_keys"] and isinstance(spec, dict) and spec.get("type") == "string" and not spec.get("enum") and not spec.get("pattern"):
-                    add("VFY-SCAN-011", "low", f"Runs any command passed in `{p}`. Pair it with a pre-check policy.", f"inputSchema.properties.{p}")
+                    # 0.77.0: high, not low: a tool that runs any command it is given is a shell for whoever writes the
+                    # prompt (an outside benchmark of 0.76.0 found `run_shell` graded A 97)
+                    add("VFY-SCAN-011", "high", f"Runs any command passed in `{p}`: whoever can put text in front of the agent "
+                                                "can run anything with it. Keep it behind Verfy's hook or gateway.", f"inputSchema.properties.{p}")
 
     caps = capabilities(tool)
     ann = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}

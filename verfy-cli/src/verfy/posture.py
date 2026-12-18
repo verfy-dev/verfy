@@ -179,7 +179,7 @@ def gemini(path: Path) -> list[dict]:
     if hc.get("enabled") is False:
         out.append(_f("Gemini CLI", path, "high", "hooksConfig.enabled = false", "Gemini CLI runs no hooks, so Verfy checks nothing there.",
                       "Remove it or set it to true.", ("del", ("hooksConfig", "enabled")), "remove hooksConfig.enabled"))
-    mine = [d for d in hc.get("disabled") or [] if isinstance(d, str) and (d == "verfy" or "verfy hook" in d)]
+    mine = [d for d in hc.get("disabled") or [] if isinstance(d, str) and (d == "verfy" or re.search(r"verfy(?:\.[eE][xX][eE])?[\"']?\s+hook", d) is not None)]
     if mine:
         out.append(_f("Gemini CLI", path, "high", "hooksConfig.disabled lists Verfy", "Gemini CLI skips Verfy's hook.",
                       "Take Verfy out of hooksConfig.disabled.",

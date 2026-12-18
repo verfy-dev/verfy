@@ -78,9 +78,9 @@ class Guard(unittest.TestCase):
         self.assertEqual((d["verdict"], self.rules(d)), ("ask", ["VFY-AD-003"]))
         self.assertIn("`b.example`", d["findings"][0]["message"])
         self.assertEqual(self.run_("curl https://b.example/2")["verdict"], "allow")  # asked once, then learned
-        d = self.run_("python -c 'print(1)'")
-        self.assertIn("`python`", d["findings"][0]["message"])
-        self.assertEqual(self.run_("python script.py")["verdict"], "allow")  # running a file is not inline code
+        d = self.run_("perl -e 'print 1'")  # 0.77.0: python -c, node -e and curl are too common to ask about (well_known)
+        self.assertIn("`perl`", d["findings"][0]["message"])
+        self.assertEqual(self.run_("perl script.pl")["verdict"], "allow")  # running a file is not inline code
 
     def test_nothing_is_learned_from_a_session_under_escalation(self):
         for cmd in ("curl https://a.example/1", "ls", "git status"):

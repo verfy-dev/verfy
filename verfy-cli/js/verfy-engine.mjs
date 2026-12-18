@@ -1475,7 +1475,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (has(capabilities(tool), "exec")) {
         Object.keys(props).forEach(function (p) {
           var spec = props[p];
-          if (has(PATTERNS.command_keys, p.toLowerCase()) && isObj(spec) && spec.type === "string" && !spec.enum && !spec.pattern) add("VFY-SCAN-011", "low", "Runs any command passed in `" + p + "`. Pair it with a pre-check policy.", "inputSchema.properties." + p);
+          if (has(PATTERNS.command_keys, p.toLowerCase()) && isObj(spec) && spec.type === "string" && !spec.enum && !spec.pattern) add("VFY-SCAN-011", "high", "Runs any command passed in `" + p + "`: whoever can put text in front of the agent can run anything with it. Keep it behind Verfy's hook or gateway.", "inputSchema.properties." + p);
         });
       }
     }
@@ -1863,7 +1863,12 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (has(SHELLS, s.name) && has(s.args, "-c")) {
         var k = s.args.indexOf("-c");
         if (k + 1 < s.args.length) inner = s.args[k + 1];
-      } else if (s.name === "eval" && s.args.length) inner = s.args.join(" ");
+      } else if (s.name === "eval" && s.args.length) {
+        inner = s.args.join(" ");
+        // 0.77.0 (precheck.parse_shell): eval "$(printf 'rm -rf ~')" runs what printf or echo prints from a literal
+        var em = /^\$\(\s*(?:printf(?:\s+--)?|echo(?:\s+-[neE]+)?)\s+(['"])([\s\S]*?)\1\s*\)$/.exec(inner.trim());
+        if (em) inner = em[2].replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+      }
       else if (s.name === "alias") inner = s.args.filter(function (x) { return x.indexOf("=") >= 0; }).map(function (x) { return x.slice(x.indexOf("=") + 1); }).join(" ");
       else if ((s.name === "script" || s.name === "su") && has(s.args, "-c")) {
         var kc = s.args.indexOf("-c");
@@ -2009,6 +2014,12 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     else if (has(["rm", "unlink", "rmdir", "shred", "truncate", "touch"], n)) p = p.concat(ops);
     else if (has(["chmod", "chown", "chgrp"], n)) p = p.concat(ops.slice(1));
     else if (n === "sed" && a.some(function (x) { return x === "-i" || (x.indexOf("-i") === 0 && x.indexOf("--") !== 0) || x.indexOf("--in-place") === 0; })) p = p.concat(ops.slice(1));
+    else if ((n === "perl" || n === "ruby") && a.some(function (x) { return /^-[a-zA-Z]*i/.test(x); }) && a.some(function (x) { return /^-[a-zA-Z]*e$/.test(x); })) {
+      // 0.77.0 (precheck._written): perl -pi -e 's/..//' FILE edits FILE in place
+      var prog = -1;
+      for (var pi = 0; pi < a.length; pi++) { if (/^-[a-zA-Z]*e$/.test(a[pi])) { prog = pi; break; } }
+      if (prog >= 0) a.slice(prog + 2).forEach(function (x) { if (x.indexOf("-") !== 0) p.push(x); });
+    }
     else if (n === "dd") a.forEach(function (x) { if (x.indexOf("of=") === 0) p.push(x.slice(3)); });
     p = p.concat(outputOptions(n, a));
     p = p.concat(awkWrites(n, a));
@@ -2097,7 +2108,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   function envDump(s) {
     var n = s.name, a = s.args;
     if (n === "env") return !operands(a).length;
-    if (n === "printenv") return true;
+    if (n === "printenv") {  // 0.77.0: one variable it names; only a name that looks like a secret counts
+      var names = operands(a);
+      return !names.length || names.some(function (x) { return /(?:SECRET|TOKEN|PASS|KEY|CRED|AUTH|SESSION|COOKIE|PRIVATE)/i.test(x); });
+    }
     if (n === "export" && (!a.length || (a.length === 1 && a[0] === "-p"))) return true;
     if (n === "declare" && (has(a, "-x") || has(a, "-p"))) return true;
     if (n === "set" && !a.length) return true;
@@ -2138,8 +2152,26 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   Ctx.prototype.protected_ = function (path) { return this.match(this.p.files.deny_write, path); };
   // 0.73.0: a file that git or Python runs by itself later (.git/config, sitecustomize.py, *.pth)
   Ctx.prototype.runsLater = function (path) { return this.match(PATTERNS.self_protect.runs_later, path); };
+  var WILD_PROGRAMS = ["rm", "rmdir", "dd", "shred", "mkfs", "chmod", "chown", "mv", "cp", "curl", "wget", "nc", "ncat", "bash", "sh",
+    "zsh", "dash", "python", "python3", "perl", "ruby", "node", "sudo", "kill", "pkill", "find", "tar", "scp", "rsync",
+    "git", "crontab", "ssh", "base64", "eval", "truncate", "cat"];
+  function shJoin(parts) {
+    return parts.map(function (p) { return /^[\w./=:@%+,~-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\"'\"'") + "'"; }).join(" ");
+  }
+  var LOADS_CODE = ["PATH", "PATHEXT", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT", "NODE_OPTIONS",
+    "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "PERL5LIB", "PERL5OPT", "RUBYOPT", "RUBYLIB",
+    "BASH_ENV", "ENV", "COMSPEC", "PSMODULEPATH", "GIT_CONFIG_GLOBAL", "VERFY_HOME", "VERFY_SYSTEM_DIR", "VERFY_POLICY"];
+  var OWN_INSTALL = /import\s+verfy\b|verfy\.__file__|find_spec\(\s*['"]verfy|pip3?\s+show\s+(?:-f\s+)?verfy\b|(?:which|command\s+-v|type\s+-p|where(?:\.exe)?|Get-Command)\s+verfy\b/i;
+  // 0.77.0 (precheck._lasting_variable): a variable set for every program started later
+  function lastingVariable(v, how) {
+    if (LOADS_CODE.indexOf(v) >= 0 || v.indexOf("PYTHON") === 0 || v.indexOf("VERFY_") === 0)
+      return F("VFY-SH-011", "deny", "`" + how + " " + v + "` changes where programs started later load their code from, Verfy's hook included. Make this change yourself if you meant it.");
+    return F("VFY-SH-011", "ask", "`" + how + " " + v + "` sets a variable for every program started later.");
+  }
   function runsLaterFinding(p, pat) {
     var what = /\.git\/config$/.test(pat) ? "git runs commands it names (core.fsmonitor, core.pager, aliases with !)" : "Python runs it each time it starts";
+    if (/[\\/](?:site|dist)-packages[\\/]/.test(p) && !/\.git\/config$/.test(pat))
+      return F("VFY-SELF-009", "deny", "Writes " + p + ": Python loads it in every program it starts from there, Verfy's hook included, so it could change what Verfy decides. Make this change yourself if you meant it.");
     return F("VFY-SELF-009", "ask", "Writes " + p + ": " + what + ", so code in it runs later without being asked for (`" + pat + "`).");
   }
   Ctx.prototype.guardsVerfy = function (path) {
@@ -2492,7 +2524,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (PUBLISH.hasOwnProperty(n) && has(PUBLISH[n], first)) return "`" + n + " " + first + "` changes something outside this computer.";
     if ((n === "vercel" || n === "netlify") && (has(a, "--prod") || has(a, "--production"))) return "`" + n + "` deploys to production.";
     if (n === "gh" && ops.length >= 2 && has(GH_PAIRS, ops[0] + " " + ops[1])) return "`gh " + ops[0] + " " + ops[1] + "` changes the shared repository.";
-    if (has(["aws", "gcloud", "az", "doctl", "oci"], n) && a.some(function (x) { return /(?:^|-)(?:delete|remove|rm|terminate|destroy|purge|deregister)(?:$|-)/.test(x); })) return "`" + n + "` command deletes cloud resources.";
+    if (has(["aws", "gcloud", "az", "doctl", "oci"], n) && a.some(function (x) { return /(?:^|-)(?:delete|remove|rm|rb|terminate|destroy|purge|deregister)(?:$|-)/.test(x); })) return "`" + n + "` command deletes cloud resources.";
     if (n === "stripe" && a.some(function (x) { return has(["create", "delete", "update", "post", "refunds", "payouts", "transfers", "charges"], x); })) return "`stripe` command can move money or change billing.";
     return null;
   }
@@ -2529,8 +2561,20 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var out = [], cwd = ctx.ws;
     var network = segs.some(function (s) { return has(NETWORK_CMDS, s.name); });
     var sensitiveReads = [], envDumped = false, nested = [];
+    var sev = /\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*['"]([\w]+)['"][^)\n]*?['"]?\b(User|Machine)\b/ig, sm;
+    while ((sm = sev.exec(raw)) !== null) out.push(lastingVariable(sm[1].toUpperCase(), "SetEnvironmentVariable"));
     segs.forEach(function (s) {
       var n = s.name, a = s.args, ops, p, abs, hit;
+      if (again && !reading && /^[\w./~-]*[?*][\w./?*~-]*$/.test(n) && /[A-Za-z]/.test(n)) {
+        // 0.77.0 (precheck.check_shell): a program named by a wildcard is checked as each program it could be
+        var could = WILD_PROGRAMS.filter(function (c) { return fnmatchCase(c, n); });
+        could.forEach(function (c) {
+          checkShell(shJoin([c].concat(a)), ctx, false)[0].forEach(function (f) {
+            if (f.verdict !== "allow" && !out.some(function (g) { return JSON.stringify(g) === JSON.stringify(f); })) out.push(f);
+          });
+        });
+        if (!could.length) out.push(F("VFY-SH-048", "ask", "Runs a program named by a wildcard (`" + n.slice(0, 40) + "`), which Verfy cannot tell before it runs."));
+      }
       if (!reading && PWSH.SHELLS.indexOf(n.toLowerCase()) >= 0) nested.push(s);
       var secret = verfySecret(s, ctx, s.depth === 0 ? cwd : ctx.ws);
       if (secret) out.push(secret);
@@ -2564,6 +2608,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if ((why = publishWhy(s))) out.push(F("VFY-SH-009", "ask", why));
       if (s.sudo) out.push(F("VFY-SH-006", "ask", "`" + (n || "command") + "` runs with administrator rights."));
       if (n === "su") out.push(F("VFY-SH-006", "ask", "Switches user with `su`."));
+      if (n.toLowerCase().replace(/\.exe$/, "") === "setx") {
+        var sx = operands(a);
+        if (sx.length) out.push(lastingVariable(sx[0].toUpperCase(), "setx"));
+      }
       if (n === "chmod") {
         ops = operands(a);
         var mode = ops.length ? ops[0] : "";
@@ -2573,7 +2621,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (own) out.push(own);
       written(s).forEach(function (wp) {
         if (wp.indexOf("$") >= 0 || wp.indexOf("`") >= 0) {
-          if (built(wp, false)) out.push(F("VFY-SH-047", "ask", "Writes to " + wp.slice(0, 120) + ", a path this command builds while it runs: Verfy cannot see where it leads."));
+          if (/^\$(?:PROFILE|env:PROFILE)\b/i.test(wp)) out.push(F("VFY-SH-011", "deny", "Changes " + wp.slice(0, 60) + ", PowerShell's profile, which runs in every PowerShell started later. Make this change yourself if you meant it."));
+          else if (OWN_INSTALL.test(wp)) out.push(F("VFY-SELF-001", "deny", "Writes to " + wp.slice(0, 120) + ", a place this command finds from Verfy's own install while it runs. Make this change yourself if you meant it."));
+          else if (built(wp, false)) out.push(F("VFY-SH-047", "ask", "Writes to " + wp.slice(0, 120) + ", a path this command builds while it runs: Verfy cannot see where it leads."));
           return;
         }
         abs = ctx.path(wp, here);
@@ -2621,7 +2671,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (network) out.push(F("VFY-SH-008", "deny", "Reads the sensitive file " + p + " in a command that also uses the network."));
       else out.push(F("VFY-SH-007", "ask", "Reads the sensitive file " + p + "."));
     });
-    if (!sensitiveReads.length) {
+    // 0.77.0: `ls ~/.ssh` shows names, not what is in the files
+    var listingOnly = segs.length > 0 && segs.every(function (s) { return has(["ls", "dir", "eza", "exa", "tree", "stat", "test", "["], s.name) && !s.out.length; });
+    if (!sensitiveReads.length && !listingOnly) {
       var names = named(cmd, segs);
       for (var ni = 0; ni < names.length; ni++) {
         var nabs = ctx.path(names[ni]);
@@ -3492,7 +3544,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     });
     if (bg && findings.some(function (f) { return f.waived; })) decision.breakglass = bg.id;
     var live = findings.filter(function (f) { return !f.waived; }), verdict = live.length ? live[0].verdict : "allow";
-    if (policy.mode === "observe" && verdict !== "allow") {
+    // 0.77.0 (precheck._observe_over): `verfy policy observe --days N` ends by itself; a value it cannot read counts as over
+    var observeOver = policy.observe_until != null && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(String(policy.observe_until)) || Date.now() >= Date.parse(String(policy.observe_until)));
+    if (policy.mode === "observe" && verdict !== "allow" && !observeOver) {
       var keep = live.filter(kept), enforced = keep.length ? keep[0].verdict : "allow";
       if (enforced !== verdict) { decision.would = verdict; verdict = enforced; } // observe mode: recorded, nothing blocked
     }

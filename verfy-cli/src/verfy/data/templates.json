@@ -93,6 +93,10 @@
   "policy": {
    "agent": "ci",
    "on_ask": "deny",
+   "unattended": {
+    "ask": "deny",
+    "when": "always"
+   },
    "fail_mode": "deny",
    "files": {
     "outside_workspace": "deny"

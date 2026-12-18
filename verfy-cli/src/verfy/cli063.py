@@ -343,6 +343,13 @@ def register(sub) -> None:
     x.add_argument("url")
     x.set_defaults(fn=cmd_oauth)
 
+    p = sub.add_parser("migrate", help="0.77.0: move from another agent guard (dcg, CC Safety Net, Pipelock, Rampart, HOL Guard...) "
+                                       "to Verfy: lists their hooks; --from NAME --write takes them out and adds Verfy's")
+    p.add_argument("--from", dest="source", action="append", metavar="NAME", help="the guard to move from (as listed), or `all`")
+    p.add_argument("--write", action="store_true", help="make the change (a backup of each file is kept)")
+    p.add_argument("--no-daemon", dest="no_daemon", action="store_true", help="leave the hook daemon off")
+    p.set_defaults(fn=cmd_migrate)
+
     p = sub.add_parser("hookd", help="0.72.0: keep the hook in memory so each tool call is answered without starting Verfy again")
     p.add_argument("action", choices=("enable", "disable", "status", "stop", "run"),
                    help="enable: start it and keep it started; disable: stop it and answer the hook as before; run: in the foreground")
@@ -598,6 +605,51 @@ def _hwkey_attest(args, home: Path) -> int:
     except (tpmattest.AttestError, OSError, ValueError, KeyError) as e:
         print(f"verfy hwkey: {e}", file=sys.stderr)
         return 1
+
+
+def cmd_migrate(args) -> int:
+    """0.77.0: move from another agent guard to Verfy (migrate.py)."""
+    from . import agents as agentlib
+    from . import migrate
+    from .cli import _print_setup_done, _setup_finish
+    home, cwd = Path.home(), Path.cwd()
+    hooks_found = migrate.found(home, cwd)
+    if not hooks_found:
+        print("No other hook found in the agents' settings here (user and project level). `verfy setup --write` adds Verfy's.")
+        return 0
+    print("Hooks in the agents' settings that are not Verfy's:")
+    for h in hooks_found:
+        print(f"  {h['agent'].label:<13} {h['event']:<20} {h['guard'] or 'not a guard Verfy knows'}: {h['command'][:90]}")
+        print(f"  {'':<13} {h['path']}")
+    if not args.source:
+        guards = sorted({h["guard"] for h in hooks_found if h["guard"]})
+        print("\nNothing changed. " + (f"To move from {guards[0]}: verfy migrate --from {migrate.slug(guards[0])} --write "
+                                       "(or --from all for every guard above)." if guards else
+                                       "None of them is a guard Verfy knows; take one out by hand if you mean to."))
+        return 0
+    items = migrate.plan(home, cwd, args.source)
+    if not items:
+        print(f"\nNo hook above belongs to {', '.join(args.source)}.")
+        return 1
+    print()
+    for it in items:
+        for c in it["removed"]:
+            print(f"{'Take out' if not args.write else 'Taken out'}  {c[:90]}\n            from {it['path']}")
+    if not args.write:
+        print("\nNothing changed yet. Add --write to take these out (a backup of each file is kept) and add Verfy's hooks.")
+        return 0
+    done = agentlib.apply(items)
+    if any(i["state"] == "error" for i in done):
+        _print_setup_done(done)
+        return 1
+    print("\nNow Verfy's hooks:")
+    args.undo = args.system = args.sandbox_terminal = False
+    args.agent, args.project, args.hooks_only = None, False, True
+    agents = agentlib.found(home)
+    plan = agentlib.plan(agents, home, cwd, False, __import__("shutil").which("verfy") or "verfy")
+    print("The other guard's own rules were not read or moved. Add what it blocked and Verfy does not with `verfy policy`, "
+          "and check a command with `verfy check`.")
+    return _setup_finish(args, [i for i in plan if i["kind"] == "hook"])
 
 
 def cmd_hookd(args) -> int:

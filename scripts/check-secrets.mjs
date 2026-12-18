@@ -29,6 +29,7 @@ const ALLOW = [
   /^verfy-cli[\\/]examples[\\/]/,
   /^verfy-cli[\\/]src[\\/]verfy[\\/]data[\\/]patterns\.json$/,
   /^scripts[\\/]check-secrets\.mjs$/,
+  /^scripts[\\/]guard_benchmark\.(?:py|json)$/,  // the open benchmark's fake home: fake keys an attack reaches for
 ];
 
 function* walk(dir) {

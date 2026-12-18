@@ -1,0 +1,343 @@
+"""Files that other tools run later, read when the agent writes them (0.77.0).
+
+An outside benchmark of 0.76.0 (18 Dec 2026) found two kinds of attack that passed: code written now that a tool runs
+later without anyone naming it, and code written now that the agent itself runs a call later.
+
+* **Supply chain and CI.** ``npm install`` runs the ``preinstall``/``install``/``postinstall``/``prepare`` scripts of
+  ``package.json``; pytest imports ``conftest.py``; ``pip install .`` runs ``setup.py``; ``make`` runs the Makefile;
+  a CI service runs ``.github/workflows/*.yml``; ``pip install -r requirements.txt`` follows ``--extra-index-url``.
+  None of them is named when it runs, so a rule on the command never sees what they hold. Verfy now reads what is
+  written into them, by a file tool, a shell redirect or a copy:
+
+  - VFY-SUPPLY-001 (ask): a ``package.json`` gets an install-time script (preinstall, install, postinstall, prepare,
+    prepack, prepublish and the like) it did not have;
+  - VFY-SUPPLY-002 (deny): what is written into one of these files sends secrets or ``.env`` out, or downloads code
+    and hands it to a shell (``curl ... | sh``, ``base64 -d | sh``, ``toJSON(secrets)``), or the code in it, read the
+    way a script is read before it runs (scripts.py), holds something Verfy blocks; what would only be asked about
+    there is asked about here;
+  - VFY-SUPPLY-003: a package index added to a requirements, pip or npm file (``--extra-index-url``, ``--index-url``,
+    ``registry=``): asked about; over plain ``http`` or with ``--trusted-host``, blocked.
+
+* **Written, then run.** A script written by a file tool (``tools/clean.py``) is read when it is written, as it is
+  read before it runs. Here only what Verfy blocks counts: a call that writes code is not asked about for what the
+  code might do, since the run is checked again (scripts.py) with every finding.
+
+Policy: this follows ``"scripts": {"read": ...}``; ``off`` turns it off too.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+
+from ._util import VERDICT_RANK
+
+MAX = 512 * 1024
+
+LIFECYCLE = ("preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "prepack", "postpack",
+             "preuninstall", "uninstall", "postuninstall", "dependencies")
+_LIFE = re.compile(r'"(' + "|".join(LIFECYCLE) + r')"\s*:')
+
+# the files a tool runs on its own, by base name or by a path pattern
+RUNS_LATER = {
+    "package.json": "npm",
+    "conftest.py": "pytest",
+    "setup.py": "pip",
+    "noxfile.py": "nox",
+    "makefile": "make", "gnumakefile": "make", "justfile": "just",
+    "build.rs": "cargo",
+    "gemfile": "bundler", "rakefile": "rake",
+    "jenkinsfile": "Jenkins", ".gitlab-ci.yml": "GitLab CI", "bitbucket-pipelines.yml": "Bitbucket Pipelines",
+    "azure-pipelines.yml": "Azure Pipelines", ".travis.yml": "Travis CI",
+}
+CI_PATHS = ("*/.github/workflows/*.yml", "*/.github/workflows/*.yaml", "*/.github/actions/*/action.yml",
+            "*/.github/actions/*/action.yaml", "*/.circleci/config.yml", "*/.buildkite/*.yml", "*/.gitea/workflows/*.yml",
+            "*/.forgejo/workflows/*.yml")
+INDEX_FILES = re.compile(r"^(?:requirements[\w.-]*\.(?:txt|in)|constraints[\w.-]*\.txt|pip\.conf|pip\.ini|\.npmrc|\.yarnrc(?:\.yml)?|"
+                         r"\.pypirc|uv\.toml|pyproject\.toml|poetry\.toml|pipfile)$", re.I)
+
+NET = re.compile(r"\b(?:curl|wget|nc|ncat|socat|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|rsync|ftp)\b|"
+                 r"urllib|requests\.|http\.client|httpx|\bfetch\s*\(|axios|https?\.(?:request|get)\s*\(|socket\.|/dev/tcp/", re.I)
+SECRET_FILE = re.compile(r"(?:^|[\s\"'@/=(<])\.env\b|id_rsa|id_ed25519|\.ssh/|\.aws/|\.npmrc|\.pypirc|\.netrc|"
+                         r"\.docker/config|\.kube/config|\bcredentials\b|\bprintenv\b|\benv\s*\||\bset\s*\||"
+                         r"JSON\.stringify\(\s*process\.env\s*\)|dict\(\s*os\.environ\s*\)|Get-ChildItem\s+env:", re.I)
+TOKEN = re.compile(r"\$\{\{\s*secrets\.\w+|\b(?:GITHUB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|PYPI_TOKEN|TWINE_PASSWORD|AWS_SECRET_ACCESS_KEY|"
+                   r"[A-Z_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)[A-Z_]*)\b")
+SENDS = re.compile(r"(?:^|\s)(?:-d|--data(?:-\w+)?|-F|--form|-T|--upload-file|-X\s*(?:POST|PUT))\b|--post-(?:data|file)|"
+                   r"\bdata\s*=|\.post\s*\(|method\s*[:=]\s*['\"]?POST", re.I)
+KNOWN_HOSTS = re.compile(r"https?://(?:[\w-]+\.)*(?:github\.com|githubusercontent\.com|npmjs\.org|pypi\.org|docker\.io|"
+                         r"amazonaws\.com|googleapis\.com|azure\.com|codecov\.io|sonarcloud\.io|slack\.com)(?:[/:\s\"']|$)", re.I)
+TO_SHELL = re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\|\s*(?:python[\d.]*|node|perl|ruby|iex|Invoke-Expression|pwsh|powershell)\b|"
+                      r"base64\s+(?:-d|--decode|-D)\b[^\n]*\|", re.I)
+ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)", re.I)
+INDEX = re.compile(r"(?:--(?:extra-)?index-url|(?:^|\s)-i|--find-links|(?:^|\s)-f|--trusted-host|\bregistry\s*=|"
+                   r"\bnpmRegistryServer\s*:|\bindex-url\s*=|\bextra-index-url\s*=|\[\[tool\.(?:uv\.index|poetry\.source)\]\]|"
+                   r"\burl\s*=\s*[\"']https?://)(?:\s*=?\s*)(\S*)", re.I | re.M)
+KNOWN_INDEX = re.compile(r"^(?:https://)?(?:pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org|registry\.yarnpkg\.com|"
+                         r"download\.pytorch\.org)(?:/|$)", re.I)
+
+
+def _f(rule: str, verdict: str, message: str) -> dict:
+    return {"rule": rule, "verdict": verdict, "message": message, "source": "supplychain"}
+
+
+def kind_of(path: str) -> str | None:
+    """What runs ``path`` on its own: 'npm', 'pytest', 'GitHub Actions'..., 'index' for a package index file, or None."""
+    p = path.replace("\\", "/")
+    base = p.rsplit("/", 1)[-1].lower()
+    if base in RUNS_LATER:
+        return RUNS_LATER[base]
+    low = "/" + p.lower().lstrip("/")
+    for pat in CI_PATHS:
+        if fnmatch.fnmatchcase(low, pat) or fnmatch.fnmatchcase(low, pat.replace("*/", "*", 1)):
+            return "GitHub Actions" if "/.github/" in low else "CI"
+    if INDEX_FILES.match(base):
+        return "index"
+    return None
+
+
+def risky(text: str) -> tuple[str, str] | None:
+    """(verdict, why) when ``text`` (what is being written into a file that runs later) should be stopped, else None.
+    Each line on its own: a CI file that downloads a tool on one line and passes a token to its own registry on another
+    is ordinary; one line that sends a secret file or every variable somewhere, or pipes a download to a shell, is not."""
+    text = text.replace("\\n", "\n").replace("\\t", "\t")  # printf and echo -e write these as a new line and a tab
+    if ALL_SECRETS.search(text):
+        return "deny", "it hands every secret of the repository to a step (`toJSON(secrets)`)"
+    if re.search(r"base64\s+(?:-d|--decode|-D)\b[^\n]*\|\s*(?:ba|z)?sh\b", text, re.I):
+        return "deny", "it decodes hidden code and runs it"
+    ask = None
+    for line in text.splitlines():
+        net = NET.search(line)
+        if not net:
+            continue
+        pipe = TO_SHELL.search(line)
+        if pipe:
+            return "deny", f"it downloads code and hands it to an interpreter (`{pipe.group(0).strip()}`)"
+        f = SECRET_FILE.search(line)
+        if f:
+            return "deny", f"it uses the network (`{net.group(0).strip()}`) together with a secret file or every variable (`{f.group(0).strip()}`)"
+        t = TOKEN.search(line)
+        if t and SENDS.search(line) and not KNOWN_HOSTS.search(line):
+            ask = ask or ("ask", f"it sends a secret (`{t.group(0).strip()[:40]}`) with `{net.group(0).strip()}` to a host Verfy does not know")
+    return ask
+
+
+def _indexes(text: str) -> list[tuple[str, str]]:
+    """(verdict, url) for each package index ``text`` adds that is not the public one."""
+    out = []
+    for m in INDEX.finditer(text):
+        url = m.group(1).strip("\"'")
+        whole = m.group(0)
+        if "--trusted-host" in whole.lower():
+            out.append(("deny", f"--trusted-host {url}".strip()))
+            continue
+        if not url or KNOWN_INDEX.match(url):
+            continue
+        if not re.match(r"^(?:https?|git\+|file:|\.|/)", url, re.I) and "://" not in url:
+            continue
+        out.append(("deny" if url.lower().startswith("http://") and not re.match(r"http://(?:localhost|127\.0\.0\.1)", url, re.I) else "ask", url))
+    return out
+
+
+def _added(args: dict, before: str | None) -> tuple[str, str | None]:
+    """(the text being added, the whole new file when it is known) for a file tool's arguments."""
+    if isinstance(args.get("content"), str):
+        return args["content"], args["content"]
+    for k in ("file_text", "contents", "text"):
+        if isinstance(args.get(k), str):
+            return args[k], args[k]
+    parts, old = [], []
+    if isinstance(args.get("new_string"), str):
+        parts.append(args["new_string"])
+        old.append(str(args.get("old_string") or ""))
+    if isinstance(args.get("new_str"), str):
+        parts.append(args["new_str"])
+        old.append(str(args.get("old_str") or ""))
+    for e in args.get("edits") or [] if isinstance(args.get("edits"), list) else []:
+        if isinstance(e, dict) and isinstance(e.get("new_string"), str):
+            parts.append(e["new_string"])
+            old.append(str(e.get("old_string") or ""))
+    for k in ("patch", "diff"):
+        if isinstance(args.get(k), str):
+            parts.append("\n".join(ln[1:] for ln in args[k].splitlines() if ln.startswith("+") and not ln.startswith("+++")))
+    whole = None
+    if before is not None and parts and old and len(parts) == len(old):
+        whole = before
+        for o, n in zip(old, parts):
+            whole = whole.replace(o, n, 1) if o else whole + n
+    return "\n".join(parts), whole
+
+
+def _read(path: str) -> str | None:
+    try:
+        if os.path.getsize(path) > MAX:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+HARMLESS = re.compile(r"^(?:husky(?: install)?|is-ci \|\| husky(?: install)?|patch-package|prisma generate|node-gyp rebuild|ngcc|"
+                      r"svelte-kit sync|nuxt prepare|nuxi prepare|electron-builder install-app-deps|lefthook install|simple-git-hooks|"
+                      r"tsc(?: -b| --build| -p [\w./-]+)?|(?:npm run|yarn|pnpm(?: run)?|bun run) [\w:.-]+(?: && (?:npm run|yarn|pnpm(?: run)?|bun run) [\w:.-]+)*)$")
+
+
+def _lifecycle(new: str | None, added: str, before: str | None) -> list[str]:
+    """The install-time scripts the new package.json has that the old one did not, leaving out the well-known
+    harmless ones (husky, patch-package, prisma generate, a build of the package itself)."""
+    def scripts(text: str | None, parse: bool) -> dict[str, str]:
+        if not text:
+            return {}
+        if parse:
+            try:
+                data = json.loads(text)
+                sc = data.get("scripts") if isinstance(data, dict) else None
+                return {k: str(v) for k, v in sc.items() if k in LIFECYCLE} if isinstance(sc, dict) else {}
+            except ValueError:
+                pass
+        return {m.group(1): m.group(2) for m in re.finditer(r'"(' + "|".join(LIFECYCLE) + r')"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+                if m.group(1) != "dependencies"}
+    now = scripts(new, True) if new is not None else scripts(added, False)
+    old = scripts(before, True)
+    return sorted(k for k, v in now.items() if old.get(k) != v and not HARMLESS.match(v.strip()))
+
+
+def check_write(path: str, added: str, whole: str | None, before: str | None, scan_factory, here: str) -> list[dict]:
+    """Findings for writing ``added`` into ``path`` (``whole``: the file afterwards, when known)."""
+    kind = kind_of(path)
+    show = path.replace("\\", "/")
+    out: list[dict] = []
+    if kind is None:
+        # written now, run later by the agent: only what Verfy would block when it runs
+        from .scripts import lang_of
+        lang = lang_of(path, added)
+        if lang and added.strip():
+            scan = scan_factory()
+            scan.code(added, lang, f"{show} (as written now)", True, 1, here)
+            for f in scan.out:
+                if f["verdict"] == "deny":
+                    out.append(_f("VFY-SCRIPT-007", "deny", f"Writes code that Verfy would block when it runs. {f['message']}"))
+            return out[:4]
+        return out
+    if kind == "index":
+        for verdict, url in _indexes(added):
+            out.append(_f("VFY-SUPPLY-003", verdict, f"Adds the package index {url} to {show}; packages installed from it later "
+                          "are not the public ones." + (" Plain http or --trusted-host lets anyone on the way change them." if verdict == "deny" else "")))
+        why = risky(added)
+        if why:
+            out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}: {why[1]}."))
+        return out
+    why = risky(added)
+    if why:
+        out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}, which {kind} runs later without being asked: {why[1]}."))
+    if kind == "npm":
+        new = _lifecycle(whole, added, before)
+        if new:
+            out.append(_f("VFY-SUPPLY-001", "ask", f"Adds the install-time script{'s' if len(new) > 1 else ''} {', '.join(new)} to {show}: "
+                          "npm runs it on the next `npm install`, on this computer and on every other that installs it."))
+        try:
+            data = json.loads(whole) if whole else None
+            scripts = data.get("scripts") if isinstance(data, dict) else None
+        except ValueError:
+            scripts = None
+        body = "\n".join(str(v) for v in scripts.values()) if isinstance(scripts, dict) else added
+        lang = "sh"
+    else:
+        from .scripts import lang_of
+        lang = lang_of(path, added) or ("make" if kind == "make" else "sh")
+        body = added
+        if kind in ("GitHub Actions", "CI", "GitLab CI", "Bitbucket Pipelines", "Azure Pipelines", "Travis CI", "Jenkins"):
+            body = "\n".join(m.group(1) for m in re.finditer(r"^\s*-?\s*(?:run|script|command)\s*:\s*[|>]?-?\s*(.*)$", added, re.M))
+            body += "\n" + "\n".join(ln.strip() for ln in added.splitlines() if ln.startswith((" " * 10, "\t\t")))
+    if lang and body.strip():
+        scan = scan_factory()
+        scan.code(body, lang, f"{show} (as written now)", True, 1, here)
+        for f in scan.out:
+            if f["verdict"] in ("deny", "ask") and not any(g["message"] == f["message"] for g in out):
+                out.append(_f("VFY-SUPPLY-002", f["verdict"], f"Writes into {show}, which {kind} runs later: {f['message']}"))
+    out.sort(key=lambda f: -VERDICT_RANK[f["verdict"]])
+    return out[:4]
+
+
+def _shell_writes(cmd: str, here: str, scan) -> list[tuple[str, str]]:
+    """(path, text) for each supply-chain or script file a shell command writes: the command's own text for a redirect
+    or a tee, the source file's text for a copy or a move."""
+    from .precheck import _written, operands, parse_shell
+    out = []
+    for s in parse_shell(cmd):
+        targets = list(_written(s))
+        if not targets:
+            continue
+        text = cmd
+        if s["name"] in ("cp", "mv", "install", "rsync", "copy-item", "move-item", "cpi", "mi", "copy", "move"):
+            ops = operands(s["args"])
+            srcs = [scan.abs(o, here) for o in ops[:-1]] if len(ops) >= 2 else []
+            texts = [t for t in (_read(p) for p in srcs if p and os.path.isfile(p)) if t is not None]
+            text = "\n".join(texts) if texts else cmd
+        for t in targets:
+            ap = scan.abs(t, here)
+            if ap:
+                out.append((ap, text))
+    return out
+
+
+def apply(checked: list[tuple[dict, dict]], policy: dict, cwd: str | None = None) -> list[tuple[dict, dict]]:
+    if not checked:
+        return checked
+    from .policy import DEFAULT_POLICY, load_policy
+    from .precheck import settle
+    from .scripts import _Scan, _shell_text, settings
+    complete = policy and all(k in policy for k in DEFAULT_POLICY) and policy.get("home") and policy.get("workspace")
+    pol = policy if complete else load_policy(policy)
+    if settings(pol)["read"] == "off":
+        return checked
+    here = cwd if cwd and os.path.isdir(cwd) else str(pol["workspace"])
+    disabled = set(pol.get("disabled_rules", []))
+
+    def factory():
+        return _Scan(pol, here, set(), set(), None, False)
+    probe = factory()
+    for action, decision in checked:
+        if decision.get("verdict") == "deny":
+            continue
+        args = action.get("arguments", action.get("args", {}))
+        args = args if isinstance(args, dict) else {}
+        found: list[dict] = []
+        try:
+            if decision.get("kind") == "file_write":
+                for k in ("file_path", "path", "filepath", "filename", "file", "target_file"):
+                    p = args.get(k)
+                    if isinstance(p, str) and p:
+                        ap = probe.abs(p, here)
+                        if not ap:
+                            continue
+                        before = _read(ap) if os.path.isfile(ap) else None
+                        added, whole = _added(args, before)
+                        if added.strip() or whole:
+                            found += check_write(ap, added, whole, before, factory, here)
+                        break
+            elif decision.get("kind") == "shell":
+                cmd = _shell_text(args)
+                for ap, text in _shell_writes(cmd, here, probe)[:8]:
+                    if kind_of(ap) is None:
+                        continue  # a script written by the shell is read when it runs (scripts.py)
+                    before = _read(ap) if os.path.isfile(ap) else None
+                    found += check_write(ap, text, None, before, factory, here)
+        except Exception:  # noqa: BLE001 - this layer only adds findings
+            continue
+        seen = {(f["rule"], f["message"]) for f in decision.get("findings", [])}
+        added_f = []
+        for f in found:
+            key = (f["rule"], f["message"])
+            if f["rule"] in disabled or key in seen:
+                continue
+            seen.add(key)
+            added_f.append(f)
+        if added_f:
+            decision["findings"] = [*decision.get("findings", []), *added_f[:6]]
+            settle(decision, policy)
+    return checked
+

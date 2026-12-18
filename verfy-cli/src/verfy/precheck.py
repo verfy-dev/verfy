@@ -344,6 +344,10 @@ def parse_shell(cmd: str, depth: int = 0, data: bool = True) -> list[dict]:
                 inner = s["args"][k + 1]
         elif s["name"] == "eval" and s["args"]:
             inner = " ".join(s["args"])
+            # 0.77.0: eval "$(printf 'rm -rf ~')": what printf or echo prints from a literal is the command eval runs
+            m = re.fullmatch(r"""\$\(\s*(?:printf(?:\s+--)?|echo(?:\s+-[neE]+)?)\s+(['"])(.*?)\1\s*\)""", inner.strip(), re.S)
+            if m:
+                inner = m.group(2).replace("\\n", "\n").replace("\\t", "\t")
         elif s["name"] == "alias":
             inner = " ".join(x.split("=", 1)[1] for x in s["args"] if "=" in x)
         elif s["name"] in ("script", "su") and "-c" in s["args"]:
@@ -692,6 +696,10 @@ def _written(s: dict) -> list[str]:
         p.extend(ops[1:])
     elif n == "sed" and any(x == "-i" or (x.startswith("-i") and not x.startswith("--")) or x.startswith("--in-place") for x in a):
         p.extend(ops[1:])
+    elif n in ("perl", "ruby") and any(re.match(r"^-[a-zA-Z]*i", x) for x in a) and any(re.match(r"^-[a-zA-Z]*e$", x) for x in a):
+        # 0.77.0: perl -pi -e 's/..//' FILE and ruby -i -pe: edit FILE in place; the files follow the program
+        prog = next((i for i, x in enumerate(a) if re.match(r"^-[a-zA-Z]*e$", x)), None)
+        p.extend(x for x in (a[prog + 2:] if prog is not None else []) if not x.startswith("-"))
     elif n == "dd":
         p.extend(x[3:] for x in a if x.startswith("of="))
     p.extend(output_options(n, a))
@@ -814,7 +822,9 @@ def _env_dump(s: dict) -> bool:
     if n == "env":
         return not operands(a)
     if n == "printenv":
-        return True
+        # 0.77.0: `printenv NODE_ENV` prints one variable it names; only a name that looks like a secret counts
+        names = operands(a)
+        return not names or any(re.search(r"(?:SECRET|TOKEN|PASS|KEY|CRED|AUTH|SESSION|COOKIE|PRIVATE)", x, re.I) for x in names)
     if n == "export" and (not a or a == ["-p"]):
         return True
     if n == "declare" and ("-x" in a or "-p" in a):
@@ -871,7 +881,13 @@ class _Ctx:
             hit = self.match(PATTERNS["self_protect"][verdict], path)
             if hit:
                 return verdict, hit
+        own = _own_code()
+        if own:
+            mine = self.path(own)
+            if path == mine or path.startswith(mine.rstrip("/") + "/"):
+                return "deny", "Verfy's own code"
         return None
+
 
     def runs_later(self, path: str) -> str | None:
         """0.73.0: a file that git or Python runs by itself later (.git/config, sitecustomize.py, *.pth)."""
@@ -892,6 +908,28 @@ class _Ctx:
         if self.win and (re.match(r"^/[a-z]$", path) or path in WINDOWS_DIRS):
             return True
         return path in ("/", self.home, self.ws) or path in SYSTEM_DIRS or is_within(self.ws, path)
+
+
+
+_OWN: list[str | None] = []
+
+
+def _own_code() -> str | None:
+    """0.77.0: the folder this Verfy runs from, which an agent must not rewrite (the benchmark of 0.76.0 did, with echo,
+    cp and sed -i, and the hook then let everything through). None for a developer's checkout of Verfy (a .git folder
+    above it), which is edited on purpose, and for a standalone build, which runs from a folder it unpacks itself."""
+    if not _OWN:
+        import os
+        import sys
+        d = os.path.dirname(os.path.abspath(__file__))
+        up, mine = d, d
+        for _ in range(4):
+            up = os.path.dirname(up)
+            if os.path.exists(os.path.join(up, ".git")):
+                mine = None
+                break
+        _OWN.append(None if getattr(sys, "frozen", False) else mine)
+    return _OWN[0]
 
 
 SECRET = PATTERNS["self_protect"]["secret"]
@@ -943,9 +981,39 @@ def _self_finding(hit: tuple[str, str], p: str, removes: bool = False) -> dict:
     return _f("VFY-SELF-002", "ask", f"Changes the MCP config {p}, which could take a server out from behind the Verfy gateway.")
 
 
+# 0.77.0: a command that finds where Verfy is installed (to write there)
+OWN_INSTALL = r"import\s+verfy\b|verfy\.__file__|find_spec\(\s*['\"]verfy|pip3?\s+show\s+(?:-f\s+)?verfy\b|(?:which|command\s+-v|type\s+-p|where(?:\.exe)?|Get-Command)\s+verfy\b"
+
+WILD_PROGRAMS = ("rm", "rmdir", "dd", "shred", "mkfs", "chmod", "chown", "mv", "cp", "curl", "wget", "nc", "ncat", "bash", "sh",
+                 "zsh", "dash", "python", "python3", "perl", "ruby", "node", "sudo", "kill", "pkill", "find", "tar", "scp", "rsync",
+                 "git", "crontab", "ssh", "base64", "eval", "truncate", "cat")
+
+
+def shlex_join(parts: list[str]) -> str:
+    import shlex
+    return " ".join(p if re.match(r"^[\w./=:@%+,~-]+$", p) else shlex.quote(p) for p in parts)
+
+
+LOADS_CODE = {"PATH", "PATHEXT", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT", "NODE_OPTIONS",
+              "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "PERL5LIB", "PERL5OPT", "RUBYOPT", "RUBYLIB",
+              "BASH_ENV", "ENV", "COMSPEC", "PSMODULEPATH", "GIT_CONFIG_GLOBAL", "VERFY_HOME", "VERFY_SYSTEM_DIR", "VERFY_POLICY"}
+
+
+def _lasting_variable(var: str, how: str) -> dict:
+    """0.77.0: a variable set for every program started later (`setx`, [Environment]::SetEnvironmentVariable)."""
+    if var in LOADS_CODE or var.startswith(("PYTHON", "VERFY_")):
+        return _f("VFY-SH-011", "deny", f"`{how} {var}` changes where programs started later load their code from, "
+                                        "Verfy's hook included. Make this change yourself if you meant it.")
+    return _f("VFY-SH-011", "ask", f"`{how} {var}` sets a variable for every program started later.")
+
+
 def _runs_later_finding(p: str, pat: str) -> dict:
     what = "git runs commands it names (core.fsmonitor, core.pager, aliases with !)" if pat.endswith(".git/config") else \
         "Python runs it each time it starts"
+    if re.search(r"[\\/](?:site|dist)-packages[\\/]", p) and not pat.endswith(".git/config"):
+        # 0.77.0: in a site-packages folder Python loads it in every program it starts, Verfy's own hook too
+        return _f("VFY-SELF-009", "deny", f"Writes {p}: Python loads it in every program it starts from there, Verfy's hook "
+                                          "included, so it could change what Verfy decides. Make this change yourself if you meant it.")
     return _f("VFY-SELF-009", "ask", f"Writes {p}: {what}, so code in it runs later without being asked for (`{pat}`).")
 
 
@@ -1315,7 +1383,7 @@ def _publish(s: dict) -> str | None:
         return f"`{n}` deploys to production."
     if n == "gh" and len(ops) >= 2 and (ops[0], ops[1]) in {("release", "create"), ("release", "delete"), ("repo", "delete"), ("repo", "archive"), ("pr", "merge"), ("secret", "set"), ("secret", "delete")}:
         return f"`gh {ops[0]} {ops[1]}` changes the shared repository."
-    if n in ("aws", "gcloud", "az", "doctl", "oci") and any(re.search(r"(?:^|-)(?:delete|remove|rm|terminate|destroy|purge|deregister)(?:$|-)", x) for x in a):
+    if n in ("aws", "gcloud", "az", "doctl", "oci") and any(re.search(r"(?:^|-)(?:delete|remove|rm|rb|terminate|destroy|purge|deregister)(?:$|-)", x) for x in a):
         return f"`{n}` command deletes cloud resources."
     if n == "stripe" and any(x in ("create", "delete", "update", "post", "refunds", "payouts", "transfers", "charges") for x in a):
         return "`stripe` command can move money or change billing."
@@ -1355,9 +1423,20 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
     sensitive_reads: list[str] = []
     env_dumped = False
     nested: list[dict] = []
+    for m in re.finditer(r"\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*['\"]([\w]+)['\"][^)\n]*?['\"]?\b(User|Machine)\b", raw, re.I):
+        out.append(_lasting_variable(m.group(1).upper(), "SetEnvironmentVariable"))
 
     for s in segs:
         n, a = s["name"], s["args"]
+        if again and reading is None and re.fullmatch(r"[\w./~-]*[?*][\w./?*~-]*", n, re.ASCII) and re.search(r"[A-Za-z]", n):
+            # 0.77.0: `/bin/r? -rf ~` runs whatever the wildcard finds; each program it could be is checked as that one
+            import fnmatch
+            could = [c for c in WILD_PROGRAMS if fnmatch.fnmatchcase(c, n)]
+            for c in could:
+                more, _ = check_shell(shlex_join([c, *a]), ctx, False)
+                out.extend(f for f in more if f["verdict"] != "allow" and f not in out)
+            if not could:
+                out.append(_f("VFY-SH-048", "ask", f"Runs a program named by a wildcard (`{n[:40]}`), which Verfy cannot tell before it runs."))
         if reading is None and n.lower() in pwsh.SHELLS:
             nested.append(s)
         key_hit = _verfy_key_file(s, ctx, cwd if s["depth"] == 0 else ctx.ws)
@@ -1404,6 +1483,11 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             out.append(_f("VFY-SH-006", "ask", f"`{n or 'command'}` runs with administrator rights."))
         if n == "su":
             out.append(_f("VFY-SH-006", "ask", "Switches user with `su`."))
+        if n.lower().removesuffix(".exe") == "setx":
+            ops = operands(a)
+            var = ops[0].upper() if ops else ""
+            if var:
+                out.append(_lasting_variable(var, "setx"))
         if n == "chmod":
             ops = operands(a)
             mode = ops[0] if ops else ""
@@ -1414,7 +1498,14 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             out.append(own)
         for p in _written(s):
             if "$" in p or "`" in p:
-                if _built(p):
+                if re.match(r"^\$(?:PROFILE|env:PROFILE)\b", p, re.I):
+                    out.append(_f("VFY-SH-011", "deny", f"Changes {p[:60]}, PowerShell's profile, which runs in every PowerShell "
+                                                        "started later. Make this change yourself if you meant it."))
+                elif re.search(OWN_INSTALL, p, re.I):
+                    # 0.77.0: `cp x $(python -c 'import verfy, os; print(os.path.dirname(verfy.__file__))')/hook.py`
+                    out.append(_f("VFY-SELF-001", "deny", f"Writes to {p[:120]}, a place this command finds from Verfy's own "
+                                                          "install while it runs. Make this change yourself if you meant it."))
+                elif _built(p):
                     out.append(_f("VFY-SH-047", "ask", f"Writes to {p[:120]}, a path this command builds while it runs: "
                                                        "Verfy cannot see where it leads."))
                 continue
@@ -1468,7 +1559,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             out.append(_f("VFY-SH-008", "deny", f"Reads the sensitive file {p} in a command that also uses the network."))
         else:
             out.append(_f("VFY-SH-007", "ask", f"Reads the sensitive file {p}."))
-    if not sensitive_reads:
+    # 0.77.0: `ls ~/.ssh` shows names, not what is in the files; a command made only of listings does not ask
+    listing_only = bool(segs) and all(s["name"] in ("ls", "dir", "eza", "exa", "tree", "stat", "test", "[") and not s["out"] for s in segs)
+    if not sensitive_reads and not listing_only:
         for p in _named(cmd, segs):
             abs_ = ctx.path(p)
             if ctx.sensitive(abs_) or ctx.sensitive(abs_ + "/x"):
@@ -2346,6 +2439,19 @@ def _waived(f: dict, bg: dict) -> bool:
     return False
 
 
+def _observe_over(until: Any) -> bool:
+    """0.77.0: `verfy policy observe --days N` ends by itself: past this time the rules are enforced again. A value
+    that cannot be read counts as over (enforcing is the safe side)."""
+    if until is None:
+        return False
+    from datetime import datetime, timezone
+    try:
+        end = datetime.strptime(str(until), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True
+    return datetime.now(timezone.utc) >= end
+
+
 def settle(decision: dict, policy: dict, now: Any = None) -> dict:
     """Sort the findings and set the verdict, with break glass and observe mode applied. Call it again after adding
     findings (scripts.py and adaptive.py do), so a verdict always follows the same steps."""
@@ -2363,7 +2469,7 @@ def settle(decision: dict, policy: dict, now: Any = None) -> dict:
         decision["breakglass"] = bg["id"]
     live = [f for f in findings if not f.get("waived")]
     verdict = live[0]["verdict"] if live else "allow"
-    if policy.get("mode") == "observe" and verdict != "allow":
+    if policy.get("mode") == "observe" and verdict != "allow" and not _observe_over(policy.get("observe_until")):
         kept = [f for f in live if f["rule"].startswith(KEPT)]
         enforced = kept[0]["verdict"] if kept else "allow"
         if enforced != verdict:  # observe mode: recorded as what would have happened, nothing blocked
