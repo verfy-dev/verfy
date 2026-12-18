@@ -2619,6 +2619,8 @@ def _setup_undo(args) -> int:
         return 0
     if args.write:
         agentlib.apply(todo)
+        if any(i.get("done") and i["kind"] == "hook" for i in todo):
+            _daemon_off()  # 0.77.0: setup turned the hook daemon on; taking the hooks out turns it off again
     for item in shown:
         print("\n".join(_undo_line(item, bool(item.get("done")))))
     failed = any(i["state"] == "error" for i in items)
@@ -2678,6 +2680,24 @@ def _daemon_on(skip: bool) -> None:
         print("  Hook daemon     on: the hook answers from memory, started by the next call (off: verfy hookd disable)")
     except OSError:
         pass
+
+
+def _daemon_off() -> None:
+    from . import hookd
+    home = verfy_home()
+    mark = home / hookd.ENABLED
+    if not mark.exists():
+        return
+    try:
+        mark.unlink()
+        hookd.call(str(home), ["stop"], b"", op="stop", timeout=5)
+    except OSError:
+        pass
+    try:
+        home.rmdir()  # only when setup made it for the mark and nothing else is in it
+    except OSError:
+        pass
+    print("Hook daemon     off")
 
 
 def _install_hook(project: bool, write: bool, agent: str = "claude-code") -> tuple[Path, bool, str]:
