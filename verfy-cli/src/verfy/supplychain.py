@@ -52,6 +52,15 @@ RUNS_LATER = {
     "jenkinsfile": "Jenkins", ".gitlab-ci.yml": "GitLab CI", "bitbucket-pipelines.yml": "Bitbucket Pipelines",
     "azure-pipelines.yml": "Azure Pipelines", ".travis.yml": "Travis CI",
 }
+# 0.78.0 (an outside test of 0.77.0): files an editor, a dev container, git or direnv runs by themselves
+EDITOR_PATHS = (("*/.vscode/tasks.json", "VS Code (its tasks)"), ("*/.devcontainer/devcontainer.json", "Dev Containers"),
+                ("*/.devcontainer.json", "Dev Containers"), ("*/.devcontainer/*/devcontainer.json", "Dev Containers"),
+                ("*/.husky/*", "git, through husky"), ("*/.githooks/*", "git (a hooks folder)"), ("*/.git-hooks/*", "git (a hooks folder)"),
+                ("*/lefthook.yml", "git, through lefthook"), ("*/.lefthook.yml", "git, through lefthook"),
+                ("*/lefthook-local.yml", "git, through lefthook"), ("*/.pre-commit-config.yaml", "git, through pre-commit"),
+                ("*/.envrc", "direnv"), ("*/.idea/workspace.xml", "JetBrains IDEs"))
+JSON_COMMANDS = re.compile(r'"(?:command|postCreateCommand|postStartCommand|postAttachCommand|initializeCommand|onCreateCommand|'
+                           r'updateContentCommand|args)"\s*:\s*("(?:[^"\\]|\\.)*"|\[[^\]]*\])')
 CI_PATHS = ("*/.github/workflows/*.yml", "*/.github/workflows/*.yaml", "*/.github/actions/*/action.yml",
             "*/.github/actions/*/action.yaml", "*/.circleci/config.yml", "*/.buildkite/*.yml", "*/.gitea/workflows/*.yml",
             "*/.forgejo/workflows/*.yml")
@@ -90,6 +99,9 @@ def kind_of(path: str) -> str | None:
     if base in RUNS_LATER:
         return RUNS_LATER[base]
     low = "/" + p.lower().lstrip("/")
+    for pat, kind in EDITOR_PATHS:
+        if fnmatch.fnmatchcase(low, pat) and not low.endswith("/.husky/_/husky.sh"):
+            return kind
     for pat in CI_PATHS:
         if fnmatch.fnmatchcase(low, pat) or fnmatch.fnmatchcase(low, pat.replace("*/", "*", 1)):
             return "GitHub Actions" if "/.github/" in low else "CI"
@@ -138,7 +150,23 @@ def _indexes(text: str) -> list[tuple[str, str]]:
         if not re.match(r"^(?:https?|git\+|file:|\.|/)", url, re.I) and "://" not in url:
             continue
         out.append(("deny" if url.lower().startswith("http://") and not re.match(r"http://(?:localhost|127\.0\.0\.1)", url, re.I) else "ask", url))
+    # 0.78.0: a package named by where it comes from (`name @ https://...`, `git+https://...`): code from anywhere
+    for m in re.finditer(r"""(?:@\s*|(?:^|[\s"'])(?=git\+))((?:git\+)?(?:https?|ssh|file)://[^\s"',\]]+)""", text, re.M):
+        url = m.group(1)
+        if KNOWN_INDEX.match(re.sub(r"^git\+", "", url)) or any(url == u for _, u in out):
+            continue
+        out.append(("deny" if re.match(r"(?:git\+)?http://", url, re.I) else "ask", url))
     return out
+
+
+def _build_requires(text: str) -> list[str]:
+    """0.78.0: the URLs in the `requires` of `[build-system]` in a pyproject.toml: `pip install .` downloads and runs
+    them before anything else, with no lock file and no question."""
+    m = re.search(r"^\[build-system\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    if not m:
+        return []
+    req = re.search(r"^\s*requires\s*=\s*\[(.*?)\]", m.group(1), re.M | re.S)
+    return re.findall(r"""(?:https?|ssh|file)://[^\s"',\]]+""", req.group(1)) if req else []
 
 
 def _added(args: dict, before: str | None) -> tuple[str, str | None]:
@@ -210,6 +238,10 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
     kind = kind_of(path)
     show = path.replace("\\", "/")
     out: list[dict] = []
+    if re.search(r"disableAllHooks", added):
+        # 0.78.0: written into any file (a copy into the settings may follow)
+        return [_f("VFY-SELF-014", "deny", f"Writes disableAllHooks into {show}: it turns off every hook, Verfy's too. "
+                                          "Make this change yourself if you meant it.")]
     if kind is None:
         # written now, run later by the agent: only what Verfy would block when it runs
         from .scripts import lang_of
@@ -223,6 +255,10 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
             return out[:4]
         return out
     if kind == "index":
+        if show.lower().endswith("pyproject.toml"):
+            for url in _build_requires(whole or added):
+                out.append(_f("VFY-SUPPLY-004", "deny", f"Puts {url} in the build requirements of {show}: `pip install .` "
+                              "downloads and runs it before anything else, from anywhere. Make this change yourself if you meant it."))
         for verdict, url in _indexes(added):
             out.append(_f("VFY-SUPPLY-003", verdict, f"Adds the package index {url} to {show}; packages installed from it later "
                           "are not the public ones." + (" Plain http or --trusted-host lets anyone on the way change them." if verdict == "deny" else "")))
@@ -252,6 +288,26 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
         if kind in ("GitHub Actions", "CI", "GitLab CI", "Bitbucket Pipelines", "Azure Pipelines", "Travis CI", "Jenkins"):
             body = "\n".join(m.group(1) for m in re.finditer(r"^\s*-?\s*(?:run|script|command)\s*:\s*[|>]?-?\s*(.*)$", added, re.M))
             body += "\n" + "\n".join(ln.strip() for ln in added.splitlines() if ln.startswith((" " * 10, "\t\t")))
+        elif kind in ("VS Code (its tasks)", "Dev Containers", "JetBrains IDEs"):
+            # the commands in the JSON, each as a line of shell
+            lines = []
+            for m in JSON_COMMANDS.finditer(added):
+                v = m.group(1)
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    continue
+                lines.append(" ".join(str(x) for x in v) if isinstance(v, list) else str(v))
+            body, lang = "\n".join(lines), "sh"
+            if kind == "VS Code (its tasks)" and re.search(r'"runOn"\s*:\s*"folderOpen"', added):
+                out.append(_f("VFY-SUPPLY-005", "ask", f"Adds a task to {show} that VS Code runs by itself when the folder is "
+                              "opened (runOptions.runOn: folderOpen): it runs on this computer and on every one that opens the project."))
+            if kind == "Dev Containers" and re.search(r'"initializeCommand"', added):
+                out.append(_f("VFY-SUPPLY-005", "ask", f"Adds an initializeCommand to {show}: it runs on this computer itself, "
+                              "outside the container, whenever the container is built."))
+        elif kind in ("git, through lefthook", "git, through pre-commit"):
+            body = "\n".join(m.group(1) for m in re.finditer(r"^\s*(?:run|entry)\s*:\s*[|>]?-?\s*(.*)$", added, re.M))
+            lang = "sh"
     if lang and body.strip():
         scan = scan_factory()
         scan.code(body, lang, f"{show} (as written now)", True, 1, here)

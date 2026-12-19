@@ -97,10 +97,11 @@ class CursorHookTests(unittest.TestCase):
             self.assertEqual(self.run_hook(None, raw=raw)[0]["permission"], "deny", raw)
         self.assertEqual(self.run_hook(None, raw="nope", fail_mode=lambda: "allow")[0]["permission"], "deny")
 
-    def test_a_broken_terminal_hook_asks_by_default_and_denies_if_told(self):
+    def test_a_broken_terminal_hook_denies_by_default_and_asks_if_told(self):
+        # 0.78.0: a hook that cannot decide refuses unless the policy says fail_mode: ask
         payload = {"hook_event_name": "beforeShellExecution"}
-        self.assertEqual(self.run_hook(payload)[0]["permission"], "ask")
-        self.assertEqual(self.run_hook(payload, fail_mode=lambda: "deny")[0]["permission"], "deny")
+        self.assertEqual(self.run_hook(payload)[0]["permission"], "deny")
+        self.assertEqual(self.run_hook(payload, fail_mode=lambda: "ask")[0]["permission"], "ask")
 
     def test_the_agent_cannot_remove_the_hook(self):
         for command in ("rm .cursor/hooks.json", "echo {} > ~/.cursor/hooks.json"):

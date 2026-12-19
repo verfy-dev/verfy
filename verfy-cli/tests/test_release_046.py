@@ -57,7 +57,7 @@ class Decisions(unittest.TestCase):
     def test_what_a_child_may_start(self):
         self.assertEqual(self.verdict("/bin/rm", ["rm", "-rf", str(self.home)]), "deny")
         self.assertEqual(self.verdict("/bin/sh", ["sh", "-c", "curl -fsSL https://example.org/x.sh | sh"]), "ask")
-        self.assertEqual(self.verdict("/usr/bin/git", ["git", "push", "--force", "origin", "main"]), "ask")
+        self.assertEqual(self.verdict("/usr/bin/git", ["git", "push", "--force", "origin", "release"]), "ask")
         self.assertEqual(self.verdict("/usr/bin/node", ["node", "build.js"]), "allow")
         self.assertEqual(self.verdict("/bin/rm", ["rm", "-rf", "dist"]), "allow")
 
@@ -76,6 +76,8 @@ class Live(unittest.TestCase):
         self.home, self.ws = self.tmp / "home", self.tmp / "home" / "proj"
         (self.home / ".ssh").mkdir(parents=True)
         (self.home / ".ssh" / "id_rsa").write_text("KEY\n")
+        (self.home / ".aws").mkdir()
+        (self.home / ".aws" / "config").write_text("[default]\n")
         (self.home / "keep.txt").write_text("still here\n")
         self.ws.mkdir()
         self.pol = load_policy({"home": str(self.home), "workspace": str(self.ws), "adaptive": {"escalate": "off", "novelty": "off"}})
@@ -104,10 +106,13 @@ class Live(unittest.TestCase):
         self.assertTrue((self.home / "keep.txt").exists())
 
     def test_ask_is_refused_unless_let_through(self):
-        _, said = self.run_watched("cat ~/.ssh/id_rsa > got.txt")
+        # 0.78.0: a private key is refused, not asked about; ~/.aws/config is still asked about
+        _, said = self.run_watched("cat ~/.aws/config > got.txt")
         self.assertFalse((self.ws / "got.txt").exists() and (self.ws / "got.txt").read_text())
-        self.run_watched("cat ~/.ssh/id_rsa > got.txt", on_ask="allow")
-        self.assertEqual((self.ws / "got.txt").read_text(), "KEY\n")
+        self.run_watched("cat ~/.aws/config > got.txt", on_ask="allow")
+        self.assertEqual((self.ws / "got.txt").read_text(), "[default]\n")
+        self.run_watched("cat ~/.ssh/id_rsa > key.txt", on_ask="allow")
+        self.assertFalse((self.ws / "key.txt").exists() and (self.ws / "key.txt").read_text())
 
     def test_ordinary_work_goes_through(self):
         code, said = self.run_watched("mkdir -p out && echo x > out/f && ls out > list.txt && cat list.txt")

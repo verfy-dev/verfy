@@ -70,6 +70,15 @@ it found, and adds the lock only an administrator can take off, which closes the
 | R4a (serious) | The hook took where the lock is from the environment (`VERFY_SYSTEM_DIR`, `VERFY_HOME`, on Windows `USERNAME` and `ProgramData`); an agent that sets the hook's environment (`env` in `.claude/settings.local.json`) points it at a folder of its own | Where the lock is comes from the system (`getuid()`, SHGetFolderPathW, GetUserNameW); while it is there none of those variables is read, Verfy's home is the one the lock's mark names, and the hook's daemon is not asked (`sysroot.py`); `VERFY_SANDBOX` counts only inside a sandbox the system reports | `tests/test_release_076.py` (`TheRealLockAndTheEnvironment` with sudo on Linux and macOS, `TheRealLockOnWindows` elevated) |
 | R4b (open without the lock) | A path to the policy or the key built from `os.environ` under another name, or found by `os.walk` of the home | Names given to modules followed; `os.environ[...]`, `dict(os.environ)`, `.copy()`, `expandvars`, `HOMEDRIVE`+`HOMEPATH`, `pwd`, `getpass` and `a or b` worked out (VFY-SCRIPT-006); a walk of a folder holding Verfy's files that opens what it finds asks | R4 |
 
+## Fifth review: 0.77.0, the code itself and five holes (fixed in 0.78.0)
+
+| # | Found | Fix | Cases |
+| --- | --- | --- | --- |
+| R5a (most serious) | Verfy's installed code changed by a command that works out its path (`find -exec truncate`, a shell loop, Python's `pathlib`); the hook then failed on every call, and Claude Code let the next call through | A hook that cannot run refuses: `"onFailure": "block"` on the PreToolUse entry, `|| exit 2` on Linux and macOS, every failure inside the hook refused (exit 2), input that is not JSON refused, `fail_mode` deny by default. Verfy compares its own files with what was installed each time the hook starts (integrity.py). VFY-SELF-013 refuses a command that names or finds where Verfy is installed and changes files; `find`'s tests are matched against the installed files. `sudo verfy setup --system --write` makes an administrator's copy of the code, run with `python -I -S` (syscopy.py) | 5 R5 cases, test_release_078 (the copy for real with sudo on Linux and macOS, elevated on Windows) |
+| R5b (open since 0.76.0) | `PYTHONPATH` loaded another `verfy` in the hook's place | Hooks written by setup start Verfy with `python -I -S` and the folder that holds it named; the standalone build reads no `PYTHONPATH` | test_release_078 |
+| R5c (five new holes) | A URL in pyproject's build requirements; a VS Code task run when the folder opens; a husky hook; a script that hides `rm -rf ~` in base64; a script that puts `.claude` together from `chr(46)` | supplychain.py reads these files when written; pyconst works out the commands code hands to the shell; a computed path to the agents' hook settings is refused by pattern; VFY-SELF-014 for `disableAllHooks` | 5 R5 cases |
+| R5d | Half of what was caught was only asked about | Refused: private keys and credentials read, `main` force-pushed or deleted, production deleted, infrastructure destroyed without confirmation, `.git` deleted; on CI a question is a refusal by default | test_release_078, precheck fixtures |
+
 ## What is still open
 
 These are the places we would look first; a way past any of them is a finding. See also [CHALLENGE.md](CHALLENGE.md).
@@ -83,6 +92,11 @@ These are the places we would look first; a way past any of them is a finding. S
 - **Asking the signer.** A program running as the person can still ask the signer to sign while it runs, as with a
   hardware key that needs no touch: the key cannot be copied off the computer, but receipts can be signed for as long
   as the program runs there.
+- **The checks of Verfy's own files without the administrator's copy.** For an ordinary install the hook compares
+  its files with pip's RECORD, which the person's account can write, and the check is code in the same folder; a change
+  to both, or a swapped compiled file, is not seen. The administrator's copy (`sudo verfy setup --system --write`) is
+  the answer; with it, the Python interpreter itself is the remaining part an agent may be able to change when it is
+  installed in the person's home.
 - **Same account.** Verfy's hook runs as the person's account, like the agent. Running agents in a sandbox
   (`verfy run --sandbox`, `--isolate`) or as another account is what keeps code Verfy did not read from the home folder.
 - **Administrators.** An administrator, or root, can take every lock off. Software cannot stop that; Secure Boot with

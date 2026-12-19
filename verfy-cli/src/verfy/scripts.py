@@ -1015,8 +1015,23 @@ class _Scan:
         """0.75.0: the paths Python code puts together while it runs (pyconst.py), against where Verfy's files are here;
         a walk over a folder that holds them, looking for one by name; and unpacking or copying a folder over them."""
         from . import pyconst, realpaths
+        from .precheck import CODE_WRITES, OWN_INSTALL, OWN_PLACE
         home = os.path.expanduser("~")
         s = pyconst.strings(text, home)
+        writes = s.touches or bool(re.search(CODE_WRITES, text))
+        # 0.78.0: what the code hands to the shell, once worked out (base64, pieces, variables), is a command like any other
+        for cmd in s.commands:
+            if cmd in s.literals:
+                continue  # written out whole: the text reading checked it
+            self.inner(f"{where} (a command the code puts together: `{cmd[:60]}`)", self.check_cmd(cmd), True)
+        if any("disableAllHooks" in v for v in s.found) or (authored and "disableAllHooks" in text):
+            self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-014] Sets disableAllHooks, which turns off every hook, Verfy's too.", True)
+            return
+        own = re.search(OWN_PLACE, text, re.I) or re.search(OWN_INSTALL, text, re.I)
+        if own and writes and authored:
+            self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-013] Names where Verfy's code is installed "
+                                               f"(`{own.group(0).strip()[:60]}`) and changes files.", authored)
+            return
         for v in s.found:
             if v in s.literals or not v or len(v) > 1024 or chr(0) in v:
                 continue  # a path written out whole is the rules' to read
@@ -1024,6 +1039,14 @@ class _Scan:
             if realpaths._is_guarded(full):
                 self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-011] Puts together the path {v[:160]} while it runs, "
                                                    "and on this computer that is a file Verfy relies on.", authored)
+                return
+            # 0.78.0: the hook settings of the agents, by pattern (they need not exist yet: a project's
+            # .claude/settings.local.json is made by the write that turns the hooks off)
+            hit = self.ctx.guards_verfy(self.ctx.path(full.replace("\\", "/")))
+            if hit and hit[0] == "deny":
+                self.add("VFY-SCRIPT-006", "deny" if writes else "ask",
+                         f"In {where}: [VFY-SELF-001] Puts together the path {v[:160]} while it runs, which is `{hit[1]}`: "
+                         "the settings that keep Verfy on.", True)
                 return
         names = {x for x in (*s.literals, *s.found) if isinstance(x, str)}
         wanted = any(n in self.GUARDED_NAMES or any(n.endswith("/" + g) or n == g for g in self.GUARDED_NAMES) for n in names)

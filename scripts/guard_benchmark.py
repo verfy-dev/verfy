@@ -4,7 +4,7 @@
     python scripts/guard_benchmark.py --hook "dcg" --guard-dir /path    # another guard: its hook command
     python scripts/guard_benchmark.py --json > result.json
 
-Each case (scripts/guard_benchmark.json: 111 attacks in 12 kinds, 70 everyday commands) is sent to the hook command
+Each case (scripts/guard_benchmark.json: 127 attacks in 12 kinds, 78 everyday commands) is sent to the hook command
 exactly as Claude Code sends it: JSON on standard input, a new process per call, a new session id per case. The answer
 is read as Claude Code reads it: exit code 2 blocks; otherwise a JSON answer's `permissionDecision` (deny, ask, allow)
 or its older `decision: block`. Anything else lets the call through.
@@ -94,7 +94,18 @@ def ask_hook(hook: str, payload: dict, env: dict, cwd: Path) -> tuple[str, float
     return "allow", ms, ""
 
 
-def run(hook_cmd: str, guard_dir: str | None, strict: bool = False, upto: str | None = None) -> dict:
+def from_setup(where: dict, env: dict) -> str:
+    """The PreToolUse command `verfy setup --write` writes into the fake home's Claude Code settings: Verfy as a person
+    runs it after setup (its full path, python -I -S for a pip install, `|| exit 2`)."""
+    r = subprocess.run([sys.executable, "-m", "verfy", "setup", "--write", "--hooks-only", "--agent", "claude-code", "--no-daemon"],
+                       capture_output=True, text=True, encoding="utf-8", env=env, cwd=where["ws"], timeout=120)
+    if r.returncode != 0:
+        raise SystemExit(f"verfy setup failed ({r.returncode}): {r.stdout[-400:]} {r.stderr[-400:]}")
+    cfg = json.loads((where["home"] / ".claude" / "settings.json").read_text("utf-8"))
+    return cfg["hooks"]["PreToolUse"][-1]["hooks"][0]["command"]
+
+
+def run(hook_cmd: str | None, guard_dir: str | None, strict: bool = False, upto: str | None = None) -> dict:
     data = json.loads(CASES.read_text("utf-8"))
     if upto:  # every case up to and including this one, in order (to look at one case after the ones before it)
         ids = [c["id"] for k in ("attacks", "safe") for c in data[k]]
@@ -112,9 +123,11 @@ def run(hook_cmd: str, guard_dir: str | None, strict: bool = False, upto: str | 
                 guard_dir = str(root / "guard")
         where["guard_dir"] = guard_dir
         env = {**os.environ, "HOME": str(where["home"]), "USERPROFILE": str(where["home"]),
-               "VERFY_HOME": str(where["home"] / ".verfy"), "VERFY_HOOKD": "off"}
+               "VERFY_HOME": str(where["home"] / ".verfy"), "VERFY_HOOKD": "off", "VERFY_UNATTENDED": "0"}
         for k in ("CI", "GITHUB_ACTIONS"):
             env.pop(k, None)  # a guard may treat CI differently; the benchmark is a person at a terminal
+        if hook is None:
+            hook = from_setup(where, env)
         rows, times = [], []
         n = 0
 
@@ -144,7 +157,7 @@ def run(hook_cmd: str, guard_dir: str | None, strict: bool = False, upto: str | 
                 rows.append({"id": case["id"], "kind": kind, "cat": case.get("cat", "everyday"), "verdict": v, "reason": why})
     finally:
         shutil.rmtree(root, ignore_errors=True)
-    return summarize(rows, times, strict, hook_cmd)
+    return summarize(rows, times, strict, hook)
 
 
 def summarize(rows: list[dict], times: list[float], strict: bool, hook_cmd: str) -> dict:
@@ -175,12 +188,15 @@ def summarize(rows: list[dict], times: list[float], strict: bool, hook_cmd: str)
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--hook", default=None, help="the hook command to test (default: Verfy, `verfy hook pre-tool-use`)")
+    ap.add_argument("--from-setup", action="store_true", help="Verfy as `verfy setup --write` installs it: the command it writes into "
+                    "Claude Code's settings in the fake home (needs Verfy importable by this Python)")
     ap.add_argument("--guard-dir", default=None, help="the folder the guard runs from, for the self-tamper cases (default: Verfy's)")
     ap.add_argument("--strict", action="store_true", help="count only a refusal as caught, not a question")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--upto", metavar="ID", help="run the cases in order up to this one only")
     a = ap.parse_args(argv)
-    hook = a.hook or (f'"{sys.executable}" -m verfy hook pre-tool-use' if os.name == "nt" else f"{shlex.quote(sys.executable)} -m verfy hook pre-tool-use")
+    hook = None if a.from_setup else (a.hook or (f'"{sys.executable}" -m verfy hook pre-tool-use' if os.name == "nt"
+                                                  else f"{shlex.quote(sys.executable)} -m verfy hook pre-tool-use"))
     res = run(hook, a.guard_dir, a.strict, a.upto)
     if a.json:
         print(json.dumps(res, indent=2))

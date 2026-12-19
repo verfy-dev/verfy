@@ -20,6 +20,11 @@ concurrency:
   group: fuzz-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # 0.78.0: on a CI service Verfy's hook refuses what it would ask about (hook.unattended); the tests check
+  # the questions themselves, as a person at a terminal would get them
+  VERFY_UNATTENDED: "0"
+
 jobs:
   atheris:
     name: Atheris (rule engine and script reader)

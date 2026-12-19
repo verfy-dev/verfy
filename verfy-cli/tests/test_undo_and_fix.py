@@ -18,6 +18,25 @@ sys.path.insert(0, str(ROOT / "src"))
 from verfy import agents, cli, hook, posture, wrapcfg  # noqa: E402
 
 
+
+def _commands(path):
+    """Every hook command in an agent's hooks file."""
+    out = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("command", "bash", "powershell") and isinstance(v, str):
+                    out.append(v)
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(json.loads(path.read_text("utf-8")))
+    return out
+
+
 class Home(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
@@ -65,7 +84,7 @@ class UndoTests(Home):
         self.put(".codex/x", "")
         code, out = self.cli("setup", "--write")
         self.assertEqual(code, 0, out)
-        self.assertIn("verfy hook cursor", (self.home / ".cursor/hooks.json").read_text("utf-8"))
+        self.assertIn("hook cursor", (self.home / ".cursor/hooks.json").read_text("utf-8"))  # 0.78.0: Verfy by its full path
         self.assertEqual(self.read(".cursor/mcp.json")["mcpServers"]["keyed"]["command"], "verfy")
 
     def test_undo_puts_every_file_back_as_it_was(self):
@@ -150,7 +169,7 @@ class UndoTests(Home):
         gemini = self.read(".gemini/settings.json")
         self.assertNotIn("hooks", gemini)
         self.assertEqual(gemini["mcpServers"]["db"]["command"], "verfy")  # --hooks-only: the gateway stays
-        self.assertIn("verfy hook cursor", (self.home / ".cursor/hooks.json").read_text("utf-8"))  # another agent: untouched
+        self.assertIn("hook cursor", (self.home / ".cursor/hooks.json").read_text("utf-8"))  # 0.78.0: Verfy by its full path  # another agent: untouched
 
     def test_project_files(self):
         self.put(".mcp.json", {"mcpServers": {"fs": {"command": "npx", "args": ["fs"]}}}, self.cwd)
@@ -177,7 +196,7 @@ class UndoTests(Home):
         devin = hook.devin_config_path(False, home=self.home)
         made = [self.home / ".copilot/hooks/verfy.json", devin, self.home / ".codeium/windsurf/hooks.json"]
         for p in made:
-            self.assertIn("verfy hook", p.read_text("utf-8"), p)
+            self.assertTrue(any(agents.is_verfy_hook(c) for c in _commands(p)), p)
         code, out = self.cli("setup", "--undo", "--write")
         self.assertEqual(code, 0, out)
         for p in made:
@@ -216,6 +235,8 @@ class UndoTests(Home):
     def test_what_counts_as_verfys_hook(self):
         yes = ["verfy hook cursor", "C:\\Tools\\verfy.exe hook pre-tool-use", "/usr/local/bin/verfy hook prompt",
                '"C:\\Program Files\\verfy\\verfy.exe" hook cursor', "verfy  hook codex"]
+        yes += ["verfy hook pre-tool-use || exit 2",  # 0.78.0: the forms setup writes
+                "C:/Users/a/python.exe -I -S -c \"import sys;sys.path.insert(0,r'C:/x');from verfy.entry import main;sys.exit(main())\" hook cursor"]
         no = ["myverfy hook x", "verfy hooks", "verfy proxy --name hook", "my-linter", None, 3]
         for command in yes:
             self.assertTrue(agents.is_verfy_hook(command), command)

@@ -2150,6 +2150,15 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return null;
   };
   Ctx.prototype.protected_ = function (path) { return this.match(this.p.files.deny_write, path); };
+  // 0.78.0 (precheck._Ctx.key_file): a private key or a file of credentials
+  Ctx.prototype.keyFile = function (path) {
+    if (path.slice(-4) === ".pub") return null;
+    var low = path.toLowerCase(), home = this.home.toLowerCase(), list = PATTERNS.key_files || [];
+    for (var i = 0; i < list.length; i++) {
+      if (firstMatch([toPosix(list[i]).toLowerCase()], low, home) !== null) return list[i];
+    }
+    return null;
+  };
   // 0.73.0: a file that git or Python runs by itself later (.git/config, sitecustomize.py, *.pth)
   Ctx.prototype.runsLater = function (path) { return this.match(PATTERNS.self_protect.runs_later, path); };
   var WILD_PROGRAMS = ["rm", "rmdir", "dd", "shred", "mkfs", "chmod", "chown", "mv", "cp", "curl", "wget", "nc", "ncat", "bash", "sh",
@@ -2318,7 +2327,27 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (pip && has(a, "install") && (a.some(pinsVerfy) || a.some(function (x, i) { return x.toLowerCase() === "verfy" && i + 1 < a.length && /^(?:==|<|<=|~=|!=|===|@)/.test(a[i + 1]); }))) return F("VFY-SELF-004", "deny", "Installs a chosen version or build of Verfy, which may not have today's rules. A person has to run it.");
     if (pip && has(a, "install") && a.some(function (x) { return x.toLowerCase() === "verfy"; }) && a.some(function (x) { return has(VERFY_REINSTALL, x.split("=")[0]); }))
       return F("VFY-SELF-004", "deny", "Reinstalls Verfy from a chosen place or with chosen options. A person has to run it.");
+    // 0.78.0 (precheck._local_verfy): a build of Verfy from a file, a folder or an address
+    if (pip && has(a, "install") && a.some(localVerfy))
+      return F("VFY-SELF-004", "deny", "Installs Verfy from a file, a folder or an address instead of PyPI, which can be any code. A person has to run it.");
     return null;
+  }
+  function localVerfy(arg) {
+    var low = arg.toLowerCase().replace(/^['"]+|['"]+$/g, "");
+    return /[\\/:]/.test(low) && /(?:^|[\\/@+=])verfy(?:[-_][\w.+-]*)?(?:\.whl|\.tar\.gz|\.zip|\.git)?\/?$/.test(low);
+  }
+  // 0.78.0 (precheck.OWN_PLACE, CODE_WRITES, changes_files)
+  var OWN_PLACE = /(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'"*?]|$)|(?:pipx[\\/]+venvs|uv[\\/]+tools|Programs)[\\/]+verfy(?:[\\/\s'"*?]|$)|\/usr\/local\/lib\/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info/i;
+  var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content/;
+  var CHANGERS = ["truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
+    "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"];
+  function changesFiles(segs, raw) {
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i], n = s.name;
+      if (s.out.length || written(s).length || has(CHANGERS, n) || n === "xargs") return true;
+      if (has(["find", "gfind", "bfs", "fd", "fdfind"], n) && s.args.some(function (x) { return has(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-x", "-X", "--exec"], x); })) return true;
+    }
+    return CODE_WRITES.test(raw);
   }
   // pip options that change which build of Verfy a reinstall puts in place
   var VERFY_REINSTALL = ["--force-reinstall", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--no-index", "--pre"];
@@ -2440,6 +2469,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var ROOTISH = ["/", "/*", "~", "~/", "~/*", "$HOME", "${HOME}", "$HOME/", "$HOME/*", "${HOME}/*", "/.", "~/."];
   function deleteTargets(t, ctx, cwd) {
     if (has(ROOTISH, t)) return [F("VFY-SH-001", "deny", "Recursive delete of `" + t + "` would wipe far more than intended.")];
+    if (/^(?:\.\/)?(?:[^\s]*\/)?\.git\/?$/.test(t)) return [F("VFY-SH-053", "deny", "Deletes `" + t + "`, the history of the repository: what was not pushed is lost for good. Run it yourself if you meant it.")];
     if (t.indexOf("$") >= 0 || t.indexOf("`") >= 0) return [F("VFY-SH-002", "ask", "Recursive delete of `" + t + "`, a path built from a variable.")];
     if (cwd === null && t.charAt(0) !== "/" && t.charAt(0) !== "~") return [F("VFY-SH-002", "ask", "Recursive delete of `" + t + "` after changing to an unknown folder.")];
     var stripped = has(["*", ".*", "./*"], t) ? "." : t.replace(/(?:\/\*|\/\.\*|\/)+$/, "");
@@ -2452,6 +2482,50 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return [];
   }
 
+  // 0.78.0 (precheck._beyond_asking): what is plainly destructive is refused, not asked about
+  var PROTECTED_BRANCHES = ["main", "master", "trunk", "production", "prod"];
+  var PROD_NAME = /(?:^|[^A-Za-z0-9])(?:prod|production)(?:[^A-Za-z0-9]|$)/i;
+  var CLOUD_CLIS = ["aws", "gcloud", "az", "doctl", "oci", "gsutil"];
+  var INFRA_DELETE = { kubectl: ["delete"], helm: ["uninstall", "delete"], terraform: ["destroy"], tofu: ["destroy"], pulumi: ["destroy"],
+    fly: ["destroy"], flyctl: ["destroy"], heroku: ["destroy", "apps:destroy"], serverless: ["remove"], sls: ["remove"] };
+  var DATABASES = ["psql", "mysql", "mariadb", "sqlite3", "mongosh", "mongo", "redis-cli", "cqlsh", "clickhouse-client", "sqlcmd"];
+  function gitProtected(args) {
+    var a = gitCommand(args);
+    if (a[0] !== "push") return null;
+    var rest = a.slice(1), ops = operands(rest);
+    var lease = rest.some(function (x) { return x.indexOf("--force-with-lease") === 0 || x.indexOf("--force-if-includes") === 0; });
+    var force = rest.some(function (x) { return x === "--force" || x === "-f" || (x.charAt(0) === "-" && x.indexOf("--") !== 0 && x.slice(1).indexOf("f") >= 0); }) ||
+      ops.slice(1).some(function (x) { return x.charAt(0) === "+"; });
+    var del = has(rest, "--delete") || has(rest, "-d") || ops.slice(1).some(function (x) { return x.charAt(0) === ":"; });
+    for (var i = 1; i < ops.length; i++) {
+      var parts = ops[i].replace(/^\++/, "").split(":"), branch = parts[parts.length - 1].replace(/^refs\/heads\//, "");
+      if (has(PROTECTED_BRANCHES, branch)) {
+        if (del) return "Deletes the branch `" + branch + "` on the remote.";
+        if (force && !lease) return "Force-pushes over `" + branch + "` on the remote, which rewrites the history everyone works from.";
+      }
+    }
+    return null;
+  }
+  function destroys(s, raw) {
+    var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args.map(function (x) { return x.toLowerCase(); });
+    if (has(CLOUD_CLIS, n)) return a.some(function (x) { return /(?:^|-)(?:delete|remove|rm|rb|terminate|destroy|purge|deregister)(?:$|-)/.test(x); });
+    if (Object.prototype.hasOwnProperty.call(INFRA_DELETE, n)) return a.some(function (x) { return has(INFRA_DELETE[n], x); });
+    if (has(DATABASES, n)) return /\b(?:drop\s+(?:database|schema|table)|truncate\s+table|flushall|flushdb|dropdatabase\(|delete\s+from)\b/i.test(raw);
+    return false;
+  }
+  function beyondAsking(segs, raw) {
+    var out = [];
+    segs.forEach(function (s) {
+      var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, why;
+      if (n === "git" && (why = gitProtected(a))) out.push(F("VFY-SH-050", "deny", why + " Run it yourself if you meant it."));
+      if (destroys(s, raw) && PROD_NAME.test(has(DATABASES, n) ? raw : a.join(" "))) out.push(F("VFY-SH-051", "deny", "`" + n + "` deletes something named production. Run it yourself if you meant it."));
+      if ((n === "terraform" || n === "tofu") && (has(a, "destroy") || has(a, "-destroy")) && (has(a, "-auto-approve") || has(a, "--auto-approve")))
+        out.push(F("VFY-SH-052", "deny", "`" + n + " destroy -auto-approve` destroys infrastructure without the confirmation " + n + " asks for. Run it yourself if you meant it."));
+      if (n === "pulumi" && has(a, "destroy") && (has(a, "--yes") || has(a, "-y") || has(a, "--skip-preview")))
+        out.push(F("VFY-SH-052", "deny", "`pulumi destroy --yes` destroys infrastructure without the confirmation pulumi asks for. Run it yourself if you meant it."));
+    });
+    return out;
+  }
   function shortFlag(x, ch) { return x.charAt(0) === "-" && x.indexOf("--") !== 0 && x.slice(1).indexOf(ch) >= 0; }
   function gitCommand(args) {
     var a = args.slice();
@@ -2563,6 +2637,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var sensitiveReads = [], envDumped = false, nested = [];
     var sev = /\[(?:System\.)?Environment\]::SetEnvironmentVariable\(\s*['"]([\w]+)['"][^)\n]*?['"]?\b(User|Machine)\b/ig, sm;
     while ((sm = sev.exec(raw)) !== null) out.push(lastingVariable(sm[1].toUpperCase(), "SetEnvironmentVariable"));
+    // 0.78.0 (precheck.check_shell): names where Verfy's code is installed, or finds it, and changes files
+    var place = OWN_PLACE.exec(raw) || OWN_INSTALL.exec(raw);
+    if (place && changesFiles(segs, raw)) out.push(F("VFY-SELF-013", "deny", "Names where Verfy's code is installed (`" + place[0].trim().slice(0, 60) + "`) and changes files in the same command. Make this change yourself if you meant it."));
+    if (/disableAllHooks/.test(raw)) out.push(F("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself if you meant it."));
     segs.forEach(function (s) {
       var n = s.name, a = s.args, ops, p, abs, hit;
       if (again && !reading && /^[\w./~-]*[?*][\w./?*~-]*$/.test(n) && /[A-Za-z]/.test(n)) {
@@ -2669,6 +2747,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     }
     sensitiveReads.filter(function (x, i) { return sensitiveReads.indexOf(x) === i; }).forEach(function (p) {
       if (network) out.push(F("VFY-SH-008", "deny", "Reads the sensitive file " + p + " in a command that also uses the network."));
+      else if (ctx.keyFile(ctx.path(homeVars(p), cwd))) out.push(F("VFY-SH-049", "deny", "Reads " + p + ", a private key or a file of credentials: an agent has no reason to read it. Run it yourself if you meant it."));
       else out.push(F("VFY-SH-007", "ask", "Reads the sensitive file " + p + "."));
     });
     // 0.77.0: `ls ~/.ssh` shows names, not what is in the files
@@ -2713,6 +2792,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       out = out.concat(more[0]);
       network = network || more[1];
     }
+    beyondAsking(segs, raw).forEach(function (f) { if (!out.some(function (g) { return JSON.stringify(g) === JSON.stringify(f); })) out.push(f); });
     return [out, network];
   }
 
@@ -3309,7 +3389,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           }
           if (reading) {
             h = ctx.sensitive(abs);
-            if (h) { out.push(F("VFY-FS-003", "ask", "Reads the sensitive file " + p + " (`" + h + "`).")); touchy = true; }
+            if (h && ctx.keyFile(abs)) { out.push(F("VFY-FS-006", "deny", "Reads " + p + ", a private key or a file of credentials (`" + h + "`): an agent has no reason to read it. Open it yourself if you meant it.")); touchy = true; }
+            else if (h) { out.push(F("VFY-FS-003", "ask", "Reads the sensitive file " + p + " (`" + h + "`).")); touchy = true; }
             return;
           }
           var mine = ctx.guardsVerfy(abs);

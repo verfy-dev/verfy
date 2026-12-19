@@ -12,6 +12,7 @@ only, never from environment variables, so a test with another home folder canno
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -72,12 +73,18 @@ def system_hooked(agent: str, platform: str | None = None) -> Path | None:
 
 
 def system_current(agent: str) -> bool:
-    """True when the machine-wide file for this agent already holds every hook this Verfy adds."""
-    item = next((i for i in system_plan(sys.platform, shutil.which("verfy")) if i["agent"].key == agent), None)
+    """True when the machine-wide file for this agent already holds every hook this Verfy adds, and runs the
+    administrator's copy of this version (0.78.0)."""
+    from . import syscopy
+    copy = syscopy.plan(sys.platform)
+    if copy["state"] != "on":
+        return False
+    item = next((i for i in system_plan(sys.platform, shutil.which("verfy"), copy=copy) if i["agent"].key == agent), None)
     return item is not None and item["state"] == "on"
 
 
-def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str, watch_servers: bool = False, contain_servers: bool = False) -> list[dict]:
+def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str, watch_servers: bool = False, contain_servers: bool = False,
+         launch: str | None = None) -> list[dict]:
     """What setup would change, one entry per file: {"agent", "kind": "hook"|"mcp", "path", "state", "text", ...}."""
     out = []
     pending: dict[Path, str] = {}  # Gemini keeps its hook and its MCP servers in one file: the second change builds on the first
@@ -102,9 +109,10 @@ def plan(agents: list[Agent], home: Path, cwd: Path, project: bool, exe: str, wa
                 if not isinstance(current, dict):
                     raise ValueError("not a JSON object")
                 updated, changed = add(current)
-                if not project:  # 0.77.0: the person's own files name Verfy by its full path; a project's stay portable
-                    updated = pinned(updated, launcher(exe))
-                    changed = changed or updated != current
+                # 0.77.0: the person's own files name Verfy by its full path; a project's stay portable (`verfy` from
+                # PATH). 0.78.0: both end Claude Code's PreToolUse hook in `|| exit 2`
+                updated = pinned(updated, "verfy" if project else (launch or quoted(exe) or "verfy"))
+                changed = changed or updated != current
                 item.update(state="add" if changed else "on", text=json.dumps(updated, indent=2, ensure_ascii=False) + "\n")
                 if changed:
                     pending[path] = item["text"]
@@ -324,9 +332,10 @@ def system_command(exe: str | None) -> str:
     return exe if exe and " " not in exe else "verfy"
 
 
-def claude_system_settings(verfy: str) -> dict:
+def claude_system_settings(verfy: str, platform: str | None = None) -> dict:
     return {"hooks": {
-        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{verfy} hook pre-tool-use", "timeout": 10}]}],
+        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{verfy} hook pre-tool-use{hooks.fail_closed(platform)}",
+                                                    "timeout": 10, **hooks.ON_FAILURE}]}],
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{verfy} hook prompt", "timeout": 10}]}],
     }}
 
@@ -339,9 +348,10 @@ def system_path(agent: str, platform: str, root: Path | None = None) -> Path:
     return root.joinpath(*pure.parts[1:]) if root else Path(pure)
 
 
-def system_plan(platform: str, exe: str | None, root: Path | None = None) -> list[dict]:
-    """The machine-wide hook files for Claude Code and Cursor. `root` moves them under a test folder."""
-    verfy = system_command(exe)
+def system_plan(platform: str, exe: str | None, root: Path | None = None, copy: dict | None = None) -> list[dict]:
+    """The machine-wide hook files for Claude Code and Cursor. `root` moves them under a test folder. With `copy`
+    (syscopy.plan, 0.78.0) the hooks run the administrator's copy of Verfy's code; without it, `exe`."""
+    verfy = copy["launcher"] if copy and copy.get("launcher") else system_command(exe)
     out = []
 
     def place(agent: str) -> Path:
@@ -349,9 +359,9 @@ def system_plan(platform: str, exe: str | None, root: Path | None = None) -> lis
 
     path = place("claude-code")
     item = {"agent": BY_KEY["claude-code"], "kind": "system", "path": path}
-    want = json.dumps(claude_system_settings(verfy), indent=2) + "\n"
+    want = json.dumps(claude_system_settings(verfy, platform), indent=2) + "\n"
     try:
-        same = path.exists() and json.loads(path.read_text("utf-8-sig")) == claude_system_settings(verfy)
+        same = path.exists() and json.loads(path.read_text("utf-8-sig")) == claude_system_settings(verfy, platform)
         item.update(state="on" if same else "add", text=want)
     except (OSError, ValueError) as e:
         item.update(state="error", error=f"cannot read it: {e}")
@@ -373,32 +383,99 @@ def system_plan(platform: str, exe: str | None, root: Path | None = None) -> lis
 
 def is_verfy_hook(command: object) -> bool:
     """True for a hook command that runs Verfy: `verfy hook ...`, also with a full path or `.exe`."""
-    return isinstance(command, str) and re.search(r"""(?:^|[\\/\s"'])verfy(?:\.[eE][xX][eE])?["']?\s+hook(?:\s|$)""", command) is not None
+    return isinstance(command, str) and (re.search(r"""(?:^|[\\/\s"'])verfy(?:\.[eE][xX][eE])?["']?\s+hook(?:\s|$)""", command) is not None
+                                         or hooks.is_verfy_command(command))
 
 
-def launcher(exe: str | None) -> str:
-    """0.77.0: how a hook in the person's own settings starts Verfy: by the full path `verfy setup` found, so another
-    `verfy` earlier on PATH cannot stand in for it (an outside benchmark of 0.76.0 asked for this). Quoted when it has
-    a space or a backslash (Claude Code runs a hook through a shell: Git Bash on Windows). `verfy` from PATH when the
-    path is not known."""
-    if not exe or not (exe.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", exe)) or re.search(r"""["$`\n%!]""", exe):
-        return "verfy"
-    # in double quotes bash keeps a backslash that is not before $ ` " \ or a new line, and cmd.exe keeps them all
-    return f'"{exe}"' if re.search(r"""[\s\\'&()^;|<>]""", exe) else exe
+def _short(path: str) -> str | None:
+    """Windows' 8.3 name for ``path`` (C:\\PROGRA~1\\...), for the part of it that exists; None elsewhere or when the
+    volume keeps no short names."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        head, tail = path, []
+        while head and not os.path.exists(head):
+            head, last = os.path.split(head)
+            if not last:
+                return None
+            tail.insert(0, last)
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetShortPathNameW(head, buf, len(buf))
+        return os.path.join(buf.value, *tail) if 0 < n < len(buf) else None
+    except (OSError, AttributeError, ValueError):
+        return None
 
 
-def pinned(config: object, prefix: str) -> object:
-    """``config`` with each of Verfy's hook commands starting Verfy as ``prefix`` (see launcher)."""
+def quoted(path: str | None) -> str | None:
+    """``path`` written so the shell an agent runs its hook in takes it, or None when it cannot be written safely.
+    0.78.0: a Windows path is written with forward slashes and without quotes (8.3 names where it has a space), which
+    Git Bash, PowerShell and cmd.exe all run as it is; a quoted path is a string, not a command, to PowerShell, and
+    Claude Code runs its hooks in PowerShell when Git Bash is not installed."""
+    if not path or not (path.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", path)) or re.search(r"""["$`\n%!]""", path):
+        return None
+    if re.match(r"^[A-Za-z]:[\\/]", path):
+        p = path.replace("\\", "/")
+        if re.search(r"""[\s'&()^;|<>,]""", p):
+            short = _short(path)
+            p = short.replace("\\", "/") if short else ""
+            if not p or re.search(r"""[\s'&()^;|<>,]""", p):
+                return None
+        return p
+    # in double quotes sh keeps a backslash that is not before $ ` " \ or a new line
+    return f'"{path}"' if re.search(r"""[\s\\'&()^;|<>]""", path) else path
+
+
+def python_launcher(python: str | None, folder: str | None) -> str | None:
+    """0.78.0: Verfy started by ``python -I -S`` with the folder that holds the ``verfy`` package put first: Python
+    then reads no PYTHONPATH or other PYTHON* variable, no user site folder, no ``.pth`` file and not the current
+    folder, so nothing in the environment or the project can load another ``verfy`` in its place (an outside test of
+    0.77.0 did that with PYTHONPATH). Verfy needs no other package."""
+    py, where = quoted(python), folder
+    if where and re.match(r"^[A-Za-z]:[\\/]", where):
+        where = quoted(where)  # forward slashes; an 8.3 name for a space
+    if not py or not where or re.search(r"""["'$`%!\n]""", where) or where.endswith("\\"):
+        return None
+    return f'{py} -I -S -c "import sys;sys.path.insert(0,r\'{where}\');from verfy.entry import main;sys.exit(main())"'
+
+
+def launcher(exe: str | None = None) -> str:
+    """How a hook in the person's own settings starts Verfy. 0.77.0: by its full path, so another `verfy` earlier on
+    PATH cannot stand in for it. 0.78.0: the standalone build by its own path (it reads no PYTHONPATH), Verfy installed
+    with pip, pipx or uv through ``python -I -S`` (python_launcher); `exe` (the `verfy` found on PATH) or `verfy` when
+    neither can be written."""
+    if getattr(sys, "frozen", False):
+        own = quoted(sys.executable)
+        if own:
+            return own
+    else:
+        import os
+        folder = os.path.dirname(os.path.dirname(os.path.abspath(hooks.__file__)))
+        py = python_launcher(sys.executable, folder)
+        if py:
+            return py
+    return quoted(exe) or "verfy"
+
+
+def pinned(config: object, prefix: str, platform: str | None = None) -> object:
+    """``config`` with each of Verfy's hook commands starting Verfy as ``prefix`` (see launcher). 0.78.0: a hook that
+    cannot run refuses the call: Claude Code's PreToolUse entry gets ``"onFailure": "block"``, and on Linux and macOS
+    its command ends in ``|| exit 2`` (hook.fail_closed)."""
     if isinstance(config, dict):
         out = {}
+        gate = False
         for k, v in config.items():
             if k in ("command", "bash", "powershell") and isinstance(v, str) and hooks.is_verfy_command(v):
-                out[k] = prefix + hooks.bare_command(v)[len("verfy"):]
+                bare = hooks.bare_command(v)
+                gate = gate or (bare == hooks.PRE_TOOL_COMMAND and k == "command")
+                out[k] = prefix + bare[len("verfy"):] + (hooks.fail_closed(platform) if bare == hooks.PRE_TOOL_COMMAND and k == "command" else "")
             else:
-                out[k] = pinned(v, prefix)
+                out[k] = pinned(v, prefix, platform)
+        if gate and out.get("type") == "command":
+            out.update(hooks.ON_FAILURE)
         return out
     if isinstance(config, list):
-        return [pinned(x, prefix) for x in config]
+        return [pinned(x, prefix, platform) for x in config]
     return config
 
 
@@ -455,8 +532,19 @@ def user_hook_cleanup(home: Path) -> list[dict]:
     return out
 
 
-def apply_system(items: list[dict], cleanup: list[dict]) -> list[dict]:
-    """Write the machine-wide files; only when every one is in place, take Verfy's hooks out of the user's files."""
+def apply_system(items: list[dict], cleanup: list[dict], copy: dict | None = None) -> list[dict]:
+    """Make the administrator's copy of Verfy's code (0.78.0), then write the machine-wide files; only when every one
+    is in place, take Verfy's hooks out of the user's files."""
+    if copy is not None and copy.get("state") == "add":
+        from . import syscopy
+        try:
+            syscopy.install(copy)
+        except OSError as e:
+            copy.update(state="error", error=ADMIN_NOTE if isinstance(e, PermissionError) else f"cannot make the copy: {e}")
+            for item in items:
+                item.update(state="error", error="not written, because the administrator's copy of Verfy's code could not be made")
+            return [*items, *[{**c, "state": "skipped", "error": "kept, because the machine-wide files were not written"}
+                              for c in cleanup if c["state"] == "add"]]
     for item in items:
         if item["state"] != "add":
             continue

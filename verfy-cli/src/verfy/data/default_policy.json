@@ -4,7 +4,7 @@
  "workspace": null,
  "home": null,
  "on_ask": "deny",
- "fail_mode": "ask",
+ "fail_mode": "deny",
  "hide_unsafe_tools": true,
  "disabled_rules": [],
  "tools": {

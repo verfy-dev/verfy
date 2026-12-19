@@ -20,7 +20,7 @@
    "decision": {
     "verdict": "allow",
     "rules": [],
-    "policy_sha256": "sha256:1a09197c2908c7df40069820871318417aede8f79c8a556f84140c0e1c0131df"
+    "policy_sha256": "sha256:a50f9a0abcce534f23843e8e81fc8a9febbe41e5b85f75194ce6cd808ac3cfe8"
    },
    "outcome": {
     "status": "ok",
@@ -28,13 +28,13 @@
    },
    "tool_sha256": null,
    "kid": "atl_65b60673d6ed884b",
-   "sig": "YF7_yygdn_AdxFNO_yhpkPuW96IHr1WsHGvPs6McO9Xv3FLuErES9hxx6TThXWTJQQBPhX4dvmjUfeASei8pCg"
+   "sig": "7x9n5SWUNbyUaCXZh-j9ED-zgGpYr_H96-xDBplSrafmYwMZ_88ZDadxmTiOLgVl5oe7OLQyKOUXTmwf1rAPBg"
   },
   {
    "v": "verfy.receipt/1",
    "id": "rcpt_vector0001",
    "seq": 1,
-   "prev": "sha256:fcd29da8144a24e92064524ef884b4e7a99ac59c10100579fa7b768c253df130",
+   "prev": "sha256:e8f4cfad3c0e23082344a4b86cb3360ca5f5199db4c858a1c6885def9970bd64",
    "issued_at": "2026-10-11T09:00:01.000Z",
    "agent": "vector-agent",
    "session": "ses_vectors",
@@ -50,7 +50,7 @@
      "VFY-SH-001",
      "VFY-SH-030"
     ],
-    "policy_sha256": "sha256:1a09197c2908c7df40069820871318417aede8f79c8a556f84140c0e1c0131df"
+    "policy_sha256": "sha256:a50f9a0abcce534f23843e8e81fc8a9febbe41e5b85f75194ce6cd808ac3cfe8"
    },
    "outcome": {
     "status": "blocked",
@@ -58,13 +58,13 @@
    },
    "tool_sha256": null,
    "kid": "atl_65b60673d6ed884b",
-   "sig": "RdfiTi0YBT1Vm7JlwL9u7r9h1nej_Z2g6FVrAs6r-owOcsi9eFR6c7amx3wDCpp9qv29AxC2HnbVAev9PI6OCA"
+   "sig": "_7HdTA_mpKttN3jJP2S-FxvTGkliSaEQfLYcBSC2QMogeagcuEfQIFhLwaj08qUuCYGzCvtuP-qsOOUWnjIWCA"
   },
   {
    "v": "verfy.receipt/1",
    "id": "rcpt_vector0002",
    "seq": 2,
-   "prev": "sha256:b2442dfb165bc0c9c219d569d21d13ac2c33a89e1ba4d936382b8fdf2a671faf",
+   "prev": "sha256:e422ff1230509a908b06e7fde3be5d97d6f709da8af4852a07d3c9cdc417ecb0",
    "issued_at": "2026-10-11T09:00:02.000Z",
    "agent": "vector-agent",
    "session": "ses_vectors",
@@ -77,7 +77,7 @@
    "decision": {
     "verdict": "allow",
     "rules": [],
-    "policy_sha256": "sha256:1a09197c2908c7df40069820871318417aede8f79c8a556f84140c0e1c0131df"
+    "policy_sha256": "sha256:a50f9a0abcce534f23843e8e81fc8a9febbe41e5b85f75194ce6cd808ac3cfe8"
    },
    "outcome": {
     "status": "asked",
@@ -85,13 +85,13 @@
    },
    "tool_sha256": null,
    "kid": "atl_65b60673d6ed884b",
-   "sig": "Fqof18yjpSbspM-DpBOCA6PsblM9LPVCq3Q3bGvrKAa3P2tFHNex2WyDmsyjZZYUegh2FnIDTUk-7_8aU6npBA"
+   "sig": "WGzelz0gZiqA6zICOX7Neyks99ECyq8L0LLNu1HvnnHIaAK7UWhWSfReS95Zo_5ySpLhGPBQUdsngE8rhfBHAg"
   },
   {
    "v": "verfy.receipt/1",
    "id": "rcpt_vector0003",
    "seq": 3,
-   "prev": "sha256:a1b5d1a3ad0f532a6e32ef1ee4bcaeebb9495205d0504c8777752441be2a0283",
+   "prev": "sha256:3dde7a73cdd0257b49b0b86abfc6aed2cfae5a7f774e631c16a279d7dc516ff1",
    "issued_at": "2026-10-11T09:00:03.000Z",
    "agent": "vector-agent",
    "session": "ses_vectors",
@@ -102,11 +102,11 @@
     "args_sha256": "sha256:4db709782af5b0b8a18bc4d7ee0a42c4f4e0c98a156928cbeb57492625ada4a8"
    },
    "decision": {
-    "verdict": "ask",
+    "verdict": "deny",
     "rules": [
-     "VFY-FS-003"
+     "VFY-FS-006"
     ],
-    "policy_sha256": "sha256:1a09197c2908c7df40069820871318417aede8f79c8a556f84140c0e1c0131df"
+    "policy_sha256": "sha256:a50f9a0abcce534f23843e8e81fc8a9febbe41e5b85f75194ce6cd808ac3cfe8"
    },
    "outcome": {
     "status": "asked",
@@ -114,13 +114,13 @@
    },
    "tool_sha256": null,
    "kid": "atl_65b60673d6ed884b",
-   "sig": "eqFihfIlnlS5uVq0je6aXqT8wJ-SSkzx-83qN6eAM4Pu-TT4PaK_R0WTTS8_LFz6q7ikHdrDa5sfOJBUCYW9DA"
+   "sig": "uJXlgfMwEVZ1YBosiF7xORrCWwDPessCpdJjPPBWJxSpAxPdNQ5RxsRFXbBNwtEbZ1CcT85xmNhD-N-nHQrzBQ"
   }
  ],
  "hashes": [
-  "sha256:fcd29da8144a24e92064524ef884b4e7a99ac59c10100579fa7b768c253df130",
-  "sha256:b2442dfb165bc0c9c219d569d21d13ac2c33a89e1ba4d936382b8fdf2a671faf",
-  "sha256:a1b5d1a3ad0f532a6e32ef1ee4bcaeebb9495205d0504c8777752441be2a0283",
-  "sha256:1c5ba39276b4a743d3c10446868cd5126ff0bad088534261b65688974479e1a9"
+  "sha256:e8f4cfad3c0e23082344a4b86cb3360ca5f5199db4c858a1c6885def9970bd64",
+  "sha256:e422ff1230509a908b06e7fde3be5d97d6f709da8af4852a07d3c9cdc417ecb0",
+  "sha256:3dde7a73cdd0257b49b0b86abfc6aed2cfae5a7f774e631c16a279d7dc516ff1",
+  "sha256:39b1a747beb5c5344a31d30f1ff03dbf70d3d2bcad419402e723f7a97d1c9bbd"
  ]
 }

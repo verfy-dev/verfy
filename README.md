@@ -55,6 +55,7 @@ verfy init                       # signing key + starter policy in ~/.verfy, the
 verfy scan --discover            # check the MCP servers your agents can reach
 verfy lock check --update        # lock the tools in .mcp.json into ./verfy.lock (commit it)
 verfy hook install --write       # guard every Claude Code tool call (or install the plugin, below)
+sudo verfy setup --system --write  # strongest: machine-wide hooks running a copy of Verfy only an administrator can change
 verfy lock files --update        # lock CLAUDE.md, AGENTS.md, rules, skills and hook settings too
 verfy check "rm -rf ~"           # exit 2: deny (VFY-SH-001)
 verfy migrate                    # another guard's hooks here (dcg, CC Safety Net, Pipelock...); --from NAME --write moves to Verfy
@@ -103,7 +104,7 @@ docs/                limitations, research write-ups, assets
 ```bash
 cd verfy-cli && python -m unittest discover -s tests     # Python tests, incl. cross-engine checks (needs Node)
 node verfy-cli/tests/test_engine.mjs                     # the JavaScript engine against the shared fixtures
-python scripts/guard_benchmark.py                        # the open benchmark: 111 attacks, 70 everyday commands, any hook
+python scripts/guard_benchmark.py                        # the open benchmark: 127 attacks, 78 everyday commands, any hook
 ```
 
 `scripts/guard_benchmark.py` sends each case to a hook command exactly as Claude Code does, in a fake home, and scores

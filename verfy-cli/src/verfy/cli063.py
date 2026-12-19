@@ -646,7 +646,8 @@ def cmd_migrate(args) -> int:
     args.undo = args.system = args.sandbox_terminal = False
     args.agent, args.project, args.hooks_only = None, False, True
     agents = agentlib.found(home)
-    plan = agentlib.plan(agents, home, cwd, False, __import__("shutil").which("verfy") or "verfy")
+    which = __import__("shutil").which("verfy")
+    plan = agentlib.plan(agents, home, cwd, False, which or "verfy", launch=agentlib.launcher(which))
     print("The other guard's own rules were not read or moved. Add what it blocked and Verfy does not with `verfy policy`, "
           "and check a command with `verfy check`.")
     return _setup_finish(args, [i for i in plan if i["kind"] == "hook"])

@@ -483,7 +483,8 @@ def devin_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | Non
 
 def devin_hook_installed(home: Path | None = None) -> bool:
     try:
-        return re.search(r"verfy(?:\.[eE][xX][eE])?[\"']?\s+hook devin", devin_config_path(False, home=home).read_text("utf-8-sig")) is not None
+        text = devin_config_path(False, home=home).read_text("utf-8-sig")
+        return re.search(r"(?:verfy(?:\.[eE][xX][eE])?|verfy\.entry import main;sys\.exit\(main\(\)\))[\\\"']*\s+hook devin", text) is not None
     except OSError:
         return False
 
@@ -882,11 +883,15 @@ def run_hook(event: str, *, stdin: IO[str] | None = None, stdout: IO[str] | None
                 record = functools.partial(record, agent="copilot")
         out = run_pre_tool_use(payload, get_policy=get_policy, record=record, home=home, to_action=to_action, agent=agent)
     except Exception as e:  # noqa: BLE001 - every failure must become ask/deny, never allow
-        mode = "ask"
+        # 0.78.0: deny unless the policy says ask; input that is empty or not JSON is never a call an agent sent, and
+        # is refused whatever the policy says (an outside test of 0.77.0)
+        mode = "deny"
         try:
-            mode = fail_mode() if fail_mode else "ask"
+            mode = fail_mode() if fail_mode else "deny"
         except Exception:  # noqa: BLE001
-            mode = "ask"
+            mode = "deny"
+        if payload is None:
+            mode = "deny"
         out = fail_safe(f"{type(e).__name__}: {str(e)[:200]}", mode)
     body, err, code = answer(out, payload)
     if body is not None:
@@ -912,7 +917,20 @@ AGENTS: dict[str, tuple[Callable[[Any], dict], Callable[[dict], Any], Callable[[
 
 # ---------------------------------------------------------------- install
 
-_VERFY_HOOK = re.compile(r"""^.*?(?:^|[\\/\s"'])verfy(?:\.[eE][xX][eE])?["']?\s+(hook(?:\s.*)?)$""", re.S)
+_VERFY_HOOK = re.compile(r"""^.*?(?:(?:^|[\\/\s"'])verfy(?:\.[eE][xX][eE])?["']?|from verfy\.entry import main;sys\.exit\(main\(\)\)["'])"""
+                         r"""\s+(hook(?:\s+[\w-]+)?)\s*$""", re.S)
+# 0.78.0: a hook that cannot run refuses the call. Claude Code blocks on exit code 2 and lets the call through on any
+# other failure unless the hook says "onFailure": "block" (Claude Code 2.1.295 and later), which Verfy's PreToolUse
+# entry now does; on Linux and macOS, where the command runs in sh, it also ends in `|| exit 2` for older versions.
+# Not on Windows: there the command runs in Git Bash or, without it, in PowerShell, where Windows PowerShell 5.1
+# cannot read `||` (https://code.claude.com/docs/en/hooks).
+FAIL_CLOSED = " || exit 2"
+ON_FAILURE = {"onFailure": "block"}
+
+
+def fail_closed(platform: str | None = None) -> str:
+    return "" if (platform or sys.platform).startswith("win") else FAIL_CLOSED
+_FAIL_CLOSED_RX = re.compile(r"\s*\|\|\s*(?:exit\s+2|\{[^}]*exit\s+2;?\s*\})\s*$")
 
 
 def bare_command(command: Any) -> Any:
@@ -920,12 +938,12 @@ def bare_command(command: Any) -> Any:
     (0.77.0: ``verfy setup`` writes the full path); anything else as it is."""
     if not isinstance(command, str):
         return command
-    m = _VERFY_HOOK.match(command.strip())
+    m = _VERFY_HOOK.match(_FAIL_CLOSED_RX.sub("", command.strip()))
     return "verfy " + m.group(1) if m else command
 
 
 def is_verfy_command(command: Any) -> bool:
-    return isinstance(command, str) and bare_command(command) != command or (isinstance(command, str) and command.strip().startswith("verfy hook"))
+    return isinstance(command, str) and (bare_command(command) != command or re.match(r"^verfy\s+hook(?:\s|$)", command.strip()) is not None)
 
 
 def settings_path(project: bool, cwd: Path | None = None) -> Path:
@@ -1081,16 +1099,20 @@ UNATTENDED = (("GITHUB_ACTIONS", "GitHub Actions"), ("GITLAB_CI", "GitLab CI"), 
 
 def unattended(policy: dict, env: Any = None) -> str | None:
     """0.77.0: why no person is there to answer a question, or None. An outside benchmark of 0.76.0 noted that an agent
-    run in CI or headless cannot be asked: the question only waits there. With ``"unattended": {"ask": "deny"}`` in the
-    policy a question becomes a refusal on a CI service (CI, GITHUB_ACTIONS, ...) or with VERFY_UNATTENDED=1; with
-    ``"when": "always"`` too, everywhere (the `ci` template). Off by default: a question stays a question."""
+    run in CI or headless cannot be asked: the question only waits there. A question becomes a refusal on a CI service
+    (CI, GITHUB_ACTIONS, ...) or with VERFY_UNATTENDED=1, and with ``"when": "always"`` everywhere (the `ci` template).
+    0.78.0: on by default (an outside test of 0.77.0 asked for it); ``"unattended": {"ask": "ask"}`` in the policy, or
+    VERFY_UNATTENDED=0, keeps a question a question."""
     pol = policy.get("unattended") if isinstance(policy.get("unattended"), dict) else {}
-    if pol.get("ask", "ask") != "deny":
+    if pol.get("ask", "deny") != "deny":
         return None
     if pol.get("when") == "always":
         return "the policy says no one is watching"
     env = os.environ if env is None else env
-    if str(env.get("VERFY_UNATTENDED", "")).lower() in ("1", "true", "yes", "on"):
+    flag = str(env.get("VERFY_UNATTENDED", "")).strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return None
+    if flag in ("1", "true", "yes", "on"):
         return "VERFY_UNATTENDED is set"
     for var, name in UNATTENDED:
         v = str(env.get(var, "")).strip().lower()

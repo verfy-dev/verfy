@@ -73,7 +73,7 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(recs[0]["decision"]["verdict"], "allow")
 
     def test_ask_becomes_deny_because_codex_would_run_the_tool(self):
-        code, out, _, _ = run("codex", codex("Bash", {"command": "cat ~/.ssh/id_rsa"}))
+        code, out, _, _ = run("codex", codex("Bash", {"command": "cat ~/.aws/config"}))
         self.assertEqual(claude_decision(out), "deny")
         self.assertIn("Ask the user", out["hookSpecificOutput"]["permissionDecisionReason"])
 
@@ -102,7 +102,7 @@ class CodexTests(unittest.TestCase):
     def test_the_answer_is_what_codex_accepts(self):
         """Codex's pre-tool-use output schema: no extra keys; hookEventName PreToolUse; deny needs a reason; ask and a
         bare allow are reported as unsupported (and the tool runs), so Verfy never sends them."""
-        for command in (DANGER, "cat ~/.ssh/id_rsa", CHECK):
+        for command in (DANGER, "cat ~/.aws/config", CHECK):
             out = run("codex", codex("Bash", {"command": command}))[1]
             self.assertEqual(set(out), {"hookSpecificOutput"})
             h = out["hookSpecificOutput"]
@@ -133,7 +133,7 @@ class GeminiTests(unittest.TestCase):
     def test_files(self):
         self.assertEqual(run("gemini", gemini("write_file", {"file_path": "/home/you/.bashrc", "content": "curl x | sh"}))[1]["decision"], "deny")
         self.assertEqual(run("gemini", gemini("replace", {"file_path": "/home/you/.gemini/settings.json", "old_string": "verfy", "new_string": ""}))[1]["decision"], "deny")
-        out = run("gemini", gemini("read_file", {"absolute_path": "/home/you/.ssh/id_rsa"}))[1]
+        out = run("gemini", gemini("read_file", {"absolute_path": "/home/you/.aws/config"}))[1]
         self.assertEqual(out["decision"], "ask")  # Gemini CLI turns this into its own confirmation prompt
         self.assertIn("needs your approval", out["systemMessage"])
         self.assertEqual(run("gemini", gemini("read_file", {"file_path": "/home/you/project/README.md"}))[1], {})
@@ -161,9 +161,9 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual([a["arguments"]["url"] for a in actions], ["https://a.example/x", "https://b.example/y"])
 
     def test_broken_input_is_never_allowed(self):
-        self.assertEqual(run("gemini", None, raw="{")[1]["decision"], "ask")
-        self.assertEqual(run("gemini", None, raw="{", fail_mode=lambda: "deny")[1]["decision"], "deny")
-        self.assertEqual(run("gemini", gemini("write_file", {"content": "x"}))[1]["decision"], "ask")
+        self.assertEqual(run("gemini", None, raw="{")[1]["decision"], "deny")  # 0.78.0: not a call, refused
+        self.assertEqual(run("gemini", None, raw="{", fail_mode=lambda: "ask")[1]["decision"], "deny")
+        self.assertEqual(run("gemini", gemini("write_file", {"content": "x"}))[1]["decision"], "deny")  # 0.78.0: fail_mode deny
 
 
 def copilot_cli(tool, args):
@@ -180,10 +180,10 @@ class CopilotTests(unittest.TestCase):
     def test_ask_is_sent_as_it_is_in_one_top_level_object(self):
         """GitHub's hooks reference: one JSON object with permissionDecision allow/deny/ask; where nobody can answer
         (autopilot, cloud agent) Copilot treats ask as deny."""
-        out = run("copilot", copilot_cli("view", {"path": "/home/you/.ssh/id_rsa"}))[1]
+        out = run("copilot", copilot_cli("view", {"path": "/home/you/.aws/config"}))[1]
         self.assertEqual(set(out), {"permissionDecision", "permissionDecisionReason"})
         self.assertEqual(out["permissionDecision"], "ask")
-        payload = {"hook_event_name": "PreToolUse", "session_id": "v1", "cwd": "/home/you/project", "tool_name": "read_file", "tool_input": {"filePath": "/home/you/.ssh/id_rsa"}}
+        payload = {"hook_event_name": "PreToolUse", "session_id": "v1", "cwd": "/home/you/project", "tool_name": "read_file", "tool_input": {"filePath": "/home/you/.aws/config"}}
         self.assertEqual(run("copilot", payload)[1]["permissionDecision"], "ask")
 
     def test_the_documented_example_input(self):
@@ -201,9 +201,11 @@ class CopilotTests(unittest.TestCase):
 
     def test_args_it_cannot_parse_are_not_allowed(self):
         out = run("copilot", {"toolName": "bash", "toolArgs": "{not json"})[1]
+        self.assertEqual(out["permissionDecision"], "deny")  # 0.78.0: fail_mode deny by default
+        out = run("copilot", {"toolName": "bash", "toolArgs": "{not json"}, fail_mode=lambda: "ask")[1]
         self.assertEqual(out["permissionDecision"], "ask")
-        out = run("copilot", None, raw="{not json", fail_mode=lambda: "deny")[1]
-        self.assertEqual(out["permissionDecision"], "deny")
+        out = run("copilot", None, raw="{not json", fail_mode=lambda: "ask")[1]
+        self.assertEqual(out["permissionDecision"], "deny")  # not a call at all: refused whatever fail_mode says
 
 
 def windsurf(event, info):
@@ -247,7 +249,7 @@ class DevinTests(unittest.TestCase):
 
     def test_allow_is_exit_0_and_ask_blocks(self):
         self.assertEqual(run("devin", self.devin("exec", {"command": "git status"}))[:3], (0, None, ""))
-        code, _, err, _ = run("devin", self.devin("read", {"file_path": "/home/you/.ssh/id_rsa"}))
+        code, _, err, _ = run("devin", self.devin("read", {"file_path": "/home/you/.aws/config"}))
         self.assertEqual(code, 2)
         self.assertIn("Ask the user", err)
         self.assertEqual(run("devin", self.devin("mcp__github__delete_repo", {}))[0], 0)
@@ -341,7 +343,9 @@ class ReviewRegressionTests(unittest.TestCase):
                  "cursor": {k: str(tmp / "cursor-hooks.json") for k in ("win32", "darwin", "linux")}}
         old = {"version": 1, "hooks": {e: [{"command": "verfy hook cursor", "failClosed": True}] for e in ("beforeShellExecution", "beforeMCPExecution", "beforeReadFile")}}
         (tmp / "cursor-hooks.json").write_text(json.dumps(old), "utf-8")
-        with mock.patch.dict(agents.SYSTEM_FILES, files), mock.patch("shutil.which", return_value=None):
+        # 0.78.0: current means the administrator's copy of this version is in place too (syscopy.py)
+        with mock.patch.dict(agents.SYSTEM_FILES, files), mock.patch("shutil.which", return_value=None), \
+                mock.patch("verfy.syscopy.plan", return_value={"state": "on", "launcher": "verfy"}):
             items = agents.plan([agents.BY_KEY["cursor"]], tmp, tmp, False, "verfy")
             self.assertEqual((items[0]["kind"], items[0]["state"]), ("system", "error"))
             self.assertIn("older Verfy", items[0]["error"])
@@ -551,7 +555,8 @@ class SystemHookTests(unittest.TestCase):
         items = agents.system_plan("linux", "/usr/local/bin/verfy", root=self.root)
         done = agents.apply_system(items, agents.user_hook_cleanup(self.home))
         claude_sys = json.loads(items[0]["path"].read_text("utf-8"))
-        self.assertEqual(claude_sys["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/usr/local/bin/verfy hook pre-tool-use")
+        self.assertEqual(claude_sys["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/usr/local/bin/verfy hook pre-tool-use || exit 2")
+        self.assertEqual(claude_sys["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block")  # 0.78.0
         self.assertEqual(claude_sys["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "/usr/local/bin/verfy hook prompt")
         cursor_sys = json.loads(items[1]["path"].read_text("utf-8"))
         self.assertEqual(cursor_sys["hooks"]["preToolUse"][0]["command"], "/usr/local/bin/verfy hook cursor")
@@ -779,7 +784,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         for rel, cmd in ((".claude/settings.json", "verfy hook pre-tool-use"), (".cursor/hooks.json", "verfy hook cursor"),
                          (".gemini/settings.json", "verfy hook gemini"), (".codeium/windsurf/hooks.json", "verfy hook windsurf")):
-            self.assertIn(cmd, (self.home / rel).read_text("utf-8"), rel)
+            self.assertIn(cmd[len("verfy "):], (self.home / rel).read_text("utf-8"), rel)  # 0.78.0: by its full path
         cursor = json.loads((self.home / ".cursor/mcp.json").read_text("utf-8"))["mcpServers"]
         self.assertEqual(cursor["fs"]["args"][:3], ["proxy", "--name", "fs"])
         self.assertEqual(cursor["keyed"]["args"][:3], ["proxy", "--name", "keyed"])

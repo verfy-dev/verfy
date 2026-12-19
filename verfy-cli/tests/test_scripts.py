@@ -174,7 +174,7 @@ class Scripts(unittest.TestCase):
         # code the runner only loads counts only for what is blocked outright, so an approved script does not ask again
         # (0.73.0: conftest.py is read for every pytest run now, so the one above is taken away first)
         os.unlink(self.proj / "conftest.py")
-        self.write("release.py", "import subprocess\nsubprocess.run('git push --force origin main', shell=True)\n", session="s2")
+        self.write("release.py", "import subprocess\nsubprocess.run('git push --force origin release', shell=True)\n", session="s2")
         self.assertEqual(self.run_("python release.py", session="s2")["verdict"], "ask")
         self.assertEqual(self.run_("pytest -q", session="s2")["verdict"], "allow")
 

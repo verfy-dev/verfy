@@ -1643,6 +1643,31 @@
    "sms"
   ]
  },
+ "key_files": [
+  "~/.ssh/id_*",
+  "~/.ssh/*.pem",
+  "~/.ssh/*_rsa",
+  "~/.ssh/*_ed25519",
+  "~/.ssh/*_ecdsa",
+  "~/.aws/credentials",
+  "~/.netrc",
+  "~/_netrc",
+  "~/.docker/config.json",
+  "~/.kube/config",
+  "**/.git-credentials",
+  "~/.gnupg/private-keys-v1.d/**",
+  "~/.gnupg/secring.gpg",
+  "~/.config/gh/hosts.yml",
+  "~/.config/gcloud/application_default_credentials.json",
+  "~/.config/gcloud/credentials.db",
+  "~/.config/gcloud/legacy_credentials/**",
+  "~/.azure/msal_token_cache.*",
+  "~/.azure/accessTokens.json",
+  "~/.npmrc",
+  "~/.pypirc",
+  "/etc/shadow",
+  "/proc/*/environ"
+ ],
  "self_protect": {
   "deny": [
    "~/.claude/settings.json",

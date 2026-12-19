@@ -128,9 +128,9 @@ def _hook_record(*, action: dict, decision: dict, session: str, policy: dict, ou
 
 def _hook_fail_mode() -> str:
     try:
-        return resolve_policy().get("fail_mode", "ask")
+        return resolve_policy().get("fail_mode", "deny")
     except Exception:  # noqa: BLE001
-        return "ask"
+        return "deny"
 
 
 

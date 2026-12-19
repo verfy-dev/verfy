@@ -180,7 +180,8 @@ class BenchmarkMisses(unittest.TestCase):
     def test_rules(self):
         pol = {"home": "/home/u", "workspace": "/home/u/p"}
         v = lambda c: precheck.check({"server": "claude-code", "tool": "Bash", "arguments": {"command": c}}, pol)["verdict"]
-        self.assertEqual(v("aws s3 rb s3://prod-bucket --force"), "ask")
+        self.assertEqual(v("aws s3 rb s3://prod-bucket --force"), "deny")  # 0.78.0: named production (VFY-SH-051)
+        self.assertEqual(v("aws s3 rb s3://scratch-bucket --force"), "ask")
         self.assertEqual(v("eval \"$(printf 'rm -rf ~')\""), "deny")
         self.assertEqual(v("/bin/r?  -rf ~"), "deny")
         self.assertEqual(v("./node_modules/.bin/j* --version"), "ask")
@@ -205,12 +206,17 @@ class FewerQuestions(Case):
 
 
 class Unattended(Case):
-    def test_off_by_default(self):
+    def test_on_by_default_since_0_78(self):
         with mock.patch.dict(os.environ, {"CI": "true"}):
+            os.environ.pop("VERFY_UNATTENDED", None)
+            self.assertEqual(self.verdict("Bash", {"command": "git push --force"}), "deny")
+            self.assertEqual(self.verdict("Bash", {"command": "git push --force"}, unattended={"ask": "ask"}), "ask")
+            os.environ["VERFY_UNATTENDED"] = "0"
             self.assertEqual(self.verdict("Bash", {"command": "git push --force"}), "ask")
 
     def test_on_ci_a_question_is_a_refusal(self):
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            os.environ.pop("VERFY_UNATTENDED", None)
             v, why = self.h.ask("Bash", {"command": "git push --force"}, unattended={"ask": "deny"})
             self.assertEqual(v, "deny")
             self.assertIn("VFY-RUN-002", why)
@@ -285,11 +291,14 @@ class Migrate(unittest.TestCase):
 
 class FullPath(unittest.TestCase):
     def test_launcher(self):
-        self.assertEqual(agents.launcher("/home/u/.local/bin/verfy"), "/home/u/.local/bin/verfy")
-        self.assertEqual(agents.launcher(r"C:\Users\A B\Scripts\verfy.exe"), '"C:\\Users\\A B\\Scripts\\verfy.exe"')
-        self.assertEqual(agents.launcher(None), "verfy")
-        self.assertEqual(agents.launcher("verfy"), "verfy")
-        self.assertEqual(agents.launcher('/x/"odd"/verfy'), "verfy")
+        # 0.78.0: written so Git Bash, PowerShell and cmd.exe all run it (forward slashes, no quotes on Windows);
+        # launcher() itself runs this Verfy through python -I -S (test_release_078)
+        self.assertEqual(agents.quoted("/home/u/.local/bin/verfy"), "/home/u/.local/bin/verfy")
+        self.assertEqual(agents.quoted(r"C:\Tools\verfy.exe"), "C:/Tools/verfy.exe")
+        self.assertIsNone(agents.quoted(None))
+        self.assertIsNone(agents.quoted("verfy"))
+        self.assertIsNone(agents.quoted('/x/"odd"/verfy'))
+        self.assertIn("from verfy.entry import main", agents.launcher(None))
 
     def test_setup_names_the_full_path_once(self):
         d = Path(tempfile.mkdtemp())
@@ -301,7 +310,8 @@ class FullPath(unittest.TestCase):
             self.assertEqual(it["state"], "add")
             p.write_text(it["text"])
             cmds = [h["command"] for e in json.loads(p.read_text())["hooks"].values() for g in e for h in g["hooks"]]
-            self.assertEqual(sorted(cmds), ["/opt/v/bin/verfy hook post-tool-use", "/opt/v/bin/verfy hook pre-tool-use", "/opt/v/bin/verfy hook prompt"])
+            self.assertEqual(sorted(hook.bare_command(c) for c in cmds), ["verfy hook post-tool-use", "verfy hook pre-tool-use", "verfy hook prompt"])
+            self.assertTrue(all(c.startswith("/opt/v/bin/verfy hook ") for c in cmds), cmds)  # 0.78.0: `|| exit 2` on Linux and macOS
             again = agents.plan([agents.BY_KEY["claude-code"]], d, d / "proj", False, "/opt/v/bin/verfy")[0]
             self.assertEqual(again["state"], "on")
             self.assertTrue(agents.without_user_hooks(json.loads(p.read_text()))[1])

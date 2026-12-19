@@ -21,7 +21,7 @@ import re
 import shlex
 
 MAX_MATCHES = 64
-PATH_RULES = ("VFY-SELF-", "VFY-SH-011", "VFY-FS-", "VFY-SH-007", "VFY-SH-008", "VFY-SEC-", "VFY-FLOW-")
+PATH_RULES = ("VFY-SELF-", "VFY-SH-011", "VFY-FS-", "VFY-SH-007", "VFY-SH-008", "VFY-SH-049", "VFY-SEC-", "VFY-FLOW-")
 GLOB = set("*?[")
 OPT_VALUE = re.compile(r"^(--?[A-Za-z][\w-]*=|[a-z]{1,8}=)(.+)$")
 LITERAL = re.compile(r"""["']\s*[<>+]*\s*([^"'\s<>|;&(){}$`]{1,512})["']""")
@@ -106,7 +106,7 @@ def find_reaches(command: str, cwd: str) -> list[tuple[str, str, bool]]:
     except Exception:  # noqa: BLE001
         return []
     out = []
-    targets = sorted(set(_guarded_inodes().values()))
+    targets = sorted(set(_guarded_inodes().values()) | set(own_files()))
     for k, s in enumerate(segs):
         if os.path.basename(str(s.get("name") or "")).lower().removesuffix(".exe") not in ("find", "gfind", "bfs", "fd", "fdfind"):
             continue
@@ -169,6 +169,58 @@ def _long(path: str) -> str:
         return buf.value if 0 < n < len(buf) else path
     except (OSError, AttributeError, ValueError):
         return path
+
+
+_OWN_CACHE: list = []
+
+
+def own_dirs() -> list[str]:
+    """0.78.0: the folders Verfy's code is installed in here: the package that runs (not a developer's checkout), its
+    dist-info, the standalone build's folder, and the administrator's copy (syscopy.py)."""
+    import sys
+    import time
+    if _OWN_CACHE and time.monotonic() - _OWN_CACHE[0] < 60:
+        return _OWN_CACHE[1]
+    out: list[str] = []
+    try:
+        from .precheck import _own_code
+        own = _own_code()
+        if own:
+            out.append(own)
+            out += glob.glob(os.path.join(os.path.dirname(own), "verfy-*.dist-info"))
+        if getattr(sys, "frozen", False):
+            out.append(os.path.dirname(os.path.abspath(sys.executable)))
+        from .syscopy import base
+        out.append(str(base(sys.platform)))
+    except Exception:  # noqa: BLE001 - this only adds to what is guarded
+        pass
+    dirs = [d for d in dict.fromkeys(out) if os.path.isdir(d)]
+    _OWN_CACHE[:] = [time.monotonic(), dirs]
+    return dirs
+
+
+def own_files(limit: int = 800) -> list[str]:
+    out = []
+    for d in own_dirs():
+        for root, dirs, files in os.walk(d):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            out += [os.path.join(root, f) for f in files]
+            if len(out) >= limit:
+                return out[:limit]
+    return out
+
+
+def in_own(path: str) -> bool:
+    """``path`` is inside a folder Verfy's code is installed in."""
+    try:
+        rp = os.path.normcase(os.path.realpath(path))
+    except (OSError, ValueError):
+        return False
+    for d in own_dirs():
+        rd = os.path.normcase(os.path.realpath(d))
+        if rp == rd or rp.startswith(rd.rstrip(os.sep) + os.sep):
+            return True
+    return False
 
 
 def _guarded_inodes() -> dict[tuple[int, int], str]:
@@ -287,6 +339,8 @@ def apply(checked: list[tuple[dict, dict]], policy: dict, cwd: str | None) -> li
             continue
         decision = _find_decision(action, decision, cwd or os.getcwd())
         if decision.get("verdict") != "deny":
+            decision = _own_dir_decision(action, decision)
+        if decision.get("verdict") != "deny":
             decision = _inline_decision(action, decision, cwd or os.getcwd())
         if decision.get("verdict") != "deny":
             decision = _archive_decision(action, decision, cwd or os.getcwd())
@@ -318,6 +372,39 @@ def apply(checked: list[tuple[dict, dict]], policy: dict, cwd: str | None) -> li
     return out
 
 
+def _own_dir_decision(action: dict, decision: dict) -> dict:
+    """0.78.0: a command that names the folder Verfy's code is installed in on this computer (wherever that is: a
+    virtual environment, `pip install --target`, the administrator's copy) and changes files (VFY-SELF-013; the rule in
+    precheck knows the usual places by name, this knows the actual one)."""
+    args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
+    cmd = args.get("command")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return decision
+    low = cmd.replace("\\", "/").lower()
+    hit = None
+    for d in own_dirs():
+        for form in {d, os.path.realpath(d)}:
+            f = form.replace("\\", "/").rstrip("/").lower()
+            if len(f) > 3 and f in low:
+                hit = form
+                break
+        if hit:
+            break
+    if not hit:
+        return decision
+    from .precheck import changes_files, parse_shell
+    try:
+        writes = changes_files(parse_shell(cmd), cmd)
+    except Exception:  # noqa: BLE001 - a command that cannot be read is read as one that writes
+        writes = True
+    if not writes:
+        return decision
+    f = {"rule": "VFY-SELF-013", "verdict": "deny", "severity": "critical",
+         "message": f"Names {hit}, where Verfy's code is installed on this computer, and changes files in the same command. "
+                    "Make this change yourself if you meant it."}
+    return {**decision, "verdict": "deny", "findings": [f, *decision.get("findings", [])]}
+
+
 def _find_decision(action: dict, decision: dict, cwd: str) -> dict:
     args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
     cmd = args.get("command")
@@ -342,6 +429,8 @@ def _is_guarded(path: str) -> bool:
     rp = os.path.normcase(os.path.realpath(path))
     home = os.path.normcase(os.path.realpath(str(verfy_home())))
     if rp == home or rp.startswith(home.rstrip(os.sep) + os.sep):
+        return True
+    if in_own(path):
         return True
     return rp in {os.path.normcase(os.path.realpath(g)) for g in _guarded_inodes().values()}
 
@@ -398,7 +487,7 @@ def holds_guarded(path: str) -> bool:
     except (OSError, ValueError):
         return False
     from ._util import verfy_home
-    for g in [str(verfy_home()), *_guarded_inodes().values()]:
+    for g in [str(verfy_home()), *_guarded_inodes().values(), *own_dirs()]:
         rg = os.path.normcase(os.path.realpath(g))
         if rg == rp or rg.startswith(rp.rstrip(os.sep) + os.sep):
             return True

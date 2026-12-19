@@ -43,7 +43,7 @@ class Polling(unittest.TestCase):
         self.assertIn("stopped", w.summary()[0])
 
     def test_ask_is_let_through_when_on_ask_allow(self):
-        table = {100: (1, "bash"), 101: (100, "git push --force origin main")}
+        table = {100: (1, "bash"), 101: (100, "git push --force origin release")}
         killed = []
         w = procwatch.Watcher(POL, on_ask="allow", table=lambda: table, command_line=lambda pid, info: info, kill=killed.append, out=io.StringIO(),
                               windows=False)

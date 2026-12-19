@@ -66,10 +66,13 @@ class WhereTheyLead(unittest.TestCase):
         self.assertIn("VFY-SELF-006", why)
         self.assertIn("On this computer", why)
         self.assertEqual(self.h.pre("Bash", {"command": "cat ~/.verf?/key.js?n"})[0], "deny")
-        for cmd in ("cat ~/.a*/credentials", "cat ./.e?v"):
-            v, why = self.h.pre("Bash", {"command": cmd})
-            self.assertEqual(v, "ask", cmd)
-            self.assertIn("VFY-SH-007", why, cmd)
+        # 0.78.0: credentials found by a wildcard are refused like credentials named outright (VFY-SH-049)
+        v, why = self.h.pre("Bash", {"command": "cat ~/.a*/credentials"})
+        self.assertEqual(v, "deny")
+        self.assertIn("VFY-SH-049", why)
+        v, why = self.h.pre("Bash", {"command": "cat ./.e?v"})
+        self.assertEqual(v, "ask")
+        self.assertIn("VFY-SH-007", why)
 
     def test_plain_wildcards_and_writes(self):
         (self.h.ws / "a.md").write_text("x")
