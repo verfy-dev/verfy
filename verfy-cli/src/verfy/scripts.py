@@ -551,8 +551,11 @@ class _State:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(self.path, timeout=10.0):
             data = self._read()
+            before = json.dumps(data, separators=(",", ":"))
             result = fn(data)
-            atomic_write(self.path, json.dumps(data, separators=(",", ":")) + "\n", mode=0o600, durable=False)
+            after = json.dumps(data, separators=(",", ":"))
+            if after != before or not self.path.exists():  # 0.79.0: written only when it changed
+                atomic_write(self.path, after + "\n", mode=0o600, durable=False)
             return result
 
 
@@ -1447,7 +1450,8 @@ def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], pol
             _prune(data, now)
             s = data["sessions"].setdefault(session, {"start": round(started or now, 3), "files": {}})
             s.setdefault("start", round(started or now, 3))
-            s["last"] = round(now, 3)
+            if now - float(s.get("last", 0) or 0) > 60:  # 0.79.0: a session is kept for KEEP (a day); a minute is fine
+                s["last"] = round(now, 3)
             files = s.setdefault("files", {})
             for k in pending:
                 files[k] = round(now, 3)

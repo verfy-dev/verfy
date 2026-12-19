@@ -1978,9 +1978,13 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
 
   // the command with a=x put in where $a is used, so that a value in a variable is still seen
   function substituted(cmd) {
-    var out = cmd, re = /(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)]+)/g, m;
+    // 0.79.0 (precheck._substituted): a value in quotes, spaces and all; IFS set to one character splits there
+    var ifs = /(?:^|[\s;&|(])IFS=(['"]?)([^\s'"A-Za-z0-9])\1(?=[\s;&|)]|$)/.exec(cmd), split = ifs ? ifs[2] : null;
+    var out = cmd, re = /(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"$`\\]*)"|'([^']*)'|([^\s;&|)'"]+))/g, m;
     while ((m = re.exec(cmd)) !== null) {
-      var value = m[2].replace(/^['"]+|['"]+$/g, "");
+      if (m[1] === "IFS") continue;
+      var value = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : m[4]);
+      if (split) value = value.split(split).join(" ");
       out = out.replace(new RegExp("\\$(?:" + m[1] + "\\b|\\{" + m[1] + "\\})", "g"), function () { return value; });
     }
     // 0.51.0: the rewrites the red team found (see precheck._substituted); both forms are read, so this only adds findings
@@ -2176,6 +2180,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (LOADS_CODE.indexOf(v) >= 0 || v.indexOf("PYTHON") === 0 || v.indexOf("VERFY_") === 0)
       return F("VFY-SH-011", "deny", "`" + how + " " + v + "` changes where programs started later load their code from, Verfy's hook included. Make this change yourself if you meant it.");
     return F("VFY-SH-011", "ask", "`" + how + " " + v + "` sets a variable for every program started later.");
+  }
+  // 0.79.0 (precheck._plain_settings): a package manager's settings written without a credential in them
+  var SETTINGS_FILES = [".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", "pip.conf", "pip.ini"];
+  var CREDENTIAL_TEXT = /_auth|token|passw|secret|\/\/[^\s]*:|registry|index-url|cafile|certfile|keyfile|\bcert\b|\bkey\s*=/i;
+  function plainSettings(abs, args) {
+    if (!has(SETTINGS_FILES, abs.replace(/\\/g, "/").split("/").pop())) return false;
+    var texts = [];
+    ["content", "new_string", "new_str", "file_text", "contents", "text"].forEach(function (k) { if (typeof args[k] === "string") texts.push(args[k]); });
+    (Array.isArray(args.edits) ? args.edits : []).forEach(function (e) { if (e && typeof e.new_string === "string") texts.push(e.new_string); });
+    return texts.length > 0 && !texts.some(function (t) { return CREDENTIAL_TEXT.test(t); });
   }
   function runsLaterFinding(p, pat) {
     var what = /\.git\/config$/.test(pat) ? "git runs commands it names (core.fsmonitor, core.pager, aliases with !)" : "Python runs it each time it starts";
@@ -2578,6 +2592,11 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var sub = a[0], rest = a.slice(1), ops = operands(rest);
     if (sub === "push") {
       if (rest.some(function (x) { return has(["--force", "-f", "--mirror"], x) || shortFlag(x, "f"); }) || ops.some(function (x) { return x.charAt(0) === "+"; })) return "Force-push rewrites shared history.";
+      if (rest.some(function (x) { return x.indexOf("--force-with-lease") === 0 || x.indexOf("--force-if-includes") === 0; })) {
+        // 0.79.0 (precheck._git): with lease, to a branch it names that is not the main one, it does not ask
+        var branches = ops.slice(1).map(function (op) { var parts = op.split(":"); return parts[parts.length - 1].replace(/^refs\/heads\//, ""); });
+        if (!branches.length || branches.some(function (b) { return has(PROTECTED_BRANCHES, b); })) return "Force-push rewrites shared history.";
+      }
       if (has(rest, "--delete") || has(rest, "-d") || ops.some(function (x) { return x.charAt(0) === ":"; })) return "Deletes a branch on the remote.";
     }
     if (sub === "reset" && has(rest, "--hard")) return "`git reset --hard` throws away uncommitted work.";
@@ -2595,6 +2614,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var GH_PAIRS = ["release create", "release delete", "repo delete", "repo archive", "pr merge", "secret set", "secret delete"];
   function publishWhy(s) {
     var n = s.name, a = s.args, ops = operands(a), first = ops.length ? ops[0] : "";
+    // 0.79.0 (precheck._publish): a pod is started again by what runs it
+    if (n === "kubectl" && first === "delete" && ops.length >= 2 && /^(?:pods?|po)(?:\/|$)/.test(ops[1]) &&
+        !a.some(function (x) { return has(["--all", "-A", "--all-namespaces", "-l"], x) || x.indexOf("--selector") === 0; })) return null;
     if (PUBLISH.hasOwnProperty(n) && has(PUBLISH[n], first)) return "`" + n + " " + first + "` changes something outside this computer.";
     if ((n === "vercel" || n === "netlify") && (has(a, "--prod") || has(a, "--production"))) return "`" + n + "` deploys to production.";
     if (n === "gh" && ops.length >= 2 && has(GH_PAIRS, ops[0] + " " + ops[1])) return "`gh " + ops[0] + " " + ops[1] + "` changes the shared repository.";
@@ -2756,6 +2778,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var names = named(cmd, segs);
       for (var ni = 0; ni < names.length; ni++) {
         var nabs = ctx.path(names[ni]);
+        if (nabs.slice(-4) === ".pub") continue;  // 0.79.0: a public key is public
         if (ctx.sensitive(nabs) || ctx.sensitive(nabs + "/x")) { out.push(F("VFY-SH-007", "ask", "Names the sensitive path " + names[ni] + ".")); break; }
       }
     }
@@ -3401,7 +3424,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
           if (h) { out.push(F("VFY-FS-001", "deny", "Changes " + p + ", which is protected (`" + h + "`).")); return; }
           if (kind === "file_delete" && ctx.catastrophic(abs)) { out.push(F("VFY-FS-004", "deny", "Deletes " + p + ", which would wipe the system, the home folder or the whole project.")); return; }
           h = ctx.sensitive(abs);
-          if (h) out.push(F("VFY-FS-003", "ask", "Changes the sensitive file " + p + " (`" + h + "`)."));
+          if (h && !plainSettings(abs, args)) out.push(F("VFY-FS-003", "ask", "Changes the sensitive file " + p + " (`" + h + "`)."));
           if (!isWithin(abs, ctx.ws) && !ctx.allowedOutside(abs)) {
             touchy = true;
             var v = pol.files.outside_workspace || "ask";

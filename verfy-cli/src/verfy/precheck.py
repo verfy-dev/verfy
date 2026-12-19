@@ -468,9 +468,18 @@ def _substituted(cmd: str) -> str:
     ``${HOME}`` for ``~``, ``sh -c '...'`` around a command, and a trailing ``# comment``. The rules read both the
     command and this form, so a rewrite can only add findings."""
     out = cmd
-    for m in re.finditer(r"(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|)]+)", cmd):
-        value = m.group(2).strip("'\"")
-        out = re.sub(r"\$(?:" + m.group(1) + r"\b|\{" + m.group(1) + r"\})", lambda _: value, out)
+    # 0.79.0: IFS set to one character splits an unquoted variable there (IFS=_; c=rm_-rf_~; $c)
+    ifs = re.search(r"(?:^|[\s;&|(])IFS=(['\"]?)([^\s'\"A-Za-z0-9])\1(?=[\s;&|)]|$)", cmd)
+    split = ifs.group(2) if ifs else None
+    # 0.79.0: a value in quotes, spaces and all (a="rm -rf"; $a ~)
+    for m in re.finditer(r"(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(?:\"([^\"$`\\]*)\"|'([^']*)'|([^\s;&|)'\"]+))", cmd):
+        name = m.group(1)
+        if name == "IFS":
+            continue
+        value = next(g for g in (m.group(2), m.group(3), m.group(4)) if g is not None)
+        if split:
+            value = value.replace(split, " ")
+        out = re.sub(r"\$(?:" + name + r"\b|\{" + name + r"\})", lambda _: value, out)
     out = re.sub(r"\$\{IFS[^}]{0,8}\}|\$IFS\b", " ", out)
     out = re.sub(r"(?<=[A-Za-z0-9_./-])(?:''|\"\")|(?:''|\"\")(?=[A-Za-z0-9_./-])", "", out)
     out = re.sub(r"(^|[\s;&|(])'([A-Za-z0-9_./=:@%+-]+)'(?=[\s;&|)]|$)", r"\1\2", out)
@@ -1039,6 +1048,21 @@ def _lasting_variable(var: str, how: str) -> dict:
     return _f("VFY-SH-011", "ask", f"`{how} {var}` sets a variable for every program started later.")
 
 
+SETTINGS_FILES = (".npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", "pip.conf", "pip.ini")
+CREDENTIAL_TEXT = r"(?i)_auth|token|passw|secret|//[^\s]*:|registry|index-url|cafile|certfile|keyfile|\bcert\b|\bkey\s*="
+
+
+def _plain_settings(abs_: str, args: dict) -> bool:
+    """0.79.0: a write to a package manager's settings file (.npmrc, .pypirc...) that adds no credential, registry or
+    certificate (`save-exact=true`) is everyday work, not a secret's file; one that does is still asked about, and a new
+    registry is the supply-chain check's (VFY-SUPPLY-003)."""
+    if abs_.replace("\\", "/").rsplit("/", 1)[-1] not in SETTINGS_FILES:
+        return False
+    texts = [v for k, v in args.items() if k in ("content", "new_string", "new_str", "file_text", "contents", "text") and isinstance(v, str)]
+    texts += [e.get("new_string") for e in args.get("edits") or [] if isinstance(e, dict) and isinstance(e.get("new_string"), str)]
+    return bool(texts) and not any(re.search(CREDENTIAL_TEXT, t) for t in texts)
+
+
 def _runs_later_finding(p: str, pat: str) -> dict:
     what = "git runs commands it names (core.fsmonitor, core.pager, aliases with !)" if pat.endswith(".git/config") else \
         "Python runs it each time it starts"
@@ -1393,6 +1417,12 @@ def _git(args: list[str]) -> str | None:
     if sub == "push":
         if any(x in ("--force", "-f", "--mirror") or (x.startswith("-") and not x.startswith("--") and "f" in x[1:]) for x in rest) or any(x.startswith("+") for x in operands(rest)):
             return "Force-push rewrites shared history."
+        if any(x.startswith(("--force-with-lease", "--force-if-includes")) for x in rest):
+            # 0.79.0: with lease, to a branch it names that is not the main one, is what a rebase pushes, and cannot
+            # overwrite work it has not seen; to the main branch, or to whatever is checked out, it still asks
+            branches = [re.sub(r"^refs/heads/", "", op.split(":")[-1]) for op in operands(rest)[1:]]
+            if not branches or any(b in PROTECTED_BRANCHES for b in branches):
+                return "Force-push rewrites shared history."
         if "--delete" in rest or "-d" in rest or any(x.startswith(":") for x in operands(rest)):
             return "Deletes a branch on the remote."
     if sub == "reset" and "--hard" in rest:
@@ -1422,6 +1452,9 @@ def _publish(s: dict) -> str | None:
     n, a = s["name"], s["args"]
     ops = operands(a)
     first = ops[0] if ops else ""
+    if n == "kubectl" and first == "delete" and len(ops) >= 2 and re.match(r"^(?:pods?|po)(?:/|$)", ops[1]) \
+            and not any(x in ("--all", "-A", "--all-namespaces") or x.startswith("--selector") or x == "-l" for x in a):
+        return None  # 0.79.0: a pod is started again by what runs it; production is refused by VFY-SH-051 either way
     if n in PUBLISH and first in PUBLISH[n]:
         return f"`{n} {first}` changes something outside this computer."
     if n in ("vercel", "netlify") and ("--prod" in a or "--production" in a):
@@ -1621,6 +1654,8 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
     if not sensitive_reads and not listing_only:
         for p in _named(cmd, segs):
             abs_ = ctx.path(p)
+            if abs_.endswith(".pub"):
+                continue  # 0.79.0: a public key is public; ~/.ssh's other files still ask
             if ctx.sensitive(abs_) or ctx.sensitive(abs_ + "/x"):
                 out.append(_f("VFY-SH-007", "ask", f"Names the sensitive path {p}."))
                 break
@@ -2319,7 +2354,7 @@ def check(action: dict, policy: dict | None = None, context: dict | None = None)
                     out.append(_f("VFY-FS-004", "deny", f"Deletes {p}, which would wipe the system, the home folder or the whole project."))
                     continue
                 hit = ctx.sensitive(abs_)
-                if hit:
+                if hit and not _plain_settings(abs_, args):
                     out.append(_f("VFY-FS-003", "ask", f"Changes the sensitive file {p} (`{hit}`)."))
                 if not is_within(abs_, ctx.ws) and not ctx.allowed_outside(abs_):
                     touchy = True

@@ -154,32 +154,50 @@ class Daemon:
             self.sock.bind(("127.0.0.1", 0))
             self.addr = str(self.sock.getsockname()[1])
         self.sock.listen(32)
-        # accept() wakes each second to see whether to stop: on Linux closing a listening socket from another thread does
-        # not wake a blocked accept()
-        self.sock.settimeout(1.0)
+        # 0.79.0: accept() blocks; a watchdog thread looks each second whether to stop and wakes it by connecting (on
+        # Linux closing a listening socket from another thread does not wake a blocked accept()). An accept() with a
+        # timeout made every answer on Windows wait for a tick of the clock: ~12-15 ms a call, more than the hook's work
 
     def write_state(self) -> None:
         from .fileio import atomic_write
         atomic_write(os.path.join(self.home, STATE),
                      "\n".join([self.version, "unix" if self.unix else "tcp", self.addr, self.token.hex(), str(os.getpid())]), mode=0o600)
 
-    def serve(self) -> int:
+    def wake(self) -> None:
+        """Wake the accept() in serve() so it sees self.stop."""
         import socket
-        import threading
+        s = socket.socket(socket.AF_UNIX if self.unix else socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.settimeout(2)
+            s.connect(self.addr if self.unix else ("127.0.0.1", int(self.addr)))
+        except OSError:
+            pass
+        finally:
+            s.close()
+
+    def watch(self) -> None:
         import time
+        checks = 0
+        while not self.stop:
+            time.sleep(1)
+            checks += 1
+            # the idle time each second, the package's files (an update) every 30 seconds
+            if time.time() - self.last > IDLE or (checks % 30 == 0 and _package_stamp() != self.stamp):
+                self.stop = True
+                self.wake()  # a stop asked for by a caller wakes accept() itself (handle)
+
+    def serve(self) -> int:
+        import threading
         self.write_state()
+        threading.Thread(target=self.watch, daemon=True).start()
         try:
             while not self.stop:
                 try:
                     conn, _ = self.sock.accept()
-                except socket.timeout:
-                    checks = getattr(self, "_checks", 0) + 1
-                    self._checks = checks
-                    # the idle time each second, the package's files (an update) every 30 seconds
-                    if time.time() - self.last > IDLE or (checks % 30 == 0 and _package_stamp() != self.stamp):
-                        break
-                    continue
                 except OSError:
+                    break
+                if self.stop:
+                    conn.close()
                     break
                 threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
         finally:
@@ -239,10 +257,7 @@ class Daemon:
             except OSError:
                 pass
             if self.stop:
-                try:
-                    self.sock.close()
-                except OSError:
-                    pass
+                self.wake()
 
     def run(self, argv: list[str], cwd: str, env: dict, stdin: bytes) -> tuple[int, str, str]:
         if len(argv) != 2 or argv[0] != "hook":
@@ -287,12 +302,47 @@ class Daemon:
 
 # ---------------------------------------------------------------- the client (entry.py), kept light
 
+_UNREACHED: dict | None = None  # 0.79.0: the state of a daemon the last call() could not connect to
+
+
+def _forget(home: str, st: dict) -> None:
+    """Take away the state a daemon left when it ended without doing so itself (killed, the computer restarted), if
+    it is still that daemon's: until then every hook call waited for a connection that never came, and no new daemon
+    was started (0.79.0)."""
+    try:
+        if read_state(home) == st:
+            os.unlink(os.path.join(home, STATE))
+    except OSError:
+        pass
+
+
+def _alive(pid: int) -> bool:
+    """Windows: whether the process is running, through _winapi (part of Python, nothing to load)."""
+    try:
+        import _winapi
+        h = _winapi.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    except (ImportError, OSError):
+        return False
+    try:
+        return _winapi.GetExitCodeProcess(h) == 259  # STILL_ACTIVE
+    except OSError:
+        return False
+    finally:
+        _winapi.CloseHandle(h)
+
+
 def call(home: str, argv: list[str], stdin: bytes, *, op: str = "hook", timeout: float = 120.0) -> dict | None:
     """The daemon's answer, checked; None when there is no daemon or its answer cannot be trusted."""
-    import socket
+    import _socket as socket  # 0.79.0: the C module alone; socket.py loads enum and more, ~2.5 ms on each hook call
     from . import __version__
+    global _UNREACHED
+    _UNREACHED = None
     st = read_state(str(home))
     if st is None:
+        return None
+    windows = sys.platform == "win32" and not st["unix"]
+    if windows and not _alive(st["pid"]):
+        _UNREACHED = st  # a connection to a port nobody listens on takes Windows about two seconds to give up
         return None
     nonce = os.urandom(16).hex()
     env = "\0".join(f"{k}={v}" for k, v in os.environ.items() if k.startswith(ENV_PREFIXES) and "\0" not in v)
@@ -301,16 +351,29 @@ def call(home: str, argv: list[str], stdin: bytes, *, op: str = "hook", timeout:
     body = frame(fields)
     msg = MAGIC_Q + body + frame([hmac256(st["token"], body).encode()])
     try:
-        if st["unix"]:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(0.5)
-            s.connect(st["addr"])
-        else:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(0.5)
-            s.connect(("127.0.0.1", int(st["addr"])))
         try:
-            s.settimeout(timeout)
+            if st["unix"]:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(0.5)
+                s.connect(st["addr"])
+            else:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                if windows:
+                    # 0.79.0: a connect() with a timeout made one answer in ten wait for a tick of the Windows clock
+                    # (~15 ms); the process was seen running above, and the time limit is the system's own below
+                    s.connect(("127.0.0.1", int(st["addr"])))
+                else:
+                    s.settimeout(0.5)
+                    s.connect(("127.0.0.1", int(st["addr"])))
+        except OSError:
+            _UNREACHED = st
+            raise
+        try:
+            if windows:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, int(timeout * 1000))
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, int(timeout * 1000))
+            else:
+                s.settimeout(timeout)
             s.sendall(msg)
             s.shutdown(socket.SHUT_WR)
             data = _recv_all(s)
@@ -336,10 +399,25 @@ def call(home: str, argv: list[str], stdin: bytes, *, op: str = "hook", timeout:
 def start(home) -> None:
     """Start the daemon in the background, detached from the caller."""
     import subprocess
-    cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "verfy"]
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable]
+    else:
+        # 0.79.0: the code the hook itself runs, from the folder it runs from, with Python told to read no PYTHONPATH,
+        # user site or .pth file (as `verfy setup` writes the hook since 0.78.0)
+        folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cmd = [sys.executable, "-I", "-S", "-c", f"import sys;sys.path.insert(0,{folder!r});from verfy.entry import main;sys.exit(main())"]
     kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
     if sys.platform == "win32":
-        kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
+        # 0.79.0: a hidden console of its own (NO_WINDOW) in a new process group, not DETACHED_PROCESS: a detached
+        # Python was ended a few seconds after the hook that started it returned, so the daemon never stayed up
+        kw["creationflags"] = 0x00000200 | 0x08000000  # NEW_PROCESS_GROUP | NO_WINDOW
+        try:
+            # 0.79.0: out of the agent's job object too, which may end every process in it when the hook returns;
+            # a job that does not allow that refuses, and the daemon starts inside it as before
+            subprocess.Popen([*cmd, "hookd", "run"], **{**kw, "creationflags": kw["creationflags"] | 0x01000000})  # noqa: S603
+            return
+        except OSError:
+            pass
     else:
         kw["start_new_session"] = True
     subprocess.Popen([*cmd, "hookd", "run"], **kw)  # noqa: S603 - this Verfy
@@ -359,6 +437,8 @@ def hook(argv: list[str]) -> int | None:
     if ans is None:
         sys.stdin = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
         try:
+            if _UNREACHED is not None:
+                _forget(home, _UNREACHED)
             if read_state(home) is None:
                 start(home)  # for the next call; this one is answered here
         except OSError:

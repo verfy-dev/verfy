@@ -3086,6 +3086,11 @@
       "message": "Recursive delete of a drive or home folder."
      },
      {
+      "rule": "VFY-SH-001",
+      "verdict": "deny",
+      "message": "Recursive delete of `~` would wipe far more than intended."
+     },
+     {
       "rule": "VFY-SH-020",
       "verdict": "ask",
       "message": "The command name is computed when it runs, so Verfy cannot tell what it is."
@@ -4266,7 +4271,7 @@
    }
   },
   {
-   "name": "anything in ~/.ssh asks, a public key too",
+   "name": "anything in ~/.ssh asks, but not a public key (0.79.0)",
    "action": {
     "tool": "Bash",
     "arguments": {
@@ -4278,15 +4283,9 @@
     "now": "2026-11-26T12:00:00Z"
    },
    "expect": {
-    "verdict": "ask",
+    "verdict": "allow",
     "kind": "shell",
-    "findings": [
-     {
-      "rule": "VFY-SH-007",
-      "verdict": "ask",
-      "message": "Names the sensitive path ~/.ssh/id_ed25519.pub."
-     }
-    ]
+    "findings": []
    }
   },
   {

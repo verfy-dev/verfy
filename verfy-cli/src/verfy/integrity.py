@@ -32,6 +32,11 @@ import sys
 
 MANIFEST = "verfy-manifest.json"
 CACHE = "integrity.cache"
+# 0.79.0: a file changed in the last two seconds is not taken from the cache: a second change within the same tick of
+# the clock would keep its times. (Hashing some files on every call on Windows, where a file's owner can set its time
+# back, was tried and left out: an agent that can write Verfy's files can change this check too, and the check cost
+# ~9 ms a call; the administrator's copy is what holds against that, see docs/SECURITY_LIMITATIONS.md.)
+FRESH_NS = 2_000_000_000
 
 
 def _sha256():
@@ -148,6 +153,8 @@ def problem(found: tuple[str, str, str] | None = None) -> str | None:
         except OSError:
             pass
     stamps: dict[str, str] = {}
+    import time
+    now = time.time_ns()
     for rel, digest, size, made in listed:
         path = os.path.join(root, *rel.split("/"))
         try:
@@ -157,10 +164,11 @@ def problem(found: tuple[str, str, str] | None = None) -> str | None:
         if size and st.st_size != size:
             return f"its own file {rel} is not as installed (another size)"
         stamp = _stamp(st)
-        stamps[rel] = stamp
+        fresh = now - max(st.st_mtime_ns, getattr(st, "st_ctime_ns", 0) if os.name != "nt" else 0) < FRESH_NS
+        stamps[rel] = "fresh" if fresh else stamp
         if made is not None and made == str(st.st_mtime_ns):
             continue  # as the administrator left it
-        if known.get(rel) == stamp:
+        if known.get(rel) == stamp and not fresh:
             continue
         try:
             if not _digest_ok(path, digest, kind):

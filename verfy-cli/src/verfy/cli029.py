@@ -406,7 +406,7 @@ def cmd_export(args) -> int:
             print("  " + e)
         return 0 if res["ok"] else 1
     receipts = read_ledger(cli._ledger_path(args))
-    if args.format in ("splunk", "webhook"):
+    if args.format in ("splunk", "webhook", "datadog", "elastic", "sentinel"):
         return _export_siem(args, receipts, __version__)
     if args.format == "otel":
         body = export.otel(receipts, __version__)
@@ -450,7 +450,8 @@ def _export_siem(args, receipts: list[dict], version: str) -> int:
     if not args.to:
         print(f"verfy export: {args.format} needs --to URL", file=sys.stderr)
         return 2
-    var_name = args.key_from or ("VERFY_SPLUNK_TOKEN" if args.format == "splunk" else "VERFY_WEBHOOK_SECRET")
+    var_name = args.key_from or {"splunk": "VERFY_SPLUNK_TOKEN", "datadog": "VERFY_DATADOG_API_KEY", "elastic": "VERFY_ELASTIC_API_KEY",
+                                 "sentinel": "VERFY_SENTINEL_SECRET"}.get(args.format, "VERFY_WEBHOOK_SECRET")
     shared = os.environ.get(var_name, "")
     if not shared:
         print("verfy export: set the environment variable " + ("named with --key-from" if args.key_from else var_name) + " first; it is never read from the command line", file=sys.stderr)
@@ -462,6 +463,16 @@ def _export_siem(args, receipts: list[dict], version: str) -> int:
     try:
         if args.format == "splunk":
             n = siem.send_splunk(args.to, shared, todo, version, host) if todo else 0
+        elif args.format == "datadog":
+            n = siem.send_datadog(args.to, shared, todo, version, host) if todo else 0
+        elif args.format == "elastic":
+            n = siem.send_elastic(args.to, shared, todo, version, host) if todo else 0
+        elif args.format == "sentinel":
+            tenant, client = os.environ.get("VERFY_SENTINEL_TENANT", ""), os.environ.get("VERFY_SENTINEL_CLIENT_ID", "")
+            if not (tenant and client):
+                print("verfy export: sentinel needs VERFY_SENTINEL_TENANT and VERFY_SENTINEL_CLIENT_ID too", file=sys.stderr)
+                return 2
+            n = siem.send_sentinel(args.to, siem.sentinel_token(tenant, client, shared), todo, version, host) if todo else 0
         else:
             n = siem.send_webhook(args.to, shared.encode("utf-8"), todo, version, host) if todo else 0
     except OSError as e:
@@ -1633,9 +1644,12 @@ def register(sub, pol) -> None:
     p = sub.add_parser("export", help="the ledger as OCSF events, OTLP logs, Splunk HEC events or a signed webhook (SIEM, SOAR), or as IETF-draft receipts (acta, aar)")
     p.add_argument("action", nargs="?", choices=["write", "verify"], default="write")
     p.add_argument("file", nargs="?")
-    p.add_argument("--format", choices=["ocsf", "otel", "splunk", "webhook", "acta", "aar"], required=True)
-    p.add_argument("--to", help="otel: an OTLP/HTTP logs endpoint; splunk: the HEC base URL; webhook: the URL that takes the signed POST")
-    p.add_argument("--key-from", metavar="VARIABLE", help="splunk/webhook: the environment variable with the HEC token or the HMAC key (default VERFY_SPLUNK_TOKEN / VERFY_WEBHOOK_SECRET)")
+    p.add_argument("--format", choices=["ocsf", "otel", "splunk", "datadog", "elastic", "sentinel", "webhook", "acta", "aar"], required=True)
+    p.add_argument("--to", help="otel: an OTLP/HTTP logs endpoint; splunk: the HEC base URL; datadog: the logs intake of your site "
+                   "(https://http-intake.logs.datadoghq.com); elastic: the index URL; sentinel: the data collection rule's stream URL; "
+                   "webhook: the URL that takes the signed POST")
+    p.add_argument("--key-from", metavar="VARIABLE", help="the environment variable with the token, key or secret (default VERFY_SPLUNK_TOKEN, "
+                   "VERFY_DATADOG_API_KEY, VERFY_ELASTIC_API_KEY, VERFY_SENTINEL_SECRET or VERFY_WEBHOOK_SECRET); never read from the command line")
     p.add_argument("--all", action="store_true", help="splunk/webhook: send every receipt, not only those after the last run")
     p.add_argument("--pub")
     p.add_argument("--out")

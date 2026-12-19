@@ -56,6 +56,8 @@ verfy scan --discover            # check the MCP servers your agents can reach
 verfy lock check --update        # lock the tools in .mcp.json into ./verfy.lock (commit it)
 verfy hook install --write       # guard every Claude Code tool call (or install the plugin, below)
 sudo verfy setup --system --write  # strongest: machine-wide hooks running a copy of Verfy only an administrator can change
+verfy mdm intune                 # scripts that do that on every computer through Intune (or jamf, kandji); see docs/ENTERPRISE.md
+verfy scan --agent-files         # skills, plugins, rules and CLAUDE.md/AGENTS.md: hidden instructions and the commands they tell agents to run
 verfy lock files --update        # lock CLAUDE.md, AGENTS.md, rules, skills and hook settings too
 verfy check "rm -rf ~"           # exit 2: deny (VFY-SH-001)
 verfy migrate                    # another guard's hooks here (dcg, CC Safety Net, Pipelock...); --from NAME --write moves to Verfy

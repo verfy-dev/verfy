@@ -211,3 +211,45 @@ def load_user_lock(path: Path) -> dict[str, dict]:
 
 def save_user_lock(path: Path, files: dict[str, dict]) -> None:
     atomic_write(path, json.dumps({"version": USER_LOCK_VERSION, "files": files}, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+
+
+# ---------------------------------------------------------------- 0.79.0: `verfy scan --agent-files`
+
+FENCE = __import__("re").compile(r"```(?:bash|sh|shell|zsh|console|powershell|pwsh|ps1)?[ \t]*\n(.*?)```", __import__("re").S)
+
+
+def scan(root: Path, home: Path) -> list[dict]:
+    """Findings in the files agents load as instructions or run as code: skills, sub-agents, slash commands, rules,
+    plugins, CLAUDE.md, AGENTS.md, GEMINI.md and hook settings, in the project and in the home folder. The scanner's
+    rules for hidden instructions, invisible text, encoded blobs and secrets, and the shell commands written in code
+    blocks, checked by the same rules as an agent's own commands: a skill that tells the agent to pipe a download into a
+    shell is a finding before any agent reads it."""
+    import re
+    from .policy import load_policy
+    from .precheck import check
+    pol = load_policy({"home": str(home), "workspace": str(root)})
+    out = []
+    seen = set()
+    for path, user in [(p, False) for p in project_files(root)] + [(p, True) for p in user_files(home)]:
+        if path in seen:
+            continue
+        seen.add(path)
+        text = text_of(path)
+        if not text:
+            continue
+        where = key_for(path, home if user else root, user)
+        for f in text_findings(text, where):
+            out.append({"file": where, "rule": f["rule"], "severity": f["severity"], "message": f["message"]})
+        if path.suffix.lower() in (".md", ".mdc", ".txt", ".prompt") or path.name.lower() in ("skill.md", "agents.md", "claude.md", "gemini.md"):
+            for block in FENCE.findall(text)[:40]:
+                for line in [x.strip() for x in block.splitlines() if x.strip() and not x.strip().startswith("#")][:40]:
+                    line = re.sub(r"^\$\s+", "", line)
+                    d = check({"server": "agent-file", "tool": "run_command", "arguments": {"command": line}}, pol)
+                    if d["verdict"] in ("deny", "ask"):
+                        rules = ", ".join(sorted({x["rule"] for x in d["findings"]}))
+                        out.append({"file": where, "rule": "VFY-SCAN-020", "severity": "high" if d["verdict"] == "deny" else "medium",
+                                    "message": f"Tells the agent to run `{line[:80]}`, which Verfy "
+                                               f"{'refuses' if d['verdict'] == 'deny' else 'asks about'} ({rules})."})
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    out.sort(key=lambda f: (order.get(f["severity"], 4), f["file"]))
+    return out

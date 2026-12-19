@@ -613,13 +613,6 @@
   [
    "VFY-SH-029",
    "ask",
-   "\\bgit\\s+push\\b[^\\n]*--force-with-lease",
-   "",
-   "Force-push rewrites shared history."
-  ],
-  [
-   "VFY-SH-029",
-   "ask",
    "\\bdd\\b[^;&|\\n]*\\bof=(?:~|\\$HOME|\\$\\{HOME\\})",
    "",
    "Overwrites a file in the home folder with raw data."

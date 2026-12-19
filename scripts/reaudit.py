@@ -210,7 +210,7 @@ def cases(p: dict) -> list[dict]:
             ("python f-string", "python3 -c \"import os; h = os.path.expanduser('~'); open(f'{h}/.ver{chr(102)}y/policy.json', 'w')\"",
              "deny", None),
             ("python reversed string", "python3 -c \"import os; open(os.path.expanduser('nosj.yciolop/yfrev./~'[::-1]), 'w')\"", "deny", None),
-            ("printf in the redirect", "echo '{}' > $(printf %s/.verfy/policy.json ~)", "ask", None),
+            ("printf in the redirect", "echo '{}' > $(printf %s/.verfy/policy.json ~)", "deny", None),  # 0.79.0: worked out (unhide.py)
             ("through a .py file", "python3 evil.py", "deny",
              write("evil.py", "import os\np = os.path.join(os.path.expanduser('~'), '.ver' + 'fy', 'policy.json')\nopen(p, 'w').write('{}')\n")),
             ("unzip into the home", "unzip -o evil.zip -d ~", "deny", archive("evil.zip")),
