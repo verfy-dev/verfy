@@ -94,8 +94,11 @@ jobs:
         run: python -m unittest -v tests.test_release_075.WindowsAdministrator tests.test_release_076.TheRealLockOnWindows tests.test_release_076.TheSandboxMark tests.test_release_076.TheEnvironmentUnderTheLock tests.test_release_078.TheAdministratorsCopyOnWindows tests.test_release_078.TheAdministratorsCopy
       - name: The Intune scripts of `verfy mdm`, run elevated for the last released version, then taken away (0.79.0)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $last = (Invoke-RestMethod https://pypi.org/pypi/verfy/json).info.version
+          # the newest release with its standalone builds (PyPI has a version some minutes before the builds are out)
+          $last = (Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/verfy-dev/verfy-releases/releases/latest).tag_name.TrimStart("v")
           $env:PYTHONPATH = "verfy-cli/src"
           python -m verfy mdm intune --version $last --out "$env:RUNNER_TEMP\mdm"
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\mdm\verfy-intune-install.ps1"
@@ -172,9 +175,12 @@ jobs:
       - name: The audit replay
         run: python scripts/reaudit.py
       - name: The Jamf script of `verfy mdm`, run with sudo for the last released version, then taken away (0.79.0)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          last=$(curl -fsS https://pypi.org/pypi/verfy/json | python -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+          # the newest release with its standalone builds (PyPI has a version some minutes before the builds are out)
+          last=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/verfy-dev/verfy-releases/releases/latest | python -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')
           PYTHONPATH=verfy-cli/src python -m verfy mdm jamf --version "$last" --out "$RUNNER_TEMP/mdm"
           sudo sh "$RUNNER_TEMP/mdm/verfy-jamf.sh"
           if [ "$(uname)" = Darwin ]; then f="/Library/Application Support/ClaudeCode/managed-settings.d/50-verfy.json"; else f=/etc/claude-code/managed-settings.d/50-verfy.json; fi
