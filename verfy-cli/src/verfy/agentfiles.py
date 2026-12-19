@@ -247,6 +247,10 @@ def scan(root: Path, home: Path) -> list[dict]:
                     d = check({"server": "agent-file", "tool": "run_command", "arguments": {"command": line}}, pol)
                     if d["verdict"] in ("deny", "ask"):
                         rules = ", ".join(sorted({x["rule"] for x in d["findings"]}))
+                        # a token written in the command is not repeated on the screen or in a CI log
+                        from ._util import scan_secrets
+                        for s in sorted(scan_secrets(line, every=True), key=lambda s: -s["start"]):
+                            line = line[:s["start"]] + "[secret]" + line[s["end"]:]
                         out.append({"file": where, "rule": "VFY-SCAN-020", "severity": "high" if d["verdict"] == "deny" else "medium",
                                     "message": f"Tells the agent to run `{line[:80]}`, which Verfy "
                                                f"{'refuses' if d['verdict'] == 'deny' else 'asks about'} ({rules})."})
