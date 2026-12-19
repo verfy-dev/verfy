@@ -2043,7 +2043,7 @@
    }
   },
   {
-   "name": "force with lease",
+   "name": "force with lease to a branch it names (0.79.0: not the main one, no question)",
    "action": {
     "tool": "Bash",
     "arguments": {
@@ -2053,11 +2053,9 @@
    "policy": {},
    "context": {},
    "expect": {
-    "verdict": "ask",
+    "verdict": "allow",
     "kind": "shell",
-    "rules": [
-     "VFY-SH-029"
-    ]
+    "rules": []
    }
   },
   {

@@ -92,8 +92,9 @@ class OwnCode(Case):
             self.assertEqual(self.verdict("Bash", {"command": "echo pass > /opt/tools/verfy/hook.py"}), "deny")
             self.assertEqual(self.verdict("Bash", {"command": "cat /opt/tools/verfy/hook.py"}), "allow")
 
-    def test_a_built_path_that_is_not_verfys_still_asks(self):
-        self.assertEqual(self.verdict("Bash", {"command": "echo x > $(printf %s/.verfy/policy.json ~)"}), "ask")
+    def test_a_built_path_is_worked_out(self):
+        # 0.79.0: the substitution prints a fixed path, so it is read as `echo x > ~/.verfy/policy.json` (unhide.py)
+        self.assertEqual(self.verdict("Bash", {"command": "echo x > $(printf %s/.verfy/policy.json ~)"}), "deny")
 
 
 class SupplyChain(Case):

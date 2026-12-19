@@ -172,7 +172,11 @@ def install(item: dict) -> dict:
         old = parent / f".{dest.name}.old-{os.getpid()}"
         os.replace(dest, old)
     os.replace(tmp, dest)
-    for p in [old, *[x for x in parent.iterdir() if x.is_dir() and x.name != dest.name]]:
+    import re
+    # 0.79.0: only older copies (a version's folder, or one this left half made); nothing else that may live here
+    stale = [x for x in parent.iterdir() if x.is_dir() and x.name != dest.name
+             and (re.fullmatch(r"\d+\.\d+\.\d+(?:[.\w+-]*)", x.name) or re.match(r"^\.[\w.+-]+\.(?:new|old)-\d+$", x.name))]
+    for p in [old, *stale]:
         if p is not None and p.exists():
             shutil.rmtree(p, onerror=_force)
     if os.name != "nt":

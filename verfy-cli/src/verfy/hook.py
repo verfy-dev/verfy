@@ -549,6 +549,9 @@ def run_pre_tool_use(payload: Any, *, get_policy: Callable[[str | None], dict], 
     # now that Verfy would block when it runs (supplychain.py)
     from . import supplychain
     checked = supplychain.apply(checked, policy, cwd)
+    # 0.79.0: commands hidden on the way to a shell (rev, tr, printf escapes, base64, xxd, pack), worked out (unhide.py)
+    from . import unhide
+    checked = unhide.apply(checked, policy)
     # 0.73.0: the paths as this computer resolves them: wildcards expanded, symbolic links followed (realpaths.py)
     from . import realpaths
     checked = realpaths.apply(checked, policy, cwd)

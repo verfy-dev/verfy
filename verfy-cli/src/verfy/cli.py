@@ -503,7 +503,26 @@ def _live_reports(found: list[dict], args) -> list[dict]:
     return reports
 
 
+def _scan_agent_files(args) -> int:
+    """0.79.0: `verfy scan --agent-files`: skills, plugins, rules and instruction files, in the project and the home."""
+    from . import agentfiles
+    found = agentfiles.scan(Path.cwd(), Path.home())
+    if args.json:
+        print(json.dumps({"findings": found}, indent=2, ensure_ascii=False))
+    else:
+        if not found:
+            print("No findings in the agents' instruction files, skills, commands, rules or plugins here (project and home).")
+        for f in found:
+            print(f"{f['severity']:<8} {f['rule']:<13} {f['file']}: {f['message']}")
+    if getattr(args, "exit_zero", False):
+        return 0
+    worst = max((cfgscan.SEVERITY_RANK.get(f["severity"], 0) for f in found), default=0)
+    return 2 if worst >= cfgscan.SEVERITY_RANK["high"] else (1 if worst >= cfgscan.SEVERITY_RANK["medium"] else 0)
+
+
 def cmd_scan(args) -> int:
+    if getattr(args, "agent_files", False):
+        return _scan_agent_files(args)
     reports = []
     try:
         if args.discover or args.config:
@@ -3195,6 +3214,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--server", help="name to show for the server")
     p.add_argument("--lock", help="verfy.lock to compare tool definitions with (drift shows as VFY-SCAN-014)")
     p.add_argument("--fail-under", metavar="GRADE", help="exit 1 if any server grades worse than this (A-F)")
+    p.add_argument("--agent-files", dest="agent_files", action="store_true", help="0.79.0: scan the skills, plugins, sub-agents, slash "
+                   "commands, rules and instruction files (CLAUDE.md, AGENTS.md...) agents load, in the project and the home folder")
     p.add_argument("--exit-zero", dest="exit_zero", action="store_true", help="exit 0 whatever is found (by default: 2 for a high or critical finding, 1 for a medium one)")
     p.add_argument("--timeout", type=float, default=30.0)
     p.add_argument("--json", action="store_true")

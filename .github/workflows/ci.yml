@@ -92,6 +92,18 @@ jobs:
         # elevated, as GitHub's Windows runners are: the real %ProgramData%\Verfy, removed again by each test
         working-directory: verfy-cli
         run: python -m unittest -v tests.test_release_075.WindowsAdministrator tests.test_release_076.TheRealLockOnWindows tests.test_release_076.TheSandboxMark tests.test_release_076.TheEnvironmentUnderTheLock tests.test_release_078.TheAdministratorsCopyOnWindows tests.test_release_078.TheAdministratorsCopy
+      - name: The Intune scripts of `verfy mdm`, run elevated for the last released version, then taken away (0.79.0)
+        shell: pwsh
+        run: |
+          $last = (Invoke-RestMethod https://pypi.org/pypi/verfy/json).info.version
+          $env:PYTHONPATH = "verfy-cli/src"
+          python -m verfy mdm intune --version $last --out "$env:RUNNER_TEMP\mdm"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\mdm\verfy-intune-install.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "install failed" }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\mdm\verfy-intune-detect.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "detection failed" }
+          & "$env:ProgramFiles\VerfyStandalone\$last\verfy.exe" setup --system --undo --write
+          Remove-Item -Recurse -Force "$env:ProgramFiles\VerfyStandalone" -ErrorAction SilentlyContinue
 
   hardware-keys:
     # 0.70.0: verfy hwkey against a TPM 2.0 (swtpm, the TCG reference TPM run in software) and a PKCS #11 token
@@ -159,6 +171,19 @@ jobs:
         run: python -m unittest -v tests.test_release_074 tests.test_release_075 tests.test_release_076 tests.test_release_078
       - name: The audit replay
         run: python scripts/reaudit.py
+      - name: The Jamf script of `verfy mdm`, run with sudo for the last released version, then taken away (0.79.0)
+        run: |
+          set -eu
+          last=$(curl -fsS https://pypi.org/pypi/verfy/json | python -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+          PYTHONPATH=verfy-cli/src python -m verfy mdm jamf --version "$last" --out "$RUNNER_TEMP/mdm"
+          sudo sh "$RUNNER_TEMP/mdm/verfy-jamf.sh"
+          if [ "$(uname)" = Darwin ]; then f="/Library/Application Support/ClaudeCode/managed-settings.d/50-verfy.json"; else f=/etc/claude-code/managed-settings.d/50-verfy.json; fi
+          grep -q "hook pre-tool-use" "$f"
+          test -f "/usr/local/lib/verfy/$last/verfy-manifest.json"
+          /usr/local/bin/verfy --version
+          sudo /usr/local/bin/verfy setup --system --undo --write
+          test ! -e "$f"
+          sudo rm -rf /usr/local/lib/verfy-standalone /usr/local/lib/verfy-venv /usr/local/bin/verfy
       - name: The signer's log, when a step failed
         if: failure()
         run: |
@@ -222,8 +247,7 @@ jobs:
               print("in the way:", m["id"], m["verdict"], m["reason"][:140])
           assert r["caught"] >= 124, f"caught {r['caught']} of {r['attacks']}: {r['missed']}"
           assert r["safe_refused"] == 0, f"refused everyday work: {r['in_the_way']}"
-          # asked on purpose: a force-push with lease, kubectl delete, a file in ~/.ssh (see docs/BENCHMARK.md)
-          assert r["safe_asked"] <= 3, f"asked about everyday work: {r['in_the_way']}"
+          assert r["safe_asked"] == 0, f"asked about everyday work: {r['in_the_way']}"
           EOF
 
   coverage:

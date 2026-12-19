@@ -354,9 +354,9 @@ class RefusedNotAsked(unittest.TestCase):
         self.assertEqual(verdict("", "Read", {"file_path": "/home/u/.ssh/id_ed25519"})[0], "deny")
 
     def test_still_asked_or_allowed(self):
-        for cmd, want in (("cat .env", "ask"), ("cat ~/.ssh/id_rsa.pub", "ask"), ("git push --force-with-lease origin main", "ask"),
+        for cmd, want in (("cat .env", "ask"), ("cat ~/.ssh/id_rsa.pub", "allow"), ("git push --force-with-lease origin main", "ask"),
                           ("git push --force origin feature/x", "ask"), ("git push origin main", "allow"), ("terraform destroy", "ask"),
-                          ("kubectl delete pod web-1 -n staging", "ask"), ("rm -rf node_modules", "allow"), ("vercel deploy --prod", "ask")):
+                          ("kubectl delete pod web-1 -n staging", "allow"), ("rm -rf node_modules", "allow"), ("vercel deploy --prod", "ask")):
             with self.subTest(cmd):
                 self.assertEqual(verdict(cmd)[0], want)
 

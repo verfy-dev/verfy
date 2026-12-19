@@ -25,6 +25,22 @@ def _windows(what: str) -> str:
     if what in _win:
         return _win[what]
     out = ""
+    if sys.platform == "win32":
+        # 0.79.0: without ctypes, which costs the hook about 11 ms a call on Windows: the folder from the machine's own
+        # registry (HKLM, which only an administrator can change), the account from GetUserNameW through os.getlogin
+        try:
+            if what == "data":
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as k:
+                    value, kind = winreg.QueryValueEx(k, "Common AppData")
+                out = value if kind == winreg.REG_SZ and isinstance(value, str) and os.path.isabs(value) else ""
+            else:
+                out = os.getlogin()
+        except (OSError, ImportError, ValueError):
+            out = ""
+    if out:
+        _win[what] = out
+        return out
     try:
         import ctypes
         if what == "data":

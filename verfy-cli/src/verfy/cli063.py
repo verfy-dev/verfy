@@ -343,6 +343,14 @@ def register(sub) -> None:
     x.add_argument("url")
     x.set_defaults(fn=cmd_oauth)
 
+    p = sub.add_parser("mdm", help="0.79.0: scripts that install Verfy on every computer of a fleet through Jamf, Kandji or Intune "
+                                   "and set it up machine-wide (verfy setup --system --write)")
+    p.add_argument("kind", choices=("jamf", "kandji", "intune"))
+    p.add_argument("--out", default=".", help="the folder to write the scripts in (default: here)")
+    p.add_argument("--protect", action="store_true", help="macOS and Linux: also run `verfy protect on --signer` on each computer")
+    p.add_argument("--version", metavar="X.Y.Z", help="the release to install (default: this Verfy's version)")
+    p.set_defaults(fn=cmd_mdm)
+
     p = sub.add_parser("migrate", help="0.77.0: move from another agent guard (dcg, CC Safety Net, Pipelock, Rampart, HOL Guard...) "
                                        "to Verfy: lists their hooks; --from NAME --write takes them out and adds Verfy's")
     p.add_argument("--from", dest="source", action="append", metavar="NAME", help="the guard to move from (as listed), or `all`")
@@ -605,6 +613,23 @@ def _hwkey_attest(args, home: Path) -> int:
     except (tpmattest.AttestError, OSError, ValueError, KeyError) as e:
         print(f"verfy hwkey: {e}", file=sys.stderr)
         return 1
+
+
+def cmd_mdm(args) -> int:
+    """0.79.0: scripts that put Verfy on every computer of a fleet through Jamf, Kandji or Intune (mdm.py)."""
+    from . import __version__, mdm
+    out = Path(args.out)
+    made = mdm.write(args.kind, out, protect=args.protect, version=args.version or __version__)
+    for p in made:
+        print(f"Wrote {p}")
+    if args.kind == "intune":
+        print(f"\nIntune: add verfy-intune-install.ps1 as a Win32 app's install command or a platform script (run as SYSTEM, 64-bit),"
+              "\nand verfy-intune-detect.ps1 as its detection rule.")
+    else:
+        print(f"\n{args.kind.capitalize()}: add verfy-{args.kind}.sh as a script in a policy that runs as root.")
+    print(f"Each computer gets verfy {args.version or __version__} from verfy-dev/verfy-releases, checked against SHA256SUMS, and "
+          "`verfy setup --system --write`: machine-wide hooks running a copy of Verfy only an administrator can change.")
+    return 0
 
 
 def cmd_migrate(args) -> int:
