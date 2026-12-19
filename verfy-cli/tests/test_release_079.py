@@ -249,8 +249,9 @@ class Mdm(unittest.TestCase):
             self.assertIn("SHA256SUMS", sh)
             self.assertIn("setup --system --write", sh)
             self.assertIn("VerfyStandalone", (d / "verfy-intune-install.ps1").read_text())
-            if shutil.which("bash"):
-                self.assertEqual(subprocess.run(["bash", "-n", str(d / "verfy-jamf.sh")]).returncode, 0)
+            # the script runs on macOS and Linux; on Windows `bash` may be WSL's, which cannot read a Windows path
+            if os.name != "nt" and shutil.which("sh"):
+                self.assertEqual(subprocess.run(["sh", "-n", str(d / "verfy-jamf.sh")]).returncode, 0)
             with self.assertRaises(ValueError):
                 mdm.write("jamf", d, version="0.78.0; rm -rf /")
         finally:
