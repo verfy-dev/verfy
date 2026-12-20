@@ -56,6 +56,16 @@ def box(*cmd: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
 
 def main() -> int:
     print(f"verfy {run('verfy', '--version').stdout.strip()}, srt {run('srt', '--version').stdout.strip()}, {sys.platform}")
+    probe = box("sh", "-c", "echo inside")
+    if probe.returncode != 0 and "nested userns is capability-restricted" in probe.stderr:
+        # srt's seccomp step makes a user namespace inside bubblewrap's, which this runner's kernel refuses: srt cannot
+        # start here at all. The rest is checked with Verfy's own sandbox (Landlock), as on a computer without srt.
+        srt = shutil.which("srt")
+        print(f"note: srt cannot start on this runner ({probe.stderr.strip().splitlines()[-1][:120]}); "
+              "checking Verfy's own sandbox instead", flush=True)
+        if srt:
+            os.environ["PATH"] = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep)
+                                                 if os.path.realpath(p) != os.path.realpath(os.path.dirname(srt)))
 
     r = box("sh", "-c", "echo inside")
     check("a command runs", r.returncode == 0 and "inside" in r.stdout, r)
