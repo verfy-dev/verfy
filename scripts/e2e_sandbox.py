@@ -199,7 +199,9 @@ def main() -> int:
     empty = WORK / "empty"
     empty.mkdir()
     r = run(verfy, "run", "--sandbox", "--", "/bin/sh", "-c", f"touch {marker}", env={**os.environ, "PATH": str(empty)})
-    check("no srt: refuses and does not run the command", r.returncode == 3 and not marker.exists(), r)
+    # 0.6x: without srt, Verfy runs the command in the system's own sandbox (Landlock, Seatbelt), never without one
+    check("no srt: the system's own sandbox runs it, never none", "this system's own sandbox runs the command" in r.stderr
+          and not marker.exists(), r)
     fake = WORK / "bin" / "srt"
     fake.parent.mkdir()
     fake.write_text(f"#!/bin/sh\ntouch {marker}\n")

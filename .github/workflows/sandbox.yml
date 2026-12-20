@@ -45,6 +45,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes bubblewrap socat ripgrep
           sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          # Ubuntu 24.04 also restricts a namespace made inside one (srt's seccomp step writes /proc/self/setgroups there)
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_unconfined=0
       - name: What the runtime needs on macOS
         if: runner.os == 'macOS'
         run: brew install ripgrep
