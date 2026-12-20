@@ -133,6 +133,14 @@ def command(how: str) -> tuple[list[str], dict] | None:
     return None
 
 
+def refresh_command() -> list[str] | None:
+    """0.80.0: what writes the hooks again after an update. The hook command holds the SHA-256 of the files it checks
+    first (agents.anchors), so the new copy's files would otherwise be refused until `verfy setup --write` ran."""
+    if getattr(sys, "frozen", False):
+        return None  # the standalone build's hook names the program itself, with no files to pin
+    return [sys.executable, "-m", "verfy", "setup", "--write"]
+
+
 def run(how: str) -> int:
     cmd = command(how)
     if cmd is None:
@@ -147,6 +155,11 @@ def start_in_background(how: str, log: Path) -> bool:
     cmd = command(how)
     if cmd is None:
         return False
+    refresh = refresh_command()
+    if refresh:
+        # the update, then the hooks written again by the new copy (refresh_command), in one background program
+        cmd = ([sys.executable, "-c", "import subprocess,sys;r=subprocess.run(sys.argv[1].split('\\x1f')).returncode;"
+                "sys.exit(r or subprocess.run(sys.argv[2].split('\\x1f')).returncode)", "\x1f".join(cmd[0]), "\x1f".join(refresh)], cmd[1])
     log.parent.mkdir(parents=True, exist_ok=True)
     out = open(log, "a", encoding="utf-8")  # noqa: SIM115 (the child owns it)
     out.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(cmd[0][:3])}\n")

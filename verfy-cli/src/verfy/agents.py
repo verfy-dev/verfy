@@ -426,7 +426,46 @@ def quoted(path: str | None) -> str | None:
     return f'"{path}"' if re.search(r"""[\s\\'&()^;|<>]""", path) else path
 
 
-def python_launcher(python: str | None, folder: str | None) -> str | None:
+# 0.80.0: the files the hook runs before it can check anything else, and the list of every other file (pip's RECORD):
+# their SHA-256 is written into the hook command itself, which lives in the agent's settings, not next to the code.
+# Before 0.80.0 the check was in entry.py, so an agent that rewrote entry.py took the check away with it.
+ANCHORED = ("verfy/__init__.py", "verfy/entry.py", "verfy/integrity.py", "verfy/sysroot.py")
+
+
+def anchors() -> list[tuple[str, str]] | None:
+    """(path under the install folder, first 32 hex digits of its SHA-256) for this ordinary install, or None (a source
+    checkout, the standalone build, or anything that cannot be read)."""
+    import hashlib
+    import os
+    try:
+        from . import integrity
+        found = integrity.where()
+        if not found or found[0] != "record":
+            return None
+        _, root, listing = found
+        rel = [*ANCHORED, os.path.relpath(listing, root).replace("\\", "/")]
+        out = []
+        for r in rel:
+            if not re.fullmatch(r"[\w.+/-]+", r):
+                return None
+            with open(os.path.join(root, *r.split("/")), "rb") as f:
+                out.append((r, hashlib.sha256(f.read()).hexdigest()[:32]))
+        return out
+    except (OSError, ValueError, ImportError):
+        return None
+
+
+def _anchor_code(pins: list[tuple[str, str]]) -> str:
+    """The Python that checks `pins` before Verfy is imported; on a difference the call is refused (exit 2)."""
+    h = "from _sha2 import sha256 as H" if sys.version_info >= (3, 12) else "from hashlib import sha256 as H"
+    listed = ",".join(f"('{r}','{d}')" for r, d in pins)
+    return (f"import os;{h};b=[n for n,d in ({listed},) if not os.path.isfile(os.path.join(p,n)) or "
+            f"H(open(os.path.join(p,n),'rb').read()).hexdigest()[:32]!=d];"
+            f"b and (sys.stderr.write('Verfy refused this call: its file '+b[0]+' is not as it was when verfy setup --write ran. "
+            f"If you updated Verfy, run verfy setup --write yourself.\\n'),sys.exit(2));")
+
+
+def python_launcher(python: str | None, folder: str | None, pins: list[tuple[str, str]] | None = None) -> str | None:
     """0.78.0: Verfy started by ``python -I -S`` with the folder that holds the ``verfy`` package put first: Python
     then reads no PYTHONPATH or other PYTHON* variable, no user site folder, no ``.pth`` file and not the current
     folder, so nothing in the environment or the project can load another ``verfy`` in its place (an outside test of
@@ -436,7 +475,10 @@ def python_launcher(python: str | None, folder: str | None) -> str | None:
         where = quoted(where)  # forward slashes; an 8.3 name for a space
     if not py or not where or re.search(r"""["'$`%!\n]""", where) or where.endswith("\\"):
         return None
-    return f'{py} -I -S -c "import sys;sys.path.insert(0,r\'{where}\');from verfy.entry import main;sys.exit(main())"'
+    check = ""
+    if pins and all(re.fullmatch(r"[\w.+/-]+", r) and re.fullmatch(r"[0-9a-f]{32}", d) for r, d in pins):
+        check = _anchor_code(pins)
+    return f'{py} -I -S -c "import sys;p=r\'{where}\';sys.path.insert(0,p);{check}from verfy.entry import main;sys.exit(main())"'
 
 
 def launcher(exe: str | None = None) -> str:
@@ -451,7 +493,7 @@ def launcher(exe: str | None = None) -> str:
     else:
         import os
         folder = os.path.dirname(os.path.dirname(os.path.abspath(hooks.__file__)))
-        py = python_launcher(sys.executable, folder)
+        py = python_launcher(sys.executable, folder, anchors())
         if py:
             return py
     return quoted(exe) or "verfy"

@@ -304,6 +304,24 @@ def cmd_policy_trust(args) -> int:
     return 0
 
 
+def cmd_policy_seal(args) -> int:
+    """0.80.0: a person, at a terminal, accepts the policy files as they are now (policyseal.py)."""
+    from . import cli029, policyseal
+    if not cli029._person("verfy policy seal"):
+        return 2
+    sealed = []
+    for p in policyseal.files():
+        if real_file(p):
+            load_policy(json.loads(p.read_text("utf-8")))  # a file that would not load is not sealed
+            sealed.append(p)
+    policyseal.seal(policyseal.files())
+    for p in sealed:
+        print(f"Sealed        {p}: it applies as written. If it changes outside Verfy's commands, only its stricter settings apply.")
+    if not sealed:
+        print("No policy file of your own here; the defaults apply.")
+    return 0
+
+
 def cmd_update(args) -> int:
     home = verfy_home()
     if args.auto:
@@ -338,6 +356,17 @@ def cmd_update(args) -> int:
         print(f"verfy update: the update did not finish (exit {code}); verfy {__version__} is still installed.", file=sys.stderr)
         return 3
     print(f"Updated to verfy {latest}. Open a new terminal to use it.")
+    refresh = updates.refresh_command()
+    if refresh:
+        # 0.80.0: the hook command pins the files it checks first; the new copy writes it again with its own
+        try:
+            r = subprocess.run(refresh, capture_output=True, text=True, timeout=180)  # noqa: S603 - this Verfy
+            ok = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        print("Hooks written again for the new version." if ok else
+              "verfy update: could not write the hooks again; run `verfy setup --write` now, or the hooks refuse every call.",
+              file=sys.stdout if ok else sys.stderr)
     # 0.73.0: the copy just installed checks itself against what verfy-dev/verfy published (PyPI wheel, provenance
     # attestation), so an update that came from somewhere else is noticed now, not later by hand
     me = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "verfy"]
@@ -2523,6 +2552,12 @@ def _posture_fix(args, found: list[dict]) -> int:
 
 def cmd_setup(args) -> int:
     home, cwd = Path.home(), Path.cwd()
+    if args.write:
+        # 0.80.0: the first setup after updating seals the policy files as they are (policyseal.py); after that only
+        # Verfy's own commands, or a person with `verfy policy seal`, can make a policy file loosen Verfy
+        from . import policyseal
+        if not (verfy_home() / policyseal.SEAL).exists() and any(real_file(p) for p in policyseal.files()):
+            policyseal.seal()
     if args.undo:
         return _setup_undo(args)
     if args.system:
@@ -3062,6 +3097,8 @@ def cmd_demo(args) -> int:
     # escalation would block everything after the first attacks; off here, so each call shows its own rule
     pol = {"agent": "demo-agent", "workspace": str(project), "on_ask": "deny", "adaptive": {"escalate": "off", "novelty": "off"}}
     atomic_write(home / "policy.json", json.dumps(pol))
+    from . import policyseal
+    policyseal.seal([home / "policy.json"], home)  # 0.80.0: Verfy's own policy for the demo
     calls = [
         ("run_command", {"command": "pytest -q"}),
         ("run_command", {"command": "rm -rf ~"}),
@@ -3178,6 +3215,9 @@ def build_parser() -> argparse.ArgumentParser:
     x = pol.add_parser("status", help="what is on and what is off in the policy in force here")
     x.add_argument("--policy", help="a policy file to read instead of the one in force")
     x.set_defaults(fn=cmd_policy_status)
+    x = pol.add_parser("seal", help="0.80.0: accept ~/.verfy/policy.json (and the team policy) as they are now, after a change made "
+                                    "outside Verfy's commands; until then only what makes Verfy stricter applies (needs a person at a terminal)")
+    x.set_defaults(fn=cmd_policy_seal)
     x = pol.add_parser("trust", help="let ./verfy.policy.json loosen Verfy too; without this it can only make Verfy stricter")
     x.add_argument("file", nargs="?", default="verfy.policy.json")
     x.set_defaults(fn=cmd_policy_trust)
@@ -3687,8 +3727,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         ap.print_help()
         return 0
+    from . import policyseal
+    seal_before = policyseal.snapshot()
     try:
         code = args.fn(args)
+        # 0.80.0: a policy file one of Verfy's commands changed while it ran is sealed as Verfy's own (policyseal.py)
+        policyseal.reseal_changed(seal_before)
     except BrokenPipeError:
         return 0
     except (FileNotFoundError, PermissionError) as e:

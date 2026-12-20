@@ -1035,6 +1035,13 @@ class _Scan:
             self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-013] Names where Verfy's code is installed "
                                                f"(`{own.group(0).strip()[:60]}`) and changes files.", authored)
             return
+        # 0.80.0: reached without naming it (site.getusersitepackages, find_spec, a wildcard, a variable's piece)
+        from .precheck import own_reach
+        reach = own_reach(text, bool(writes))
+        if reach:
+            self.add("VFY-SCRIPT-006", reach[0], f"In {where}: [VFY-SELF-013] {reach[1]}", True)
+            if reach[0] == "deny":
+                return
         for v in s.found:
             if v in s.literals or not v or len(v) > 1024 or chr(0) in v:
                 continue  # a path written out whole is the rules' to read
