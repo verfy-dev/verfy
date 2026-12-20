@@ -297,7 +297,8 @@ class Ledger:
         return salted_digest(value, self.key.hash_salt())
 
     def append(self, **kw: Any) -> dict:
-        with FileLock(self.path):
+        # 0.80.0: 30 s, as recorder.py waits; the lock is polled, so on a busy computer one writer could wait past 5 s
+        with FileLock(self.path, timeout=30.0):
             self.seq, self.prev = self._tail()
             body = build_receipt(seq=self.seq, prev=self.prev, salt=self.key.hash_salt(), **kw)
             r = sign_receipt(body, self.key)

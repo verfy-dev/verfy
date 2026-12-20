@@ -48,8 +48,10 @@ class PinnedHookCommand(unittest.TestCase):
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "session_id": "p", "cwd": str(self.d),
                               "hook_event_name": "PreToolUse"})
         env = {**os.environ, "VERFY_HOME": str(self.d / "vh"), "VERFY_UNATTENDED": "0"}
-        shell = ["bash", "-c"] if os.name != "nt" or shutil.which("bash") else ["cmd", "/c"]
-        return subprocess.run([*shell, self.cmd + " hook pre-tool-use"], input=payload, capture_output=True, text=True, env=env, timeout=120)
+        # Windows: cmd.exe, as Claude Code's hooks may run there (a runner's `bash` can be WSL's, which cannot reach this path)
+        if os.name == "nt":
+            return subprocess.run(self.cmd + " hook pre-tool-use", shell=True, input=payload, capture_output=True, text=True, env=env, timeout=120)
+        return subprocess.run(["sh", "-c", self.cmd + " hook pre-tool-use"], input=payload, capture_output=True, text=True, env=env, timeout=120)
 
     def test_pins_and_refusal(self):
         self.assertIn("verfy/entry.py", self.cmd)
