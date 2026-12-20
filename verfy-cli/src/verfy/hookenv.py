@@ -92,13 +92,28 @@ def resolve_policy(cwd: Path | None = None, workspace: str | None = None, notice
         return _guard_home(pol)
     team, user = home_file("team") / "policy.json", home_file("policy.json")
     base = team if real_file(team) else user if real_file(user) else None
+    pol = _own_policy(base, workspace, notice)
     if not real_file(project):
-        return _guard_home(load_policy(base, workspace=workspace))
+        return _guard_home(pol)
     if is_trusted(project) and base != team:
         return _guard_home(load_policy(project, workspace=workspace))
     if notice and not is_trusted(project):
         print(f"[verfy] {project} is not trusted, so only what makes Verfy stricter applies. Read it, then run `verfy policy trust`.", file=sys.stderr)
-    return _guard_home(tighten(load_policy(base, workspace=workspace), json.loads(project.read_text("utf-8"))))
+    return _guard_home(tighten(pol, json.loads(project.read_text("utf-8"))))
+
+
+def _own_policy(base: Path | None, workspace: str | None, notice: bool = False) -> dict:
+    """0.80.0: your own (or your team's) policy file loosens Verfy only as one of Verfy's own commands left it (policyseal);
+    changed any other way, only what makes Verfy stricter applies, as for a policy that came with a clone."""
+    if base is None:
+        return load_policy(None, workspace=workspace)
+    from . import policyseal
+    if policyseal.sealed(base):
+        return load_policy(base, workspace=workspace)
+    if notice:
+        print(f"[verfy] {base} was changed outside Verfy's commands, so only what makes Verfy stricter applies. "
+              "Read it, then run `verfy policy seal` yourself.", file=sys.stderr)
+    return tighten(load_policy(None, workspace=workspace), json.loads(base.read_text("utf-8")))
 
 
 def _hook_policy(cwd: str | None) -> dict:

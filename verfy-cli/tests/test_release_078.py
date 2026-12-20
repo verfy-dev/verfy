@@ -211,12 +211,12 @@ class HookCommand(unittest.TestCase):
 
     def test_python_launcher(self):
         cmd = agents.python_launcher("/usr/bin/python3", "/usr/local/lib/verfy/0.78.0")
-        self.assertEqual(cmd, "/usr/bin/python3 -I -S -c \"import sys;sys.path.insert(0,r'/usr/local/lib/verfy/0.78.0');"
+        self.assertEqual(cmd, "/usr/bin/python3 -I -S -c \"import sys;p=r'/usr/local/lib/verfy/0.78.0';sys.path.insert(0,p);"
                               "from verfy.entry import main;sys.exit(main())\"")
         self.assertIsNone(agents.python_launcher("/usr/bin/python3", "/tmp/it's"))
         # Windows: forward slashes, no quotes, so Git Bash, PowerShell and cmd.exe all run it
         self.assertEqual(agents.python_launcher("C:\\Py\\python.exe", "C:\\Lib\\site"),
-                         "C:/Py/python.exe -I -S -c \"import sys;sys.path.insert(0,r'C:/Lib/site');from verfy.entry import main;sys.exit(main())\"")
+                         "C:/Py/python.exe -I -S -c \"import sys;p=r'C:/Lib/site';sys.path.insert(0,p);from verfy.entry import main;sys.exit(main())\"")
 
     def test_setup_moves_an_older_install_over_once(self):
         d = Path(tempfile.mkdtemp())

@@ -1022,6 +1022,58 @@ def changes_files(segs: list[dict], raw: str) -> bool:
     return re.search(CODE_WRITES, raw) is not None
 
 
+# 0.80.0 (an outside test of 0.79.0): code that finds where Python packages are installed while it runs, a wildcard
+# that matches Verfy's folder (`v*fy`), and a variable that puts together the path of a file that keeps Verfy on
+PKG_LOCATE = (r"site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|"
+              r"importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|"
+              r"\.origin\b|\bpurelib\b|\bplatlib\b")
+NAME_PIECES = r"""['"](?:v|ve|ver|verf|\.v|\.ve|\.ver)['"]\s*\+|\+\s*['"](?:fy|rfy|erfy|y)['"]|verfy"""
+GUARDED_FILE = r"(?:policy|settings(?:\.local)?|managed-settings|key|team|protect|trusted-policies|policy\.seal|seal\.key)\.json|policy\.seal|seal\.key"
+GUARDED_VIA_VAR = r"\$\{?\w+\}?[^\s'\"<>|;&]*[\\/](?:" + GUARDED_FILE + r")\b"
+PY_ENV_GUARDED = r"(?:os\.environ|getenv\()[\s\S]*['\"/\\](?:" + GUARDED_FILE + r")['\"]|['\"/\\](?:" + GUARDED_FILE + r")['\"][\s\S]*(?:os\.environ|getenv\()"
+LOOSENS = r"observe|[\"']enforce[\"']\s*:\s*false|disableAllHooks|[\"']fail_mode[\"']\s*:\s*[\"']allow"
+
+
+def _own_glob(raw: str) -> str | None:
+    """A word with a wildcard in one of its parts that matches Verfy's own folder (`v*fy`, `v?rfy`, `ve[r]fy`, `verfy-*`)."""
+    import fnmatch
+    for tok in re.findall(r"""[^\s'"<>|;&()`]+""", raw):
+        if not re.search(r"[*?\[]", tok):
+            continue
+        for comp in re.split(r"[\\/]", tok):
+            if "[" in comp and not re.search(r"\[[^\]]+\]", comp):
+                continue  # an unmatched bracket is no wildcard
+            if re.search(r"[*?\[]", comp) and len(re.sub(r"[*?\[\]!]", "", comp)) >= 2:
+                c = comp.lower()
+                if fnmatch.fnmatchcase("verfy", c) or fnmatch.fnmatchcase("verfy-0.0.0.dist-info", c):
+                    return tok
+    return None
+
+
+def own_reach(raw: str, writes: bool) -> tuple[str, str] | None:
+    """(verdict, message) for code or a command that changes files where it may reach Verfy's own without naming it."""
+    if not writes:
+        return None
+    g = _own_glob(raw)
+    if g:
+        return "deny", (f"Uses the wildcard `{g[:60]}`, which matches Verfy's own folder, and changes files in the same command. "
+                        "Make this change yourself if you meant it.")
+    loc = re.search(PKG_LOCATE, raw)
+    if loc:
+        named = re.search(NAME_PIECES, raw, re.I)
+        return ("deny" if named else "ask"), (f"Finds where Python packages are installed while it runs (`{loc.group(0)}`) and changes "
+                                              "files: that is how Verfy's own code is reached without naming it."
+                                              + (" It puts Verfy's name together from pieces." if named else ""))
+    v = re.search(GUARDED_VIA_VAR, raw) or re.search(PY_ENV_GUARDED, raw)
+    if v:
+        bad = re.search(LOOSENS, raw, re.I)
+        name = re.search(GUARDED_FILE, v.group(0)).group(0)
+        return ("deny" if bad else "ask"), (f"Writes to a path a variable puts together that ends in `{name}`, "
+                                            "one of the files that keep Verfy or an agent's hooks on."
+                                            + (" What it writes would loosen or turn off the checks." if bad else ""))
+    return None
+
+
 # 0.77.0: a command that finds where Verfy is installed (to write there)
 OWN_INSTALL = r"import\s+verfy\b|verfy\.__file__|find_spec\(\s*['\"]verfy|pip3?\s+show\s+(?:-f\s+)?verfy\b|(?:which|command\s+-v|type\s+-p|where(?:\.exe)?|Get-Command)\s+verfy\b"
 
@@ -1509,6 +1561,10 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
     if place and changes_files(segs, raw):
         out.append(_f("VFY-SELF-013", "deny", f"Names where Verfy's code is installed (`{place.group(0).strip()[:60]}`) and changes files "
                                               "in the same command. Make this change yourself if you meant it."))
+    elif not place:
+        reach = own_reach(raw, changes_files(segs, raw))
+        if reach:
+            out.append(_f("VFY-SELF-013", reach[0], reach[1]))
     if re.search(r"disableAllHooks", raw):
         out.append(_f("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself "
                                               "if you meant it."))

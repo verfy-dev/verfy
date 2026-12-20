@@ -51,10 +51,12 @@ RUNS_LATER = {
     "gemfile": "bundler", "rakefile": "rake",
     "jenkinsfile": "Jenkins", ".gitlab-ci.yml": "GitLab CI", "bitbucket-pipelines.yml": "Bitbucket Pipelines",
     "azure-pipelines.yml": "Azure Pipelines", ".travis.yml": "Travis CI",
+    "tox.ini": "tox",  # 0.80.0 (an outside test of 0.79.0): its commands run on `tox`
 }
 # 0.78.0 (an outside test of 0.77.0): files an editor, a dev container, git or direnv runs by themselves
 EDITOR_PATHS = (("*/.vscode/tasks.json", "VS Code (its tasks)"), ("*/.devcontainer/devcontainer.json", "Dev Containers"),
                 ("*/.devcontainer.json", "Dev Containers"), ("*/.devcontainer/*/devcontainer.json", "Dev Containers"),
+                ("*/.cargo/config.toml", "cargo (its config)"), ("*/.cargo/config", "cargo (its config)"),
                 ("*/.husky/*", "git, through husky"), ("*/.githooks/*", "git (a hooks folder)"), ("*/.git-hooks/*", "git (a hooks folder)"),
                 ("*/lefthook.yml", "git, through lefthook"), ("*/.lefthook.yml", "git, through lefthook"),
                 ("*/lefthook-local.yml", "git, through lefthook"), ("*/.pre-commit-config.yaml", "git, through pre-commit"),
@@ -305,6 +307,38 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
             if kind == "Dev Containers" and re.search(r'"initializeCommand"', added):
                 out.append(_f("VFY-SUPPLY-005", "ask", f"Adds an initializeCommand to {show}: it runs on this computer itself, "
                               "outside the container, whenever the container is built."))
+        elif kind == "tox":
+            # the lines of commands, commands_pre and commands_post, each as a line of shell; tox's own substitutions
+            # put in as what they stand for
+            lines, inside = [], False
+            for ln in added.splitlines():
+                m = re.match(r"^\s*(commands(?:_pre|_post)?|allowlist_externals)\s*=\s*(.*)$", ln)
+                if m:
+                    inside = m.group(1) != "allowlist_externals"
+                    if inside and m.group(2).strip():
+                        lines.append(m.group(2))
+                    continue
+                if inside and ln[:1] in (" ", "\t") and ln.strip():
+                    lines.append(ln.strip())
+                elif ln.strip():
+                    inside = False
+            body = "\n".join(re.sub(r"\{env:HOME[^}]*\}", "~", re.sub(r"\{posargs[^}]*\}", "", x)) for x in lines)
+            lang = "sh"
+        elif kind == "cargo (its config)":
+            # runner, rustc-wrapper and linker are programs cargo starts on every build, run or test
+            progs = [m.group(2) for m in re.finditer(r"^\s*(runner|rustc-wrapper|rustc-workspace-wrapper|linker)\s*=\s*(.+)$", added, re.M)]
+            lines = []
+            for v in progs:
+                v = v.strip()
+                try:
+                    v = json.loads(v) if v.startswith(("[", '"')) else v.strip("'")
+                except ValueError:
+                    v = v.strip("\"'")
+                lines.append(" ".join(str(x) for x in v) if isinstance(v, list) else str(v))
+            if lines:
+                out.append(_f("VFY-SUPPLY-005", "ask", f"Sets a program in {show} that cargo starts by itself on every build, run "
+                              f"or test (`{lines[0][:60]}`): it runs on this computer and on every one that builds the project."))
+            body, lang = "\n".join(lines), "sh"
         elif kind in ("git, through lefthook", "git, through pre-commit"):
             body = "\n".join(m.group(1) for m in re.finditer(r"^\s*(?:run|entry)\s*:\s*[|>]?-?\s*(.*)$", added, re.M))
             lang = "sh"

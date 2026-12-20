@@ -25,7 +25,7 @@ command:
 
 A developer, or an agent running as one, can change neither the copy, nor its manifest, nor the hook settings. An
 administrator still can. Agents Verfy hooks into: Claude Code, Cursor, Codex CLI, Gemini CLI, GitHub Copilot, Windsurf
-and Devin; MCP servers of any agent through the gateway (`verfy setup --write`).
+and Devin, all under the same policy and the same rules; MCP servers of any agent through the gateway (`verfy setup --write`).
 
 ## One policy for the team
 
@@ -35,6 +35,9 @@ in Cloud, and `/api/v1/policies/simulate` shows what a new one would have done t
 `verfy policy rollout` tries a policy in the shadow on one computer first.
 
 ## Identity and roles (Verfy Cloud)
+
+These are in Verfy Cloud today, at https://verfy.dev/dashboard (the admin panel: devices, team, policies, approvals, audit log):
+
 
 - Single sign-on with SAML 2.0 (Okta, Microsoft Entra ID, Google Workspace and other identity providers).
 - SCIM 2.0 (`/api/scim/v2/Users`) for adding and removing people from the identity provider.

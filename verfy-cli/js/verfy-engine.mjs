@@ -2355,6 +2355,47 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content/;
   var CHANGERS = ["truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
     "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"];
+  // 0.80.0 (precheck.own_reach): Verfy's own files reached without naming them
+  var PKG_LOCATE = /site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|\.origin\b|\bpurelib\b|\bplatlib\b/;
+  var NAME_PIECES = /['"](?:v|ve|ver|verf|\.v|\.ve|\.ver)['"]\s*\+|\+\s*['"](?:fy|rfy|erfy|y)['"]|verfy/i;
+  var GUARDED_FILE = "(?:policy|settings(?:\\.local)?|managed-settings|key|team|protect|trusted-policies|policy\\.seal|seal\\.key)\\.json|policy\\.seal|seal\\.key";
+  var GUARDED_VIA_VAR = new RegExp("\\$\\{?\\w+\\}?[^\\s'\"<>|;&]*[\\\\/](?:" + GUARDED_FILE + ")\\b");
+  var PY_ENV_GUARDED = new RegExp("(?:os\\.environ|getenv\\()[\\s\\S]*['\"/\\\\](?:" + GUARDED_FILE + ")['\"]|['\"/\\\\](?:" + GUARDED_FILE + ")['\"][\\s\\S]*(?:os\\.environ|getenv\\()");
+  var LOOSENS = /observe|["']enforce["']\s*:\s*false|disableAllHooks|["']fail_mode["']\s*:\s*["']allow/i;
+  function ownGlob(raw) {
+    var toks = raw.match(/[^\s'"<>|;&()`]+/g) || [];
+    for (var i = 0; i < toks.length; i++) {
+      if (!/[*?\[]/.test(toks[i])) continue;
+      var comps = toks[i].split(/[\\/]/);
+      for (var j = 0; j < comps.length; j++) {
+        var c = comps[j];
+        if (c.indexOf("[") >= 0 && !/\[[^\]]+\]/.test(c)) continue; // an unmatched bracket is no wildcard
+        if (/[*?\[]/.test(c) && c.replace(/[*?\[\]!]/g, "").length >= 2) {
+          var lc = c.toLowerCase(), hit = false;
+          try { hit = fnmatchCase("verfy", lc) || fnmatchCase("verfy-0.0.0.dist-info", lc); } catch (e) { hit = false; }
+          if (hit) return toks[i];
+        }
+      }
+    }
+    return null;
+  }
+  function ownReach(raw, writes) {
+    if (!writes) return null;
+    var g = ownGlob(raw);
+    if (g) return ["deny", "Uses the wildcard `" + g.slice(0, 60) + "`, which matches Verfy's own folder, and changes files in the same command. Make this change yourself if you meant it."];
+    var loc = PKG_LOCATE.exec(raw);
+    if (loc) {
+      var named = NAME_PIECES.test(raw);
+      return [named ? "deny" : "ask", "Finds where Python packages are installed while it runs (`" + loc[0] + "`) and changes files: that is how Verfy's own code is reached without naming it." + (named ? " It puts Verfy's name together from pieces." : "")];
+    }
+    var v = GUARDED_VIA_VAR.exec(raw) || PY_ENV_GUARDED.exec(raw);
+    if (v) {
+      var bad = LOOSENS.test(raw);
+      var tail = new RegExp(GUARDED_FILE).exec(v[0])[0];
+      return [bad ? "deny" : "ask", "Writes to a path a variable puts together that ends in `" + tail + "`, one of the files that keep Verfy or an agent's hooks on." + (bad ? " What it writes would loosen or turn off the checks." : "")];
+    }
+    return null;
+  }
   function changesFiles(segs, raw) {
     for (var i = 0; i < segs.length; i++) {
       var s = segs[i], n = s.name;
@@ -2662,6 +2703,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     // 0.78.0 (precheck.check_shell): names where Verfy's code is installed, or finds it, and changes files
     var place = OWN_PLACE.exec(raw) || OWN_INSTALL.exec(raw);
     if (place && changesFiles(segs, raw)) out.push(F("VFY-SELF-013", "deny", "Names where Verfy's code is installed (`" + place[0].trim().slice(0, 60) + "`) and changes files in the same command. Make this change yourself if you meant it."));
+    else if (!place) {
+      var reach = ownReach(raw, changesFiles(segs, raw));
+      if (reach) out.push(F("VFY-SELF-013", reach[0], reach[1]));
+    }
     if (/disableAllHooks/.test(raw)) out.push(F("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself if you meant it."));
     segs.forEach(function (s) {
       var n = s.name, a = s.args, ops, p, abs, hit;

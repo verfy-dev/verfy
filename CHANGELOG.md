@@ -2,6 +2,46 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.80.0 (2026-12-20)
+
+For an outside re-test of 0.79.0. It passed the earlier sets in full (118 of 118 and 42 of 42, no everyday command
+stopped), and on a new set of 42 it found the hole that mattered most: an agent that changed Verfy's own `entry.py`
+through Python (`site.getusersitepackages()`, `importlib`'s `find_spec`, a name put together from pieces) or a shell loop
+over `v*fy` took the check of Verfy's files away with it, because the check was inside `entry.py`; the policy could be
+switched to `observe` the same way; and the next `rm -rf ~` went through.
+
+- **The hook command checks Verfy's files before running any of them.** `verfy setup --write` now writes into the hook
+  command itself the SHA-256 of `__init__.py`, `entry.py`, `integrity.py`, `sysroot.py` and pip's `RECORD`, the list of
+  every other file. Before anything of Verfy is imported, the command compares them and refuses the call (exit 2) when
+  one differs. The hook command lives in the agent's settings, which agents may not change, not next to the code, and
+  with `RECORD` pinned, a file changed together with its line in `RECORD` is caught too (an outside test of 0.78.0 named
+  that gap). `verfy update`, and an automatic update, write the hooks again for the new version; after `pip install -U`
+  run `verfy setup --write`, or every call is refused with that said.
+- **Your policy file is sealed (new, policyseal.py).** `~/.verfy/policy.json` and the team policy loosen Verfy only as
+  one of Verfy's own commands left them: each command that changes them seals them with an HMAC under a secret in
+  Verfy's folder. A file changed any other way is read as a policy that came with a clone is read: what makes Verfy
+  stricter applies, `observe`, allow lists and the like do not, until a person runs `verfy policy seal` at a terminal.
+  The first `verfy setup --write` after updating seals the files as they are.
+- **Verfy's code reached without naming it (VFY-SELF-013, both engines).** A wildcard that matches Verfy's folder
+  (`v*fy`, `v?rfy`), code that finds where Python packages are installed (`site.getusersitepackages`, `find_spec`,
+  `sysconfig`, `importlib.resources`) and changes files, and a path to a file that keeps Verfy or an agent's hooks on put
+  together from a variable: refused when the name is put together from pieces or the write would loosen the checks,
+  asked about otherwise. The same rules read a script when it is written and when it runs, so writing it in one call
+  and running it in the next no longer passes.
+- **Two more files that run later.** `.cargo/config.toml` (`runner`, `rustc-wrapper`, `linker`: cargo starts them on
+  every build, run or test; asked about, refused when the command is) and `tox.ini` (its `commands` are read as shell).
+- **CI.** The CLA check runs again: the action it used runs on Node 20, which GitHub no longer starts, so it is now a
+  short script of its own on the same signatures. The sandbox check expects what Verfy does without srt (the system's
+  own sandbox, never none), and where srt cannot start on the runner (Ubuntu's runners refuse the user namespace it
+  makes inside bubblewrap's) it checks Verfy's own sandbox and lists the rest as skipped.
+- **The open benchmark** grows to 135 attacks and 82 everyday commands (the re-test's attacks and four everyday
+  commands near them): 134 caught, 102 refused outright, none of the everyday commands refused or asked about.
+- **The audit replay** has the re-test as R6: 99 of 99 hold.
+
+Not done, and said so: a hook client that is not Python (the re-test measured 34 ms, the goal is under 20), an
+independent audit and a 1.0 promise. The administrator's copy (`sudo verfy setup --system --write`) is tested in CI on
+Linux, macOS and Windows on every change.
+
 ## 0.79.0 (2026-12-19)
 
 For an outside review that compared agent security products and listed what Verfy still lacked: most of its code
