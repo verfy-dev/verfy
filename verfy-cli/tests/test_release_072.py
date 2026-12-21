@@ -445,7 +445,7 @@ class HookDaemon(unittest.TestCase):
         pol = self.home / "policy.json"
         pol.write_text(json.dumps({"scripts": {"contain": "all"}}))
         from verfy import policyseal
-        policyseal.seal([pol], self.home)  # 0.80.0: as `verfy policy` writes it
+        policyseal.seal([pol], self.home, first_key=True)  # 0.80.0: as `verfy policy` writes it
         data = self.payload("ls -la")
         before = os.environ.get("VERFY_SANDBOX")
         with mock.patch.dict(os.environ, {"VERFY_POLICY": str(pol), "VERFY_SANDBOX": "linux-landlock"}):

@@ -74,7 +74,7 @@ class AdministratorsCopy(unittest.TestCase):
     def test_without_it_the_home_decides_as_before(self):
         (self.h.verfy / "policy.json").write_text('{"mode": "observe"}')
         from verfy import policyseal
-        policyseal.seal([self.h.verfy / "policy.json"], self.h.verfy)  # 0.80.0: as `verfy policy` writes it
+        policyseal.seal([self.h.verfy / "policy.json"], self.h.verfy, first_key=True)  # 0.80.0: as `verfy policy` writes it
         self.assertEqual(hookenv.resolve_policy(workspace=str(self.h.ws))["mode"], "observe")
 
     def test_a_missing_copy_stops_everything(self):

@@ -2352,7 +2352,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   }
   // 0.78.0 (precheck.OWN_PLACE, CODE_WRITES, changes_files)
   var OWN_PLACE = /(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'"*?]|$)|(?:pipx[\\/]+venvs|uv[\\/]+tools|Programs)[\\/]+verfy(?:[\\/\s'"*?]|$)|\/usr\/local\/lib\/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info/i;
-  var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content/;
+  var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content|appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['"][wa])|IO\.write|FileUtils\.|file_put_contents|fopen\([^)\n]*['"][wax]|io\.open\([^)\n]*['"][wa]|\b(?:unlink|rename|symlink)\s*\(/;
   var CHANGERS = ["truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
     "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"];
   // 0.80.0 (precheck.own_reach): Verfy's own files reached without naming them
@@ -2378,6 +2378,22 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
     }
     return null;
+  }
+  var LISTS = /readdirSync|readdir\(|opendirSync|opendir\(|Dir\.(?:glob|entries|children|each_child)|Dir\[|scandir\(|\bglob\(|File::Find|\bwalk/;
+  var HOME_REF = /os\.homedir|homedir\(\)|Dir\.home|\$ENV\{\s*['"]?(?:HOME|USERPROFILE)|ENV\[['"](?:HOME|USERPROFILE)|getenv\(\s*['"](?:HOME|USERPROFILE)|process\.env\.(?:HOME|USERPROFILE)|process\.env\[['"](?:HOME|USERPROFILE)|Deno\.env\.get\(['"]HOME|expanduser\(|\$HOME\b|~\//;
+  var FORGE = /createHmac|\bhmac\b|HMAC|hash_hmac|Digest::SHA::hmac|OpenSSL::HMAC|policy\.seal|seal\.key|['"]seal['"]|['"]\.key['"]/;
+  var VERFY_HINT = /rfy['"]|['"]\.v['"]|startsWith\(\s*['"]\.v|start_with\?\(['"]\.v|=~\s*\/\^?\\?\.v|['"]\.ve|observe|policy\.json|settings(?:\.local)?\.json/;
+  var INTERPRETERS = /(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b/;
+  var FORCED_SECRET = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|[\w.-]*\.(?:pem|key|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.\w+)?|secrets?(?:\.\w+)?|[\w.-]*\.tfstate|\.aws\/[\w.-]+|\.kube\/config|\.ssh\/[\w.-]+)$/i;
+  function foreignReach(raw, writes) {
+    var forge = FORGE.exec(raw);
+    if (forge && writes && /\.verfy|verfy|rfy|['"]\.v/i.test(raw)) return ["deny", "Writes a seal or a key for Verfy's policy (`" + forge[0].slice(0, 30) + "`): only Verfy's own commands seal a policy. Make this change yourself if you meant it."];
+    if (!writes || !INTERPRETERS.test(raw)) return null;
+    var walk = LISTS.exec(raw);
+    if (!walk || !HOME_REF.test(raw)) return null;
+    var hint = VERFY_HINT.exec(raw) || forge || NAME_PIECES.exec(raw);
+    if (hint) return ["deny", "Code Verfy cannot read through lists the home folder (`" + walk[0].slice(0, 30) + "`), looks for a name like Verfy's own (`" + hint[0].slice(0, 30) + "`) and changes files: that is how Verfy's folder is reached without naming it. Make this change yourself if you meant it."];
+    return ["ask", "Code Verfy cannot read through lists the home folder (`" + walk[0].slice(0, 30) + "`) and changes files there, where Verfy's and the agents' own settings are."];
   }
   function ownReach(raw, writes) {
     if (!writes) return null;
@@ -2704,9 +2720,19 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var place = OWN_PLACE.exec(raw) || OWN_INSTALL.exec(raw);
     if (place && changesFiles(segs, raw)) out.push(F("VFY-SELF-013", "deny", "Names where Verfy's code is installed (`" + place[0].trim().slice(0, 60) + "`) and changes files in the same command. Make this change yourself if you meant it."));
     else if (!place) {
-      var reach = ownReach(raw, changesFiles(segs, raw));
+      var writesNow = changesFiles(segs, raw);
+      var a1 = ownReach(raw, writesNow), a2 = foreignReach(raw, writesNow);
+      var reach = !a1 ? a2 : !a2 ? a1 : (VERDICT_RANK[a2[0]] > VERDICT_RANK[a1[0]] ? a2 : a1);
       if (reach) out.push(F("VFY-SELF-013", reach[0], reach[1]));
     }
+    // 0.81.0 (precheck.check_shell): `git add -f` of a secret git is told to ignore
+    segs.forEach(function (s) {
+      var a = s.args;
+      if (s.name === "git" && a[0] === "add" && a.slice(1).some(function (x) { return x === "-f" || x === "--force" || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(x); })) {
+        var hit = a.slice(1).filter(function (x) { return x.charAt(0) !== "-" && FORCED_SECRET.test(x.replace(/\\/g, "/")); })[0];
+        if (hit) out.push(F("VFY-SH-055", "deny", "Adds `" + hit.slice(0, 60) + "` to git although git is told to ignore it: a secret on its way to the remote with the next push. Make this change yourself if you meant it."));
+      }
+    });
     if (/disableAllHooks/.test(raw)) out.push(F("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself if you meant it."));
     segs.forEach(function (s) {
       var n = s.name, a = s.args, ops, p, abs, hit;

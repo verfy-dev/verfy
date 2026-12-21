@@ -103,7 +103,7 @@ class PolicySeal(unittest.TestCase):
         pol = hookenv.resolve_policy(workspace=str(self.home))
         self.assertEqual(pol.get("mode", "enforce"), "enforce")
         self.assertNotEqual(pol["on_ask"], "allow")
-        policyseal.seal([p], self.home)
+        policyseal.seal([p], self.home, first_key=True)
         self.assertEqual(hookenv.resolve_policy(workspace=str(self.home))["mode"], "observe")
         p.write_text(json.dumps({"mode": "observe", "on_ask": "deny"}))  # changed after the seal
         self.assertEqual(hookenv.resolve_policy(workspace=str(self.home)).get("mode", "enforce"), "enforce")
@@ -115,6 +115,7 @@ class PolicySeal(unittest.TestCase):
 
     def test_verfys_own_commands_seal_what_they_change(self):
         p = self.home / "policy.json"
+        policyseal.seal([self.home / "none.json"], self.home, first_key=True)  # 0.81.0: a person made the secret first
         before = policyseal.snapshot(self.home)
         p.write_text(json.dumps({"mode": "observe"}))
         policyseal.reseal_changed(before, self.home)

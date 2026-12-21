@@ -67,11 +67,27 @@ def _seals(home: Path) -> dict:
         return {}
 
 
-def seal(paths: list[Path] | None = None, home: Path | None = None) -> None:
-    """Seal these policy files as they are now (a file that is not there loses its seal)."""
+class NoKey(RuntimeError):
+    """There is no secret to seal with yet, and only a person at a terminal makes the first one."""
+
+
+def person() -> bool:
+    import sys
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def seal(paths: list[Path] | None = None, home: Path | None = None, first_key: bool = False) -> None:
+    """Seal these policy files as they are now (a file that is not there loses its seal). 0.81.0: the first secret is
+    made only when `first_key` says a person asked for it (`verfy policy seal`, `verfy setup --write` at a terminal):
+    an outside re-test of 0.80.0 had an agent make the secret itself, then seal an observe policy with it."""
     from .fileio import atomic_write
     home = home or verfy_home()
-    key = _key(home, True)
+    key = _key(home, first_key)
+    if key is None:
+        raise NoKey("no seal secret yet: run `verfy policy seal` yourself")
     data = _seals(home)
     for p in paths or files(home):
         d = _digest(p)
@@ -83,14 +99,26 @@ def seal(paths: list[Path] | None = None, home: Path | None = None) -> None:
     atomic_write(home / SEAL, json.dumps(data, indent=2) + "\n", mode=0o600)
 
 
-def sealed(path: Path, home: Path | None = None) -> bool:
+def sealed_bytes(path: Path, home: Path | None = None) -> bytes | None:
+    """The file's bytes when they are what Verfy sealed, else None. 0.81.0: the bytes checked are the bytes used, read
+    once, so a file swapped between the check and the read is not taken (a race an outside re-test of 0.80.0 named)."""
     home = home or verfy_home()
     key = _key(home, False)
-    d = _digest(path)
-    if key is None or d is None:
-        return False
+    if key is None:
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
     want = _seals(home).get(str(Path(path).resolve()))
-    return isinstance(want, str) and hmac.compare_digest(want, _mac(key, Path(path), d))
+    if isinstance(want, str) and hmac.compare_digest(want, _mac(key, Path(path), hashlib.sha256(raw).hexdigest())):
+        return raw
+    return None
+
+
+def sealed(path: Path, home: Path | None = None) -> bool:
+    return sealed_bytes(path, home) is not None
 
 
 def snapshot(home: Path | None = None) -> dict[str, str | None]:
@@ -103,6 +131,6 @@ def reseal_changed(before: dict[str, str | None], home: Path | None = None) -> N
     try:
         changed = [Path(p) for p, d in before.items() if _digest(Path(p)) != d]
         if changed:
-            seal(changed, home)
-    except OSError:
-        pass
+            seal(changed, home, first_key=person())
+    except (OSError, NoKey):
+        pass  # unsealed: only what makes Verfy stricter applies until a person seals it

@@ -314,7 +314,7 @@ def cmd_policy_seal(args) -> int:
         if real_file(p):
             load_policy(json.loads(p.read_text("utf-8")))  # a file that would not load is not sealed
             sealed.append(p)
-    policyseal.seal(policyseal.files())
+    policyseal.seal(policyseal.files(), first_key=True)
     for p in sealed:
         print(f"Sealed        {p}: it applies as written. If it changes outside Verfy's commands, only its stricter settings apply.")
     if not sealed:
@@ -2557,7 +2557,11 @@ def cmd_setup(args) -> int:
         # Verfy's own commands, or a person with `verfy policy seal`, can make a policy file loosen Verfy
         from . import policyseal
         if not (verfy_home() / policyseal.SEAL).exists() and any(real_file(p) for p in policyseal.files()):
-            policyseal.seal()
+            try:
+                policyseal.seal(first_key=policyseal.person())
+            except policyseal.NoKey:
+                print("verfy: your policy file is not sealed (setup did not run at a terminal); until you run `verfy policy seal` "
+                      "yourself, only its stricter settings apply.", file=sys.stderr)
     if args.undo:
         return _setup_undo(args)
     if args.system:
@@ -3098,7 +3102,7 @@ def cmd_demo(args) -> int:
     pol = {"agent": "demo-agent", "workspace": str(project), "on_ask": "deny", "adaptive": {"escalate": "off", "novelty": "off"}}
     atomic_write(home / "policy.json", json.dumps(pol))
     from . import policyseal
-    policyseal.seal([home / "policy.json"], home)  # 0.80.0: Verfy's own policy for the demo
+    policyseal.seal([home / "policy.json"], home, first_key=True)  # 0.80.0: Verfy's own policy for the demo, in its own home
     calls = [
         ("run_command", {"command": "pytest -q"}),
         ("run_command", {"command": "rm -rf ~"}),

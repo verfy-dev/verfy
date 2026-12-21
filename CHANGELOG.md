@@ -2,6 +2,42 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.81.0 (2026-12-21)
+
+For an outside re-test of 0.80.0. It found that the seal on the policy file could be forged from Node: code that listed
+the home folder found Verfy's folder without naming it, read the seal's secret (or made one when there was none),
+wrote an observe policy and its HMAC, and the next `rm -rf ~` went through. Python code was read and refused; Node,
+Perl and Ruby code was not read at all.
+
+- **What code does, whatever its language (VFY-SELF-013, both engines).** Code run by Node, Perl, Ruby, PHP, Lua, awk
+  and other interpreters Verfy does not read line by line is checked for what it does: it lists the home folder (or a
+  folder named from HOME) and changes files. That is asked about; it is refused when the code also builds a name like
+  Verfy's (`'.v'`, `endsWith('rfy')`), a policy or a seal. Writing a seal or a key for Verfy's policy (`createHmac`
+  with `seal.key` or `policy.seal`) is refused in any language. Writes in those languages (`writeFileSync`, Perl's
+  `open(F, ">")`, `File.write`, `file_put_contents`, `io.open`) now count as writes, so a wildcard such as `v*fy` that
+  reaches Verfy's code is refused in them too. Scripts in those languages are checked the same way when written and
+  when run.
+- **The seal's secret is one of Verfy's secrets.** Reading `~/.verfy/seal.key` is refused like reading the signing key
+  (VFY-SELF-006). Only a person at a terminal makes the first secret (`verfy policy seal`, or `verfy setup --write` run
+  at a terminal): a command an agent runs no longer makes one, and without it a policy file only tightens. The bytes
+  of the policy that the seal is checked on are the bytes that are used, read once, so a file swapped between the
+  check and the read is not taken.
+- **Four more files that run later.** A `Taskfile.yml` (its `cmds`), a `.bazelrc` (`--workspace_status_command`,
+  `--run_under`: asked about, refused when the command is), a `docker-compose.yml` (a service that is privileged, mounts
+  `/`, the Docker socket or the home, or shares the host's processes or network: asked about; privileged with the whole
+  disk: refused) and a `Gemfile` that evaluates or runs code it downloads (refused).
+- **`git add -f` of a secret (VFY-SH-055).** Adding `.env`, a key, a certificate store, credentials or a Terraform state
+  with `-f` or `--force`, past the `.gitignore` that keeps it out, is refused. `secret-tool lookup` and `keyctl print`
+  are asked about, like macOS's `security find-generic-password`.
+- **CLA.** The check runs on `pull_request` and its own result is the check; a signature is recorded from the comment
+  and the check runs again. Workflows on `pull_request_target` have not started on this repository since 10 December.
+- **The open benchmark** has 144 attacks and 86 everyday commands; **the audit replay** has the re-test as R7: 108 of 108.
+
+Not done, and said so: no secret kept in the person's own account is out of reach of code that runs as that person.
+The seal and these rules make the policy much harder to change unseen; what holds against an agent that can run any
+code is the administrator's copy (`sudo verfy setup --system --write`, `sudo verfy protect on`), tested in CI on Linux,
+macOS and Windows on every change. A hook client that is not Python is still to come.
+
 ## 0.80.0 (2026-12-20)
 
 For an outside re-test of 0.79.0. It passed the earlier sets in full (118 of 118 and 42 of 42, no everyday command

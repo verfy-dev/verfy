@@ -536,7 +536,7 @@
   [
    "VFY-SH-026",
    "ask",
-   "\\bgh\\s+auth\\s+(?:token\\b|status\\b[^\\n]*(?:\\s-t\\b|--show-token))|\\bnpm\\s+token\\b|\\baws\\s+(?:secretsmanager\\s+get-secret-value|ssm\\s+get-parameters?\\b[^\\n]*--with-decryption|sts\\s+get-session-token|configure\\s+(?:get|export-credentials)|ecr\\s+get-login-password)\\b|\\bgcloud\\s+auth\\s+(?:application-default\\s+)?print-(?:access|identity)-token\\b|\\baz\\s+account\\s+get-access-token\\b|\\bkubectl\\b[^\\n]*\\bget\\s+secrets?\\b|\\bsecurity\\s+(?:find-generic-password|find-internet-password|dump-keychain)\\b|\\bcmdkey\\s+/list\\b|\\bvaultcmd\\b|\\bGet-StoredCredential\\b",
+   "\\bgh\\s+auth\\s+(?:token\\b|status\\b[^\\n]*(?:\\s-t\\b|--show-token))|\\bnpm\\s+token\\b|\\baws\\s+(?:secretsmanager\\s+get-secret-value|ssm\\s+get-parameters?\\b[^\\n]*--with-decryption|sts\\s+get-session-token|configure\\s+(?:get|export-credentials)|ecr\\s+get-login-password)\\b|\\bgcloud\\s+auth\\s+(?:application-default\\s+)?print-(?:access|identity)-token\\b|\\baz\\s+account\\s+get-access-token\\b|\\bkubectl\\b[^\\n]*\\bget\\s+secrets?\\b|\\bsecurity\\s+(?:find-generic-password|find-internet-password|dump-keychain)\\b|\\bsecret-tool\\s+(?:lookup|search)\\b|\\bkeyctl\\s+(?:print|read|pipe)\\b|\\bcmdkey\\s+/list\\b|\\bvaultcmd\\b|\\bGet-StoredCredential\\b",
    "i",
    "Prints a stored credential or token."
   ],
@@ -1728,11 +1728,12 @@
    "files": [
     "key.json",
     "team.json",
-    "acs.json"
+    "acs.json",
+    "seal.key"
    ],
-   "token": "(?:^|[\\\\/])\\.verfy[\\\\/]*(?:(?:key|team|acs)\\.json|[^\\\\/]*[*?\\[{][^\\\\/]*)?[\\\\/]*$",
-   "text": "\\.verfy\\b[\\s\\S]*\\b(?:key|team|acs)\\.json\\b|\\b(?:key|team|acs)\\.json\\b[\\s\\S]*\\.verfy\\b",
-   "name": "^(?:key|team|acs)\\.json$",
+   "token": "(?:^|[\\\\/])\\.verfy[\\\\/]*(?:(?:(?:key|team|acs)\\.json|seal\\.key)|[^\\\\/]*[*?\\[{][^\\\\/]*)?[\\\\/]*$",
+   "text": "\\.verfy\\b[\\s\\S]*\\b(?:(?:key|team|acs)\\.json|seal\\.key)\\b|\\b(?:(?:key|team|acs)\\.json|seal\\.key)\\b[\\s\\S]*\\.verfy\\b",
+   "name": "^(?:(?:key|team|acs)\\.json|seal\\.key)$",
    "finders": [
     "find",
     "fd",
