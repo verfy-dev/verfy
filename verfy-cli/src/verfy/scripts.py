@@ -1008,6 +1008,14 @@ class _Scan:
                 self.py_paths(text, where, authored, here)
             except Exception:  # noqa: BLE001 - this only adds to what the reading found
                 pass
+        elif lang not in ("sh", "ps", "bat", "make"):
+            # 0.81.0: Node, Perl, Ruby, PHP, Lua...: what the code does to Verfy's files, whatever the language
+            from .precheck import CODE_WRITES, foreign_reach, own_reach
+            writes = bool(re.search(CODE_WRITES, text))
+            from .precheck import strongest
+            reach = strongest(own_reach(text, writes), foreign_reach({"js": "node", "rb": "ruby", "pl": "perl"}.get(lang, lang) + " -e " + text, writes))
+            if reach:
+                self.add("VFY-SCRIPT-006", reach[0], f"In {where}: [VFY-SELF-013] {reach[1]}", True)
         named = any(f"In {where}" in f["message"] and "[VFY-SELF-006]" in f["message"] for f in self.out[before:])
         if not named and rx(SECRET["text"], "i").search(text):  # the folder and the file named apart, e.g. in a path join
             self.add("VFY-SCRIPT-001", "deny", f"In {where}: [VFY-SELF-006] Names Verfy's folder and its signing key or device token.", authored)

@@ -108,8 +108,9 @@ def _own_policy(base: Path | None, workspace: str | None, notice: bool = False) 
     if base is None:
         return load_policy(None, workspace=workspace)
     from . import policyseal
-    if policyseal.sealed(base):
-        return load_policy(base, workspace=workspace)
+    raw = policyseal.sealed_bytes(base)
+    if raw is not None:
+        return load_policy(json.loads(raw.decode("utf-8")), workspace=workspace)  # the bytes that were checked
     if notice:
         print(f"[verfy] {base} was changed outside Verfy's commands, so only what makes Verfy stricter applies. "
               "Read it, then run `verfy policy seal` yourself.", file=sys.stderr)

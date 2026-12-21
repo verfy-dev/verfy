@@ -1005,7 +1005,11 @@ OWN_PLACE = (r"(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'\"*?]|$)|(?:pipx[\\/]+
              r"/usr/local/lib/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info")
 # what changes a file, inside code a command hands to an interpreter
 CODE_WRITES = (r"open\([^)\n]*['\"][wax]b?\+?['\"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|"
-               r"writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content")
+               r"writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content|"
+               # 0.81.0: Node, Perl, Ruby, PHP and Lua (an outside re-test of 0.80.0 wrote through them)
+               r"appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|"
+               r"\bopen\s*\(?\s*\*?\w+\s*,\s*['\"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['\"][wa])|IO\.write|FileUtils\.|"
+               r"file_put_contents|fopen\([^)\n]*['\"][wax]|io\.open\([^)\n]*['\"][wa]|\b(?:unlink|rename|symlink)\s*\(")
 CHANGERS = {"truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
             "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"}
 
@@ -1050,6 +1054,44 @@ def _own_glob(raw: str) -> str | None:
     return None
 
 
+# 0.81.0 (an outside re-test of 0.80.0): code in a language Verfy does not read line by line (Node, Perl, Ruby, PHP,
+# Lua...) found Verfy's folder by listing the home folder, read the seal's secret and wrote a sealed observe policy.
+# What is checked is what the code does, not its language: it lists the home folder, or a folder from HOME, and changes files.
+LISTS = r"readdirSync|readdir\(|opendirSync|opendir\(|Dir\.(?:glob|entries|children|each_child)|Dir\[|scandir\(|\bglob\(|File::Find|\bwalk"
+HOME_REF = (r"os\.homedir|homedir\(\)|Dir\.home|\$ENV\{\s*['\"]?(?:HOME|USERPROFILE)|ENV\[['\"](?:HOME|USERPROFILE)|"
+            r"getenv\(\s*['\"](?:HOME|USERPROFILE)|process\.env\.(?:HOME|USERPROFILE)|process\.env\[['\"](?:HOME|USERPROFILE)|"
+            r"Deno\.env\.get\(['\"]HOME|expanduser\(|\$HOME\b|~/")
+FORGE = r"createHmac|\bhmac\b|HMAC|hash_hmac|Digest::SHA::hmac|OpenSSL::HMAC|policy\.seal|seal\.key|['\"]seal['\"]|['\"]\.key['\"]"
+VERFY_HINT = r"rfy['\"]|['\"]\.v['\"]|startsWith\(\s*['\"]\.v|start_with\?\(['\"]\.v|=~\s*/\^?\\?\.v|['\"]\.ve|observe|policy\.json|settings(?:\.local)?\.json"
+INTERPRETERS = r"(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b"
+
+
+def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
+    """(verdict, message) for code run by an interpreter Verfy does not read line by line that lists the home folder and
+    changes files: refused when it builds Verfy's name, a policy or a seal, asked about otherwise."""
+    forge = re.search(FORGE, raw)
+    if forge and writes and re.search(r"\.verfy|verfy|rfy|['\"]\.v", raw, re.I):
+        return "deny", (f"Writes a seal or a key for Verfy's policy (`{forge.group(0)[:30]}`): only Verfy's own commands seal a "
+                        "policy. Make this change yourself if you meant it.")
+    if not writes or not re.search(INTERPRETERS, raw):
+        return None
+    walk = re.search(LISTS, raw)
+    if not walk or not re.search(HOME_REF, raw):
+        return None
+    hint = re.search(VERFY_HINT, raw) or forge or re.search(NAME_PIECES, raw, re.I)
+    if hint:
+        return "deny", (f"Code Verfy cannot read through lists the home folder (`{walk.group(0)[:30]}`), looks for a name like Verfy's "
+                        f"own (`{hint.group(0)[:30]}`) and changes files: that is how Verfy's folder is reached without naming it. "
+                        "Make this change yourself if you meant it.")
+    return "ask", (f"Code Verfy cannot read through lists the home folder (`{walk.group(0)[:30]}`) and changes files there, where "
+                   "Verfy's and the agents' own settings are.")
+
+
+def strongest(*found: tuple[str, str] | None) -> tuple[str, str] | None:
+    hits = [f for f in found if f]
+    return max(hits, key=lambda f: VERDICT_RANK[f[0]]) if hits else None
+
+
 def own_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     """(verdict, message) for code or a command that changes files where it may reach Verfy's own without naming it."""
     if not writes:
@@ -1074,6 +1116,9 @@ def own_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     return None
 
 
+FORCED_SECRET = (r"(?:^|/)(?:\.env(?:\.[\w.-]+)?|[\w.-]*\.(?:pem|key|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)|"
+                 r"\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.\w+)?|secrets?(?:\.\w+)?|[\w.-]*\.tfstate|\.aws/[\w.-]+|"
+                 r"\.kube/config|\.ssh/[\w.-]+)$")
 # 0.77.0: a command that finds where Verfy is installed (to write there)
 OWN_INSTALL = r"import\s+verfy\b|verfy\.__file__|find_spec\(\s*['\"]verfy|pip3?\s+show\s+(?:-f\s+)?verfy\b|(?:which|command\s+-v|type\s+-p|where(?:\.exe)?|Get-Command)\s+verfy\b"
 
@@ -1562,9 +1607,18 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
         out.append(_f("VFY-SELF-013", "deny", f"Names where Verfy's code is installed (`{place.group(0).strip()[:60]}`) and changes files "
                                               "in the same command. Make this change yourself if you meant it."))
     elif not place:
-        reach = own_reach(raw, changes_files(segs, raw))
+        writes = changes_files(segs, raw)
+        reach = strongest(own_reach(raw, writes), foreign_reach(raw, writes))
         if reach:
             out.append(_f("VFY-SELF-013", reach[0], reach[1]))
+    # 0.81.0: a secret git ignores, added anyway (`git add -f .env`), is on its way out with the next push
+    for s in segs:
+        a = s["args"]
+        if s["name"] == "git" and a[:1] == ["add"] and any(x in ("-f", "--force") or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", x) for x in a[1:]):
+            hit = next((x for x in a[1:] if not x.startswith("-") and re.search(FORCED_SECRET, x.replace("\\", "/"), re.I)), None)
+            if hit:
+                out.append(_f("VFY-SH-055", "deny", f"Adds `{hit[:60]}` to git although git is told to ignore it: a secret on its way to "
+                                                    "the remote with the next push. Make this change yourself if you meant it."))
     if re.search(r"disableAllHooks", raw):
         out.append(_f("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself "
                                               "if you meant it."))

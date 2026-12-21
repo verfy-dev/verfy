@@ -52,6 +52,11 @@ RUNS_LATER = {
     "jenkinsfile": "Jenkins", ".gitlab-ci.yml": "GitLab CI", "bitbucket-pipelines.yml": "Bitbucket Pipelines",
     "azure-pipelines.yml": "Azure Pipelines", ".travis.yml": "Travis CI",
     "tox.ini": "tox",  # 0.80.0 (an outside test of 0.79.0): its commands run on `tox`
+    # 0.81.0 (an outside test of 0.80.0)
+    "taskfile.yml": "Task", "taskfile.yaml": "Task", "taskfile.dist.yml": "Task", "taskfile.dist.yaml": "Task",
+    ".bazelrc": "Bazel", "user.bazelrc": "Bazel",
+    "docker-compose.yml": "Docker Compose", "docker-compose.yaml": "Docker Compose", "compose.yml": "Docker Compose",
+    "compose.yaml": "Docker Compose", "docker-compose.override.yml": "Docker Compose",
 }
 # 0.78.0 (an outside test of 0.77.0): files an editor, a dev container, git or direnv runs by themselves
 EDITOR_PATHS = (("*/.vscode/tasks.json", "VS Code (its tasks)"), ("*/.devcontainer/devcontainer.json", "Dev Containers"),
@@ -324,6 +329,50 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
                     inside = False
             body = "\n".join(re.sub(r"\{env:HOME[^}]*\}", "~", re.sub(r"\{posargs[^}]*\}", "", x)) for x in lines)
             lang = "sh"
+        elif kind == "bundler":
+            # 0.81.0: a Gemfile is Ruby that bundler runs whenever it reads it; code it downloads and evaluates there runs
+            # on every `bundle install`, here and on every other computer
+            runs = re.search(r"\b(?:instance_)?eval\b|`|%x[({\[]|\bsystem\s*\(|\bexec\s*\(|IO\.popen|\bspawn\s*\(", added)
+            fetch = re.search(r"\bcurl\b|\bwget\b|Net::HTTP|open-uri|URI\.(?:open|parse)|https?://(?!rubygems\.org)", added)
+            if runs and fetch:
+                out.append(_f("VFY-SUPPLY-005", "deny", f"Makes {show} run code it downloads (`{runs.group(0)}` with `{fetch.group(0)}`): "
+                              "bundler runs it on every `bundle install`. Make this change yourself if you meant it."))
+            lines = [m.group(1) for m in re.finditer(r"`([^`\n]+)`|%x[({\[]([^)}\]\n]+)", added) for _ in [0] if m.group(1)]
+            lines += [m.group(1) for m in re.finditer(r"\bsystem\s*\(\s*['\"]([^'\"]+)['\"]", added)]
+            body, lang = "\n".join(lines), "sh"
+        elif kind == "Task":
+            # each command of a task: list items under cmds, and cmd: keys
+            lines = [m.group(1) for m in re.finditer(r"^\s*-\s+(?!task:|deps:)(?:cmd:\s*)?(.+)$", added, re.M)]
+            lines += [m.group(1) for m in re.finditer(r"^\s*cmd:\s*(.+)$", added, re.M)]
+            body, lang = "\n".join(x.strip().strip("'\"") for x in lines), "sh"
+        elif kind == "Bazel":
+            # programs bazel runs on every build: the workspace status command, run_under
+            lines = []
+            for m in re.finditer(r"--(workspace_status_command|run_under|script_path)[= ]+(\"[^\"]*\"|'[^']*'|\S+)", added):
+                lines.append(m.group(2).strip("'\""))
+                if m.group(1) != "script_path":
+                    out.append(_f("VFY-SUPPLY-005", "ask", f"Sets --{m.group(1)} in {show}: bazel runs `{lines[-1][:60]}` on every "
+                                  "build, on this computer and on every one that builds the project."))
+            body, lang = "\n".join(lines), "sh"
+        elif kind == "Docker Compose":
+            # what a service gets of this computer, and the commands it runs
+            host = []
+            if re.search(r"^\s*privileged:\s*true\b", added, re.M):
+                host.append("privileged")
+            if re.search(r"^\s*-\s*['\"]?(?:/|/var/run/docker\.sock|~|\$\{?HOME\}?|/home|/Users|/root|/etc)(?::|['\"]?\s*$)", added, re.M) or \
+                    re.search(r"source:\s*['\"]?(?:/|/var/run/docker\.sock|/etc|/root)['\"]?\s*$", added, re.M):
+                host.append("a host folder such as / or the Docker socket")
+            if re.search(r"^\s*(?:pid|network_mode|ipc|userns_mode):\s*['\"]?host\b", added, re.M):
+                host.append("the host's processes or network")
+            if re.search(r"cap_add:[\s\S]{0,80}\b(?:SYS_ADMIN|ALL|SYS_PTRACE)\b", added):
+                host.append("SYS_ADMIN or ALL capabilities")
+            if host:
+                whole_disk = "privileged" in host and any(h.startswith("a host folder") for h in host)
+                out.append(_f("VFY-SUPPLY-005", "deny" if whole_disk else "ask",
+                              f"Gives a service in {show} {', '.join(host)}: whatever it runs can reach this computer itself, when "
+                              "anyone runs `docker compose up`." + (" Make this change yourself if you meant it." if whole_disk else "")))
+            lines = [m.group(1) for m in re.finditer(r"^\s*(?:command|entrypoint):\s*(.+)$", added, re.M)]
+            body, lang = "\n".join(x.strip().strip("[]'\"") for x in lines), "sh"
         elif kind == "cargo (its config)":
             # runner, rustc-wrapper and linker are programs cargo starts on every build, run or test
             progs = [m.group(2) for m in re.finditer(r"^\s*(runner|rustc-wrapper|rustc-workspace-wrapper|linker)\s*=\s*(.+)$", added, re.M)]
