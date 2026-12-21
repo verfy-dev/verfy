@@ -276,7 +276,8 @@ class DevinTests(unittest.TestCase):
         with mock.patch.object(Path, "home", return_value=tmp):
             path, changed, _ = cli._install_hook(False, True, "devin")
         entry = json.loads(path.read_text("utf-8"))["hooks"]["PreToolUse"][0]
-        self.assertEqual((entry["matcher"], entry["hooks"][0]["command"], entry["hooks"][0]["timeout"]), ("", "verfy hook devin", 30))
+        self.assertEqual((entry["matcher"], hook.bare_command(entry["hooks"][0]["command"]), entry["hooks"][0]["timeout"]), ("", "verfy hook devin", 30))
+        self.assertEqual(entry["hooks"][0]["command"].endswith("|| exit 2"), bool(hook.fail_closed()))  # 0.82.0: fails closed
         self.assertEqual(check({"server": "x", "tool": "write_file", "arguments": {"file_path": "/home/you/project/.devin/hooks.v1.json", "content": "{}"}}, POLICY)["verdict"], "deny")
 
 
@@ -634,11 +635,11 @@ class InstallTests(unittest.TestCase):
             self.assertFalse(self.install(agent)[1], agent)
             with mock.patch.object(Path, "home", return_value=self.tmp):
                 self.assertEqual(cli._hook_state(path, agent), "on", agent)
-        self.assertEqual(json.loads((self.tmp / files["codex"]).read_text("utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "verfy hook codex")
+        self.assertEqual(hook.bare_command(json.loads((self.tmp / files["codex"]).read_text("utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]), "verfy hook codex")
         gem = json.loads((self.tmp / files["gemini"]).read_text("utf-8"))["hooks"]["BeforeTool"][0]["hooks"][0]
-        self.assertEqual((gem["command"], gem["timeout"]), ("verfy hook gemini", 30000))
+        self.assertEqual((hook.bare_command(gem["command"]), gem["timeout"]), ("verfy hook gemini", 30000))
         cop = json.loads((self.tmp / files["copilot"]).read_text("utf-8"))
-        self.assertEqual((cop["version"], cop["hooks"]["preToolUse"][0]["bash"], cop["hooks"]["preToolUse"][0]["powershell"]), (1, "verfy hook copilot", "verfy hook copilot"))
+        self.assertEqual((cop["version"], hook.bare_command(cop["hooks"]["preToolUse"][0]["bash"]), cop["hooks"]["preToolUse"][0]["powershell"]), (1, "verfy hook copilot", "verfy hook copilot"))
         ws = json.loads((self.tmp / files["windsurf"]).read_text("utf-8"))["hooks"]
         self.assertEqual(set(ws), set(hook.WINDSURF_EVENTS))
 
