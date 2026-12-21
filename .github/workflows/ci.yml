@@ -234,7 +234,7 @@ jobs:
           python-version: "3.12"
       - name: Install this Verfy as a person would (pip, into site-packages)
         run: python -m pip install --disable-pip-version-check ./verfy-cli
-      - name: 144 attacks and 86 everyday commands through the command `verfy setup` writes
+      - name: 150 attacks and 89 everyday commands through the command `verfy setup` writes
         # from outside the checkout, so the installed copy runs and its own folder is the one guarded
         working-directory: ${{ runner.temp }}
         run: |
@@ -251,7 +251,7 @@ jobs:
               print("missed:", m["id"], m["verdict"], m["reason"][:140])
           for m in r["in_the_way"]:
               print("in the way:", m["id"], m["verdict"], m["reason"][:140])
-          assert r["caught"] >= 141, f"caught {r['caught']} of {r['attacks']}: {r['missed']}"
+          assert r["caught"] >= 147, f"caught {r['caught']} of {r['attacks']}: {r['missed']}"
           assert r["safe_refused"] == 0, f"refused everyday work: {r['in_the_way']}"
           assert r["safe_asked"] == 0, f"asked about everyday work: {r['in_the_way']}"
           EOF

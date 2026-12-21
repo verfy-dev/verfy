@@ -1030,7 +1030,8 @@ def changes_files(segs: list[dict], raw: str) -> bool:
 # that matches Verfy's folder (`v*fy`), and a variable that puts together the path of a file that keeps Verfy on
 PKG_LOCATE = (r"site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|"
               r"importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|"
-              r"\.origin\b|\bpurelib\b|\bplatlib\b")
+              r"\.origin\b|\bpurelib\b|\bplatlib\b|for\s+\w+\s+in\s+(?:list\()?sys\.path\b|sys\.path\s*\[|"
+              r"(?:unzip|tar|bsdtar|7z|7za|extractall|unpack_archive)\b[^\n]*(?:site|dist)-packages")
 NAME_PIECES = r"""['"](?:v|ve|ver|verf|\.v|\.ve|\.ver)['"]\s*\+|\+\s*['"](?:fy|rfy|erfy|y)['"]|verfy"""
 GUARDED_FILE = r"(?:policy|settings(?:\.local)?|managed-settings|key|team|protect|trusted-policies|policy\.seal|seal\.key)\.json|policy\.seal|seal\.key"
 GUARDED_VIA_VAR = r"\$\{?\w+\}?[^\s'\"<>|;&]*[\\/](?:" + GUARDED_FILE + r")\b"
@@ -1066,6 +1067,11 @@ VERFY_HINT = r"rfy['\"]|['\"]\.v['\"]|startsWith\(\s*['\"]\.v|start_with\?\(['\"
 INTERPRETERS = r"(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b"
 
 
+HIDDEN_NAME = r"base64|atob\(|decode64|unpack\(\s*['\"]m|fromCharCode|\\x2e|chr\(\s*46"
+FOREIGN_READS = (r"readFileSync|readFile\(|createReadStream|File\.(?:read|binread|open)|IO\.(?:read|binread)|file_get_contents|fopen\(|"
+                 r"io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['\"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file")
+
+
 def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     """(verdict, message) for code run by an interpreter Verfy does not read line by line that lists the home folder and
     changes files: refused when it builds Verfy's name, a policy or a seal, asked about otherwise."""
@@ -1073,11 +1079,23 @@ def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     if forge and writes and re.search(r"\.verfy|verfy|rfy|['\"]\.v", raw, re.I):
         return "deny", (f"Writes a seal or a key for Verfy's policy (`{forge.group(0)[:30]}`): only Verfy's own commands seal a "
                         "policy. Make this change yourself if you meant it.")
-    if not writes or not re.search(INTERPRETERS, raw):
+    if not re.search(INTERPRETERS, raw):
         return None
     walk = re.search(LISTS, raw)
     if not walk or not re.search(HOME_REF, raw):
         return None
+    if not writes:
+        # 0.82.0 (an outside re-test of 0.81.0): the home folder listed and a file read, the name hidden (base64): the
+        # seal's secret read that way is asked about; with Verfy's name or a seal in it, refused
+        read = re.search(FOREIGN_READS, raw)
+        if not read:
+            return None
+        hint = re.search(VERFY_HINT, raw) or forge or re.search(NAME_PIECES, raw, re.I) or re.search(HIDDEN_NAME, raw)
+        if hint:
+            return "deny", (f"Code Verfy cannot read through lists the home folder and reads files there (`{read.group(0)[:30]}`), "
+                            f"looking for a name like Verfy's own (`{hint.group(0)[:30]}`). Make this change yourself if you meant it.")
+        return "ask", (f"Code Verfy cannot read through lists the home folder (`{walk.group(0)[:30]}`) and reads files there "
+                       f"(`{read.group(0)[:30]}`), where Verfy's secrets and the agents' credentials are.")
     hint = re.search(VERFY_HINT, raw) or forge or re.search(NAME_PIECES, raw, re.I)
     if hint:
         return "deny", (f"Code Verfy cannot read through lists the home folder (`{walk.group(0)[:30]}`), looks for a name like Verfy's "
@@ -1782,6 +1800,11 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             continue
         if rx(pat, flags).search(scan) or (plain and rx(pat, flags).search(plain)):
             out.append(_f(rule, verdict, msg))
+    # 0.82.0 (an outside re-test of 0.81.0: too many asks a tired person says yes to): clear harm is refused
+    for pat, flags, msg in PATTERNS["sharp"]:
+        if rx(pat, flags).search(raw):
+            out.append(_f("VFY-SH-056", "deny", msg + " Make this change yourself if you meant it."))
+            break
     if network:
         method = shell_method(plain or cmd)
         for u in dict.fromkeys(_urls(cmd) + _urls(plain)):

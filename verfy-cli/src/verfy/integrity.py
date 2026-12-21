@@ -187,25 +187,39 @@ def problem(found: tuple[str, str, str] | None = None) -> str | None:
     return None
 
 
-def refusal(event: str, what: str, kind: str | None = None) -> int:
+def refusal(event: str, what: str, kind: str | None = None, out=None) -> int:
     """Refuse the tool call the hook was asked about, because Verfy's own files changed or the hook failed. Exit code
     2: Claude Code, Codex, Gemini CLI and Windsurf block on it; the JSON answer says the same to an agent that reads it."""
     if kind == "copy":
         again = "an administrator runs `sudo verfy setup --system --write` (Windows: in an administrator terminal) again"
     else:
         again = "Verfy is installed again: `pip install --force-reinstall verfy` (or `verfy update`), then `verfy self-verify`"
-    reason = (f"Verfy refused this call: {what}. Every tool call is refused until {again}. "
-              "If you changed Verfy's files yourself, that is why." if not what.startswith("the hook failed") else
-              f"Verfy refused this call because its hook could not decide ({what[len('the hook failed: '):]}). "
-              "Run `verfy doctor` to see why.")
-    if event == "pre-tool-use":
-        import json
-        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                            "permissionDecisionReason": reason}}) + "\n")
-    elif event == "cursor":
-        import json
-        sys.stdout.write(json.dumps({"permission": "deny", "continue": False, "userMessage": reason, "agentMessage": reason}) + "\n")
-    sys.stdout.flush()
+    if what.startswith("the hook failed"):
+        reason = (f"Verfy refused this call because its hook could not decide ({what[len('the hook failed: '):]}). "
+                  "Run `verfy doctor` to see why.")
+    elif what.startswith(("Verfy did not decide", "the hook's answer")):
+        reason = f"Verfy refused this call: {what}. Try again; if it keeps happening, run `verfy doctor`."
+    else:
+        reason = (f"Verfy refused this call: {what}. Every tool call is refused until {again}. "
+                  "If you changed Verfy's files yourself, that is why.")
+    import json
+    out = out or sys.stdout
+    # 0.83.0: each agent's own way to say no, so the refusal is read wherever the exit code is not (exit 2 as well)
+    body = {
+        "pre-tool-use": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}},
+        "codex": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}},
+        "qwen": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}},
+        "droid": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}},
+        "augment": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}},
+        "cursor": {"permission": "deny", "continue": False, "userMessage": reason, "agentMessage": reason},
+        "gemini": {"decision": "deny", "reason": reason, "systemMessage": reason},
+        "copilot": {"permissionDecision": "deny", "permissionDecisionReason": reason},
+        "devin": {"decision": "block", "reason": reason},
+        "opencode": {"decision": "deny", "reason": reason},
+    }.get(event)
+    if body is not None:
+        out.write(json.dumps(body) + "\n")
+    out.flush()
     sys.stderr.write(reason + "\n")
     sys.stderr.flush()
     return 2

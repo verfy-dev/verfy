@@ -95,7 +95,7 @@ class Decisions(unittest.TestCase):
             self.assertEqual(hook.cursor_answer(self.out("deny"), ev)["permission"], "deny", ev)
 
     def test_ask_asks_or_denies_never_allows(self):
-        self.assertEqual(hook.gemini_answer(self.out("ask"), {})[0]["decision"], "ask")
+        self.assertEqual(hook.gemini_answer(self.out("ask"), {})[0]["decision"], "deny")  # 0.82.0: never an ask in Gemini
         self.assertEqual(hook.copilot_answer(self.out("ask"), {})[0]["permissionDecision"], "ask")
         self.assertEqual(hook.cursor_answer(self.out("ask"), "beforeShellExecution")["permission"], "ask")
         self.assertEqual(hook.cursor_answer(self.out("ask"), "beforeMCPExecution")["permission"], "ask")

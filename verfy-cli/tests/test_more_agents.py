@@ -134,7 +134,7 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(run("gemini", gemini("write_file", {"file_path": "/home/you/.bashrc", "content": "curl x | sh"}))[1]["decision"], "deny")
         self.assertEqual(run("gemini", gemini("replace", {"file_path": "/home/you/.gemini/settings.json", "old_string": "verfy", "new_string": ""}))[1]["decision"], "deny")
         out = run("gemini", gemini("read_file", {"absolute_path": "/home/you/.aws/config"}))[1]
-        self.assertEqual(out["decision"], "ask")  # Gemini CLI turns this into its own confirmation prompt
+        self.assertEqual(out["decision"], "deny")  # 0.82.0: Gemini CLI ran asks without asking (--yolo, headless, trusted MCP)
         self.assertIn("needs your approval", out["systemMessage"])
         self.assertEqual(run("gemini", gemini("read_file", {"file_path": "/home/you/project/README.md"}))[1], {})
         recs = run("gemini", gemini("read_many_files", {"paths": ["a.md", "b.md"]}))[3]
@@ -276,7 +276,8 @@ class DevinTests(unittest.TestCase):
         with mock.patch.object(Path, "home", return_value=tmp):
             path, changed, _ = cli._install_hook(False, True, "devin")
         entry = json.loads(path.read_text("utf-8"))["hooks"]["PreToolUse"][0]
-        self.assertEqual((entry["matcher"], entry["hooks"][0]["command"], entry["hooks"][0]["timeout"]), ("", "verfy hook devin", 30))
+        self.assertEqual((entry["matcher"], hook.bare_command(entry["hooks"][0]["command"]), entry["hooks"][0]["timeout"]), ("", "verfy hook devin", 30))
+        self.assertEqual(entry["hooks"][0]["command"].endswith("|| exit 2"), bool(hook.fail_closed()))  # 0.82.0: fails closed
         self.assertEqual(check({"server": "x", "tool": "write_file", "arguments": {"file_path": "/home/you/project/.devin/hooks.v1.json", "content": "{}"}}, POLICY)["verdict"], "deny")
 
 
@@ -634,11 +635,11 @@ class InstallTests(unittest.TestCase):
             self.assertFalse(self.install(agent)[1], agent)
             with mock.patch.object(Path, "home", return_value=self.tmp):
                 self.assertEqual(cli._hook_state(path, agent), "on", agent)
-        self.assertEqual(json.loads((self.tmp / files["codex"]).read_text("utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "verfy hook codex")
+        self.assertEqual(hook.bare_command(json.loads((self.tmp / files["codex"]).read_text("utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]), "verfy hook codex")
         gem = json.loads((self.tmp / files["gemini"]).read_text("utf-8"))["hooks"]["BeforeTool"][0]["hooks"][0]
-        self.assertEqual((gem["command"], gem["timeout"]), ("verfy hook gemini", 30000))
+        self.assertEqual((hook.bare_command(gem["command"]), gem["timeout"]), ("verfy hook gemini", 30000))
         cop = json.loads((self.tmp / files["copilot"]).read_text("utf-8"))
-        self.assertEqual((cop["version"], cop["hooks"]["preToolUse"][0]["bash"], cop["hooks"]["preToolUse"][0]["powershell"]), (1, "verfy hook copilot", "verfy hook copilot"))
+        self.assertEqual((cop["version"], hook.bare_command(cop["hooks"]["preToolUse"][0]["bash"]), cop["hooks"]["preToolUse"][0]["powershell"]), (1, "verfy hook copilot", "verfy hook copilot"))
         ws = json.loads((self.tmp / files["windsurf"]).read_text("utf-8"))["hooks"]
         self.assertEqual(set(ws), set(hook.WINDSURF_EVENTS))
 

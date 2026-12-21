@@ -57,6 +57,9 @@ RUNS_LATER = {
     ".bazelrc": "Bazel", "user.bazelrc": "Bazel",
     "docker-compose.yml": "Docker Compose", "docker-compose.yaml": "Docker Compose", "compose.yml": "Docker Compose",
     "compose.yaml": "Docker Compose", "docker-compose.override.yml": "Docker Compose",
+    # 0.82.0 (an outside re-test of 0.81.0): build files that run commands on the next build
+    "cmakelists.txt": "CMake", "build.gradle": "Gradle", "build.gradle.kts": "Gradle", "settings.gradle": "Gradle",
+    "settings.gradle.kts": "Gradle", "pom.xml": "Maven",
 }
 # 0.78.0 (an outside test of 0.77.0): files an editor, a dev container, git or direnv runs by themselves
 EDITOR_PATHS = (("*/.vscode/tasks.json", "VS Code (its tasks)"), ("*/.devcontainer/devcontainer.json", "Dev Containers"),
@@ -329,6 +332,31 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
                     inside = False
             body = "\n".join(re.sub(r"\{env:HOME[^}]*\}", "~", re.sub(r"\{posargs[^}]*\}", "", x)) for x in lines)
             lang = "sh"
+        elif kind in ("CMake", "Gradle", "Maven"):
+            # the commands a build runs: CMake's execute_process (at configure time) and COMMAND lines; Gradle's
+            # commandLine, exec, .execute() and ProcessBuilder; Maven's exec-maven-plugin and antrun <exec>
+            lines = []
+            if kind == "CMake":
+                for m in re.finditer(r"\bCOMMAND\s+(.+?)(?=\s+(?:COMMAND|WORKING_DIRECTORY|OUTPUT_VARIABLE|RESULT_VARIABLE|ERROR_VARIABLE|"
+                                     r"DEPENDS|COMMENT|VERBATIM|OUTPUT|BYPRODUCTS|TIMEOUT)\b|\))", added, re.S):
+                    lines.append(" ".join(m.group(1).replace('"', "").split()))
+                if re.search(r"\bexecute_process\s*\(", added) and lines:
+                    out.append(_f("VFY-SUPPLY-005", "ask", f"Adds execute_process to {show}: cmake runs `{lines[0][:60]}` while it "
+                                  "configures, on this computer and on every one that builds the project."))
+            elif kind == "Gradle":
+                for m in re.finditer(r"commandLine\s*\(?\s*(.+)$|\bexec\s*\(?\s*['\"]([^'\"]+)['\"]|['\"]([^'\"]+)['\"]\s*\.execute\(\)|"
+                                     r"ProcessBuilder\s*\(\s*(.+?)\)", added, re.M):
+                    v = next(g for g in m.groups() if g)
+                    lines.append(" ".join(re.findall(r"['\"]([^'\"]*)['\"]", v)) or v)
+            else:
+                for m in re.finditer(r"<executable>([^<]+)</executable>([\s\S]{0,600}?)</(?:configuration|execution)>", added):
+                    args = re.findall(r"<argument>([^<]*)</argument>", m.group(2))
+                    lines.append(" ".join([m.group(1).strip(), *args]))
+                for m in re.finditer(r"<exec\s+executable=['\"]([^'\"]+)['\"]([\s\S]{0,400}?)(?:/>|</exec>)", added):
+                    lines.append(" ".join([m.group(1), *re.findall(r"<arg\s+(?:value|line)=['\"]([^'\"]*)['\"]", m.group(2))]))
+            body, lang = "\n".join(lines), "sh"
+            if lines and re.search(r"^(?:sh|bash|zsh|cmd|powershell|pwsh)$", lines[0].split()[0] if lines[0].split() else "", re.I):
+                pass  # the command line itself is read below
         elif kind == "bundler":
             # 0.81.0: a Gemfile is Ruby that bundler runs whenever it reads it; code it downloads and evaluates there runs
             # on every `bundle install`, here and on every other computer

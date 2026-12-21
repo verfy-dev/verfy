@@ -24,8 +24,8 @@ command:
 - takes Verfy's user-level hooks out of the developer's own settings, so each call is checked once.
 
 A developer, or an agent running as one, can change neither the copy, nor its manifest, nor the hook settings. An
-administrator still can. Agents Verfy hooks into: Claude Code, Cursor, Codex CLI, Gemini CLI, GitHub Copilot, Windsurf
-and Devin, all under the same policy and the same rules; MCP servers of any agent through the gateway (`verfy setup --write`).
+administrator still can. Agents Verfy hooks into: Claude Code, Cursor, Codex CLI, Gemini CLI, GitHub Copilot, Windsurf,
+Devin, Qwen Code, Factory Droid, Augment and opencode (a plugin, also loaded by Kilo), all under the same policy and the same rules, each failing closed; MCP servers of any agent through the gateway (`verfy setup --write`).
 
 ## One policy for the team
 

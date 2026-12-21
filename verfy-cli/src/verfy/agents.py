@@ -50,6 +50,9 @@ AGENTS = (
     Agent("devin", "Devin Desktop", "devin", ((".devin",), (".config", "devin"), ("AppData", "Roaming", "devin"), (".codeium", "windsurf")),
           ("devin",), (), ()),
     Agent("windsurf", "Windsurf", "windsurf", ((".codeium", "windsurf"),), ("windsurf",), ((".codeium", "windsurf", "mcp_config.json"),), ()),
+    Agent("qwen", "Qwen Code", "qwen", ((".qwen",),), ("qwen",), ((".qwen", "settings.json"),), ((".qwen", "settings.json"),)),
+    Agent("droid", "Factory Droid", "droid", ((".factory",),), ("droid",), ((".factory", "mcp.json"),), ()),
+    Agent("augment", "Augment", "augment", ((".augment",),), ("auggie",), ((".augment", "settings.json"),), ()),
     Agent("claude-desktop", "Claude Desktop", None, DESKTOP, (), tuple(d + ("claude_desktop_config.json",) for d in DESKTOP), ()),
 )
 BY_KEY = {a.key: a for a in AGENTS}
@@ -499,6 +502,10 @@ def launcher(exe: str | None = None) -> str:
     return quoted(exe) or "verfy"
 
 
+GATE_COMMANDS = {"verfy hook pre-tool-use", "verfy hook cursor", "verfy hook codex", "verfy hook gemini", "verfy hook copilot",
+                 "verfy hook windsurf", "verfy hook devin", "verfy hook qwen", "verfy hook droid", "verfy hook augment"}
+
+
 def pinned(config: object, prefix: str, platform: str | None = None) -> object:
     """``config`` with each of Verfy's hook commands starting Verfy as ``prefix`` (see launcher). 0.78.0: a hook that
     cannot run refuses the call: Claude Code's PreToolUse entry gets ``"onFailure": "block"``, and on Linux and macOS
@@ -510,7 +517,10 @@ def pinned(config: object, prefix: str, platform: str | None = None) -> object:
             if k in ("command", "bash", "powershell") and isinstance(v, str) and hooks.is_verfy_command(v):
                 bare = hooks.bare_command(v)
                 gate = gate or (bare == hooks.PRE_TOOL_COMMAND and k == "command")
-                out[k] = prefix + bare[len("verfy"):] + (hooks.fail_closed(platform) if bare == hooks.PRE_TOOL_COMMAND and k == "command" else "")
+                # 0.83.0: every agent's gate fails closed, not only Claude Code's (an outside re-test saw Codex and
+                # Gemini CLI run `rm -rf ~` when Verfy's hook exited with an error)
+                closes = k in ("command", "bash") and bare in GATE_COMMANDS
+                out[k] = prefix + bare[len("verfy"):] + (hooks.fail_closed(platform) if closes else "")
             else:
                 out[k] = pinned(v, prefix, platform)
         if gate and out.get("type") == "command":

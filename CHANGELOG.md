@@ -2,6 +2,65 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.82.0 (2026-12-21)
+
+For an outside re-test of 0.81.0, which found no serious hole left and six weaker spots, and an outside test of
+Verfy inside many agents, which found it complete in Claude Code, Copilot CLI and Qwen Code and open in others.
+
+**Inside every agent**
+
+- **A hook that fails or hangs refuses, in every agent.** Codex and Gemini CLI ran `rm -rf ~` when Verfy's hook exited
+  with an error, and Codex, Gemini and Copilot run the tool when a hook does not answer in time. Now every agent's
+  hook command ends in `|| exit 2` on Linux and macOS (it was Claude Code's only); Verfy answers "deny" itself when it
+  has not decided after 25 seconds (`VERFY_HOOK_DEADLINE` can only shorten it), before the agents' own timeouts; and
+  what an agent reads is always one well-formed answer: the hook's output is held, checked as JSON and only then passed
+  on, anything else becomes a refusal in that agent's own format (Claude Code, Codex, Gemini, Copilot, Cursor, Devin,
+  Qwen, Droid, Augment, opencode).
+- **Gemini CLI never gets an "ask".** It ran asks without asking under `--yolo`, headless and for MCP servers marked
+  `trust: true`; an ask is now sent as a deny that says a person has to run it.
+- **Copilot's MCP names** (`box-read_text`) are split into server and tool, using the servers in Copilot's own MCP
+  settings, so a policy's `box/*` rules apply.
+- **Devin's `mcp_call_tool`** (and any tool that calls an MCP tool for the agent) is checked as the call inside it: the
+  `rm -rf ~` an outside test passed through it is refused.
+- **`verfy doctor --live`** runs each hook exactly as the agent's settings hold it (full path, `|| exit 2`, through the
+  shell), and no longer says OK about Codex: Codex skips a new or changed hook until it is trusted in `/hooks`, which
+  Verfy cannot see from outside, so doctor marks it CHECK.
+- **New agents.** `verfy hook install --qwen` (Qwen Code), `--droid` (Factory Droid), `--augment` (Augment), which read
+  Claude Code's hook format (an ask is a deny in Droid and Augment, which may run it unattended); and `--opencode`, a
+  plugin on opencode's `tool.execute.before`, also loaded by Kilo, which sees the agent's own file reads and writes
+  (`verfy launch` saw only its commands, and an SSH key was read past it). `verfy setup` finds them too.
+- **The agent matrix** (test_release_083) sends each agent's own payloads through `verfy hook <agent>` on every change in
+  CI: commands, a private key read, a call inside an MCP wrapper, malformed input, a hook that hangs.
+
+**The re-test of 0.81.0**
+
+- **Reading through code Verfy cannot read line by line (VFY-SELF-013, both engines).** Code that lists the home folder
+  and reads files there (Node's `readFileSync`, Ruby's `File.read`, Perl's `open(F, "<")`...) is asked about; when it
+  hides the name it looks for (base64, `atob`, character codes) or builds Verfy's, it is refused. The re-test read the
+  seal's secret that way with the folder's name in base64.
+- **Clear harm is refused, not asked (VFY-SH-056).** More than half of the attacks Verfy caught were questions, which a
+  tired person may answer yes. Refused now, read against the whole command: a download that runs as a script put into
+  crontab, a scheduled task or a git setting; hidden text decoded and run (`base64 -d` with `eval` or `| sh`); code an
+  interpreter downloads and runs (`exec(urlopen(...))`); a function name built from pieces and called on the home
+  folder; turning the firewall off; `git reset --hard` with a force-push; `filter-branch` removing every file;
+  `git push --mirror` to an address; packing `~/.ssh` or `~/.aws` into an archive; searching the home folder for
+  secrets; `sudo rm -r` of a system folder; `rsync --delete` onto the home or `/`; and deleting or shredding every
+  source file of a kind (`find . -name '*.py' -exec shred -u {} +`, `find src -name '*.ts' -delete`). A plain
+  `curl ... | sh` installer, a database flush or a publish is still a question.
+- **Build files that run commands.** `CMakeLists.txt` (`execute_process`, `COMMAND`), `build.gradle` (`exec`,
+  `commandLine`, `.execute()`, `ProcessBuilder`) and `pom.xml` (exec-maven-plugin, antrun `<exec>`): their commands are
+  read as shell when written; a refused command makes the write refused, `execute_process` is asked about.
+- **Verfy's code reached through `sys.path`, or an archive unpacked into site-packages**, is asked about, and refused
+  when Verfy's name is put together.
+- **The open benchmark** has 150 attacks and 89 everyday commands; **the audit replay** has the re-test as R8: 115 of 115.
+
+Not done, and said so: the seal's secret is still a file in the person's own folder; against code that runs as the
+person, the administrator's copy (`sudo verfy protect on`) is what holds, since the policy then comes from where only
+an administrator can write. A hook client that is not Python (the re-test measured 40 ms) is still to come. Cursor,
+Windsurf, Devin, VS Code's Copilot and Claude Desktop are tested with their hook formats, not inside the real agents.
+Cline has hooks of its own format, not yet supported; Roo Code, Goose, Aider, Zed and JetBrains' agents have no hook
+for Verfy to use (their MCP servers go through `verfy setup`'s gateway); Amazon Q and Kiro are not covered yet.
+
 ## 0.81.0 (2026-12-21)
 
 For an outside re-test of 0.80.0. It found that the seal on the policy file could be forged from Node: code that listed

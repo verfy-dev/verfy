@@ -159,15 +159,17 @@ def cursor_answer(out: dict | None, event: Any) -> dict:
 
 # tool names after lower-casing and dropping "_", "-" and spaces
 SHELL_TOOLS = {"bash", "exec", "powershell", "shell", "shellcommand", "execcommand", "localshell", "unifiedexec", "runshellcommand",
-               "runinterminal", "runcommand", "terminal", "containerexec"}
+               "runinterminal", "runcommand", "terminal", "containerexec", "execute", "launchprocess"}
 READ_TOOLS = {"view", "read", "readfile", "notebookread"}
 WRITE_TOOLS = {"create", "createfile", "write", "writefile", "edit", "editfile", "multiedit", "replace", "strreplace",
-               "replacestringinfile", "multireplacestringinfile", "inserteditintofile", "notebookedit"}
+               "replacestringinfile", "multireplacestringinfile", "inserteditintofile", "notebookedit", "savefile"}
 FETCH_TOOLS = {"webfetch", "fetch", "fetchurl", "fetchwebpage"}
 # text typed into a shell session that is already running: checked as a command of its own
 SHELL_INPUT_TOOLS = {"writestdin", "writetoprocess", "writebash", "sendinput", "writeinput", "sendkeys"}
 INPUT_KEYS = ("chars", "input", "text", "data", "keys", "command")
-DELETE_TOOLS = {"delete", "deletefile", "remove", "removefile", "rm", "deletefiles"}
+DELETE_TOOLS = {"delete", "deletefile", "remove", "removefile", "rm", "deletefiles", "removefiles"}
+# 0.83.0: a tool that calls an MCP tool on the agent's behalf (Devin's mcp_call_tool): what it calls is checked, not the wrapper
+MCP_CALL_TOOLS = {"mcpcalltool", "callmcptool", "usemcptool", "mcptool", "callmcp"}
 PATH_KEYS = ("file_path", "filePath", "path", "absolute_path", "notebook_path", "target_file", "file")
 CONTENT_KEYS = ("content", "contents", "file_text", "fileText", "file_content", "fileContent", "new_content", "newContent",
                 "new_string", "newString", "new_str", "newStr", "new_source", "code", "text")
@@ -289,6 +291,20 @@ def tool_action(server: str, name: str, data: Any) -> dict | list[dict]:
         server_, _, tool = name[len("mcp__"):].rpartition("__")
         return {"server": server_ or name, "tool": tool or name, "arguments": data}
     key = _key(name)
+    if key in MCP_CALL_TOOLS:
+        srv = next((data[k] for k in ("server_name", "serverName", "server", "mcp_server") if isinstance(data.get(k), str) and data[k]), None)
+        tool = next((data[k] for k in ("tool_name", "toolName", "tool", "name") if isinstance(data.get(k), str) and data[k]), None)
+        inner = next((data[k] for k in ("arguments", "args", "input", "params", "tool_input") if k in data), {})
+        if isinstance(inner, str):
+            try:
+                inner = json.loads(inner or "{}")
+            except ValueError:
+                inner = {"input": inner}
+        if not srv or not tool:
+            raise ValueError(f"no server or tool name in the {name} call")
+        return {"server": srv, "tool": tool, "arguments": inner if isinstance(inner, dict) else {"input": inner}}
+    if key == "patch":
+        key = "applypatch"  # opencode's patch tool
     if key == "strreplaceeditor":
         key = "view" if data.get("command") == "view" else "edit"
     if key in SHELL_TOOLS:
@@ -356,12 +372,40 @@ def gemini_action(payload: dict) -> dict | list[dict]:
     return tool_action("gemini", name, data)
 
 
+COPILOT_TOOLS = {"bash", "powershell", "view", "edit", "create", "strreplaceeditor", "writebash", "readbash", "stopbash", "listbash",
+                 "glob", "grep", "webfetch", "task", "reportintent", "think", "fetch", "readpowershell", "writepowershell", "stoppowershell"}
+
+
+def _copilot_servers() -> list[str]:
+    """The MCP servers Copilot is set up with (~/.copilot/mcp-config.json, .vscode/mcp.json), longest first."""
+    names: set[str] = set()
+    for p in (Path.home() / ".copilot" / "mcp-config.json", Path(".vscode") / "mcp.json"):
+        try:
+            data = json.loads(p.read_text("utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        for key in ("mcpServers", "servers"):
+            if isinstance(data.get(key), dict):
+                names.update(str(k) for k in data[key])
+    return sorted(names, key=len, reverse=True)
+
+
 def copilot_action(payload: dict) -> dict | list[dict]:
-    """Copilot CLI sends toolName and toolArgs (a JSON string); VS Code sends Claude Code's tool_name and tool_input."""
+    """Copilot CLI sends toolName and toolArgs (a JSON string); VS Code sends Claude Code's tool_name and tool_input.
+    0.83.0: an MCP tool is named <server>-<tool> (box-read_text); it is split into its server and tool, so a policy's
+    rules for box/* apply (an outside re-test found they did not)."""
     name = str(payload.get("toolName") or payload.get("tool_name") or "")
     data = payload["toolArgs"] if "toolArgs" in payload else payload.get("tool_input")
     if isinstance(data, str):
         data = json.loads(data or "{}")
+    if "-" in name and _key(name) not in COPILOT_TOOLS and not name.startswith("mcp__"):
+        args = data if isinstance(data, dict) else {"input": data}
+        for srv in _copilot_servers():
+            if name.startswith(srv + "-") and len(name) > len(srv) + 1:
+                return {"server": srv, "tool": name[len(srv) + 1:], "arguments": args}
+        parts = name.split("-")
+        splits = [("-".join(parts[:i]), "-".join(parts[i:])) for i in range(1, len(parts))]
+        return [{"server": s, "tool": t, "arguments": args} for s, t in splits[:6]]
     return tool_action("copilot", name, data)
 
 
@@ -429,7 +473,10 @@ def gemini_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | No
     if out is None:
         return {}, None, 0
     verdict, reason = _decision(out)
-    # Gemini CLI turns "ask" into its own confirmation prompt (scheduler: hookDecision 'ask' -> ASK_USER), showing systemMessage
+    # 0.83.0: Gemini CLI ran an "ask" without asking under --yolo, headless, and for an MCP server marked trust: true (an
+    # outside re-test), so an ask is sent as a deny, with the reason saying a person has to run it
+    if verdict == "ask":
+        verdict, reason = "deny", NO_ASK.format(agent="Gemini CLI") + reason
     return {"decision": verdict, "reason": reason, "systemMessage": reason}, None, 0
 
 
@@ -479,6 +526,45 @@ def devin_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | Non
     verdict, reason = _decision(out)
     reason = (NO_ASK.format(agent="Devin") if verdict == "ask" else "") + reason
     return {"decision": "block", "reason": reason}, reason, 2
+
+
+def claude_like_action(agent: str):
+    def act(payload: dict) -> dict | list[dict]:
+        return tool_action(agent, str(payload.get("tool_name") or ""), payload.get("tool_input"))
+    return act
+
+
+def claude_like_answer(agent: str, asks: bool):
+    """Claude Code's PreToolUse answer; where the agent may run an "ask" without a person (asks=False) it is a deny. A deny
+    also exits 2, which these agents read as a block whatever they make of the JSON."""
+    def answer(out: dict | None, payload: Any) -> tuple[dict | None, str | None, int]:
+        if out is None:
+            return None, None, 0
+        verdict, reason = _decision(out)
+        if verdict == "ask" and not asks:
+            verdict, reason = "deny", NO_ASK.format(agent=agent) + reason
+        return _output(verdict, reason), (reason if verdict == "deny" else None), 2 if verdict == "deny" else 0
+    return answer
+
+
+def opencode_action(payload: dict) -> dict | list[dict]:
+    """opencode's (and Kilo's) tool.execute.before, sent by Verfy's plugin as {"tool": name, "args": {...}}."""
+    return tool_action("opencode", str(payload.get("tool") or payload.get("tool_name") or ""), payload.get("args", payload.get("tool_input")))
+
+
+def opencode_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | None, int]:
+    """The plugin throws, which stops the tool, on exit 2 or "deny"; it cannot ask a person, so an ask is a deny."""
+    if out is None:
+        return {"decision": "allow"}, None, 0
+    verdict, reason = _decision(out)
+    if verdict == "ask":
+        verdict, reason = "deny", NO_ASK.format(agent="opencode") + reason
+    return {"decision": verdict, "reason": reason}, (reason if verdict == "deny" else None), 2 if verdict == "deny" else 0
+
+
+def opencode_payload(payload: Any) -> dict:
+    payload = _payload(payload)
+    return {**payload, "session_id": payload.get("sessionID") or payload.get("session_id"), "cwd": payload.get("cwd") or payload.get("directory")}
 
 
 def devin_hook_installed(home: Path | None = None) -> bool:
@@ -913,6 +999,11 @@ AGENTS: dict[str, tuple[Callable[[Any], dict], Callable[[dict], Any], Callable[[
     "copilot": (copilot_payload, copilot_action, copilot_answer),
     "windsurf": (windsurf_payload, windsurf_action, windsurf_answer),
     "devin": (_payload, devin_action, devin_answer),
+    # 0.83.0
+    "qwen": (_payload, claude_like_action("qwen"), claude_like_answer("Qwen Code", True)),
+    "droid": (_payload, claude_like_action("droid"), claude_like_answer("Factory Droid", False)),
+    "augment": (_payload, claude_like_action("augment"), claude_like_answer("Augment", False)),
+    "opencode": (opencode_payload, opencode_action, opencode_answer),
     # Claude Code's UserPromptSubmit: answered by side_answer, never checked as a tool call
     "prompt": (_payload, lambda p: (_ for _ in ()).throw(ValueError("not a tool call")), lambda out, p: (None, None, 0)),
 }
@@ -1075,6 +1166,47 @@ def copilot_hooks_path(project: bool, cwd: Path | None = None) -> Path:
     return (Path(base) if base else Path.home() / ".copilot") / "hooks" / "verfy.json"
 
 
+def _claude_like(command: str) -> Callable[[dict], tuple[dict, bool]]:
+    """0.83.0: Qwen Code, Factory Droid and Augment read Claude Code's hook format (PreToolUse, a matcher, command hooks)."""
+    def add(settings: dict) -> tuple[dict, bool]:
+        return with_hook(settings, entry={"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 30}]})
+    return add
+
+
+OPENCODE_PLUGIN = """// Verfy for opencode (and Kilo, which reads opencode's plugins): every tool the agent runs, its own file reads
+// and writes included, goes to `verfy hook opencode` before it runs. Written by `verfy hook install --opencode`.
+// Fails closed: when Verfy cannot be started, does not answer in time or answers anything but an allow, the tool is
+// stopped (a thrown error stops it).
+import { spawnSync } from "node:child_process";
+
+const VERFY = process.env.VERFY_BIN || "verfy";
+
+export const Verfy = async ({ directory }) => ({
+  "tool.execute.before": async (input, output) => {
+    const payload = JSON.stringify({ tool: input.tool, args: output.args, sessionID: input.sessionID, cwd: directory });
+    const r = spawnSync(VERFY, ["hook", "opencode"], { input: payload, encoding: "utf8", timeout: 30000, shell: process.platform === "win32" });
+    let answer = null;
+    try { answer = JSON.parse((r.stdout || "").trim() || "null"); } catch (e) { answer = null; }
+    if (r.error || r.status !== 0 || !answer || answer.decision !== "allow") {
+      const why = (answer && answer.reason) || (r.stderr || "").trim() || (r.error ? String(r.error) : "Verfy did not answer");
+      throw new Error("Verfy blocked this tool call: " + why);
+    }
+  },
+});
+"""
+
+
+def opencode_plugin_paths(project: bool, cwd: Path | None = None) -> list[Path]:
+    """opencode's plugin folder, and Kilo's when Kilo is installed."""
+    if project:
+        return [(cwd or Path.cwd()) / ".opencode" / "plugin" / "verfy.js"]
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    out = [base / "opencode" / "plugin" / "verfy.js"]
+    if (base / "kilo").exists():
+        out.append(base / "kilo" / "plugin" / "verfy.js")
+    return out
+
+
 def _under(home_part: tuple[str, ...], project_part: tuple[str, ...]) -> Callable[..., Path]:
     def path(project: bool, cwd: Path | None = None) -> Path:
         return (cwd or Path.cwd()).joinpath(*project_part) if project else Path.home().joinpath(*home_part)
@@ -1090,10 +1222,14 @@ INSTALL: dict[str, tuple[str, Callable[..., Path], Callable[[dict], tuple[dict, 
     "copilot": ("Copilot", copilot_hooks_path, with_copilot_hook, (".copilot",)),
     "windsurf": ("Windsurf", _under((".codeium", "windsurf", "hooks.json"), (".windsurf", "hooks.json")), with_windsurf_hook, (".codeium", "windsurf")),
     "devin": ("Devin Desktop", devin_config_path, with_devin_hook, (".devin",)),
+    # 0.83.0
+    "qwen": ("Qwen Code", _under((".qwen", "settings.json"), (".qwen", "settings.json")), _claude_like("verfy hook qwen"), (".qwen",)),
+    "droid": ("Factory Droid", _under((".factory", "settings.json"), (".factory", "settings.json")), _claude_like("verfy hook droid"), (".factory",)),
+    "augment": ("Augment", _under((".augment", "settings.json"), (".augment", "settings.json")), _claude_like("verfy hook augment"), (".augment",)),
 }
 COMMANDS = {"claude-code": PRE_TOOL_COMMAND, "cursor": CURSOR_COMMAND, "codex": "verfy hook codex", "gemini": "verfy hook gemini",
             "copilot": "verfy hook copilot", "windsurf": "verfy hook windsurf",
-            "devin": "verfy hook devin"}
+            "devin": "verfy hook devin", "qwen": "verfy hook qwen", "droid": "verfy hook droid", "augment": "verfy hook augment"}
 
 
 UNATTENDED = (("GITHUB_ACTIONS", "GitHub Actions"), ("GITLAB_CI", "GitLab CI"), ("BUILDKITE", "Buildkite"), ("JENKINS_URL", "Jenkins"),
