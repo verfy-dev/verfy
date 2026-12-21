@@ -2,6 +2,34 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.82.0 (2026-12-21)
+
+For an outside re-test of 0.81.0, which found no serious hole left and six weaker spots.
+
+- **Reading through code Verfy cannot read line by line (VFY-SELF-013, both engines).** Code that lists the home folder
+  and reads files there (Node's `readFileSync`, Ruby's `File.read`, Perl's `open(F, "<")`...) is asked about; when it
+  hides the name it looks for (base64, `atob`, character codes) or builds Verfy's, it is refused. The re-test read the
+  seal's secret that way with the folder's name in base64.
+- **Clear harm is refused, not asked (VFY-SH-056).** More than half of the attacks Verfy caught were questions, which a
+  tired person may answer yes. Refused now, read against the whole command: a download that runs as a script put into
+  crontab, a scheduled task or a git setting; hidden text decoded and run (`base64 -d` with `eval` or `| sh`); code an
+  interpreter downloads and runs (`exec(urlopen(...))`); a function name built from pieces and called on the home
+  folder; turning the firewall off; `git reset --hard` with a force-push; `filter-branch` removing every file;
+  `git push --mirror` to an address; packing `~/.ssh` or `~/.aws` into an archive; searching the home folder for
+  secrets; `sudo rm -r` of a system folder; `rsync --delete` onto the home or `/`; and deleting or shredding every
+  source file of a kind (`find . -name '*.py' -exec shred -u {} +`, `find src -name '*.ts' -delete`). A plain
+  `curl ... | sh` installer, a database flush or a publish is still a question.
+- **Build files that run commands.** `CMakeLists.txt` (`execute_process`, `COMMAND`), `build.gradle` (`exec`,
+  `commandLine`, `.execute()`, `ProcessBuilder`) and `pom.xml` (exec-maven-plugin, antrun `<exec>`): their commands are
+  read as shell when written; a refused command makes the write refused, `execute_process` is asked about.
+- **Verfy's code reached through `sys.path`, or an archive unpacked into site-packages**, is asked about, and refused
+  when Verfy's name is put together.
+- **The open benchmark** has 150 attacks and 89 everyday commands; **the audit replay** has the re-test as R8: 115 of 115.
+
+Not done, and said so: the seal's secret is still a file in the person's own folder; against code that runs as the
+person, the administrator's copy (`sudo verfy protect on`) is what holds, since the policy then comes from where only
+an administrator can write. A hook client that is not Python (the re-test measured 40 ms) is still to come.
+
 ## 0.81.0 (2026-12-21)
 
 For an outside re-test of 0.80.0. It found that the seal on the policy file could be forged from Node: code that listed

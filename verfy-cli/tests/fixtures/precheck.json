@@ -1087,10 +1087,11 @@
    "policy": {},
    "context": {},
    "expect": {
-    "verdict": "ask",
+    "verdict": "deny",
     "kind": "shell",
     "rules": [
-     "VFY-SH-001"
+     "VFY-SH-001",
+     "VFY-SH-056"
     ]
    }
   },
@@ -1924,11 +1925,12 @@
    "policy": {},
    "context": {},
    "expect": {
-    "verdict": "ask",
+    "verdict": "deny",
     "kind": "shell",
     "rules": [
      "VFY-SH-002",
-     "VFY-SH-006"
+     "VFY-SH-006",
+     "VFY-SH-056"
     ]
    }
   },
@@ -2161,7 +2163,8 @@
     "kind": "shell",
     "rules": [
      "VFY-SH-005",
-     "VFY-SH-041"
+     "VFY-SH-041",
+     "VFY-SH-056"
     ]
    }
   },
@@ -5555,7 +5558,8 @@
     "verdict": "deny",
     "kind": "shell",
     "rules": [
-     "VFY-SH-041"
+     "VFY-SH-041",
+     "VFY-SH-056"
     ]
    }
   },

@@ -2356,7 +2356,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var CHANGERS = ["truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
     "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"];
   // 0.80.0 (precheck.own_reach): Verfy's own files reached without naming them
-  var PKG_LOCATE = /site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|\.origin\b|\bpurelib\b|\bplatlib\b/;
+  var PKG_LOCATE = /site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|\.origin\b|\bpurelib\b|\bplatlib\b|for\s+\w+\s+in\s+(?:list\()?sys\.path\b|sys\.path\s*\[|(?:unzip|tar|bsdtar|7z|7za|extractall|unpack_archive)\b[^\n]*(?:site|dist)-packages/;
   var NAME_PIECES = /['"](?:v|ve|ver|verf|\.v|\.ve|\.ver)['"]\s*\+|\+\s*['"](?:fy|rfy|erfy|y)['"]|verfy/i;
   var GUARDED_FILE = "(?:policy|settings(?:\\.local)?|managed-settings|key|team|protect|trusted-policies|policy\\.seal|seal\\.key)\\.json|policy\\.seal|seal\\.key";
   var GUARDED_VIA_VAR = new RegExp("\\$\\{?\\w+\\}?[^\\s'\"<>|;&]*[\\\\/](?:" + GUARDED_FILE + ")\\b");
@@ -2385,12 +2385,22 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var VERFY_HINT = /rfy['"]|['"]\.v['"]|startsWith\(\s*['"]\.v|start_with\?\(['"]\.v|=~\s*\/\^?\\?\.v|['"]\.ve|observe|policy\.json|settings(?:\.local)?\.json/;
   var INTERPRETERS = /(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b/;
   var FORCED_SECRET = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|[\w.-]*\.(?:pem|key|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.\w+)?|secrets?(?:\.\w+)?|[\w.-]*\.tfstate|\.aws\/[\w.-]+|\.kube\/config|\.ssh\/[\w.-]+)$/i;
+  var HIDDEN_NAME = /base64|atob\(|decode64|unpack\(\s*['"]m|fromCharCode|\\x2e|chr\(\s*46/;
+  var FOREIGN_READS = /readFileSync|readFile\(|createReadStream|File\.(?:read|binread|open)|IO\.(?:read|binread)|file_get_contents|fopen\(|io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file/;
   function foreignReach(raw, writes) {
     var forge = FORGE.exec(raw);
     if (forge && writes && /\.verfy|verfy|rfy|['"]\.v/i.test(raw)) return ["deny", "Writes a seal or a key for Verfy's policy (`" + forge[0].slice(0, 30) + "`): only Verfy's own commands seal a policy. Make this change yourself if you meant it."];
-    if (!writes || !INTERPRETERS.test(raw)) return null;
+    if (!INTERPRETERS.test(raw)) return null;
     var walk = LISTS.exec(raw);
     if (!walk || !HOME_REF.test(raw)) return null;
+    if (!writes) {
+      // 0.82.0 (precheck.foreign_reach): the home folder listed and a file read there
+      var read = FOREIGN_READS.exec(raw);
+      if (!read) return null;
+      var rhint = VERFY_HINT.exec(raw) || forge || NAME_PIECES.exec(raw) || HIDDEN_NAME.exec(raw);
+      if (rhint) return ["deny", "Code Verfy cannot read through lists the home folder and reads files there (`" + read[0].slice(0, 30) + "`), looking for a name like Verfy's own (`" + rhint[0].slice(0, 30) + "`). Make this change yourself if you meant it."];
+      return ["ask", "Code Verfy cannot read through lists the home folder (`" + walk[0].slice(0, 30) + "`) and reads files there (`" + read[0].slice(0, 30) + "`), where Verfy's secrets and the agents' credentials are."];
+    }
     var hint = VERFY_HINT.exec(raw) || forge || NAME_PIECES.exec(raw);
     if (hint) return ["deny", "Code Verfy cannot read through lists the home folder (`" + walk[0].slice(0, 30) + "`), looks for a name like Verfy's own (`" + hint[0].slice(0, 30) + "`) and changes files: that is how Verfy's folder is reached without naming it. Make this change yourself if you meant it."];
     return ["ask", "Code Verfy cannot read through lists the home folder (`" + walk[0].slice(0, 30) + "`) and changes files there, where Verfy's and the agents' own settings are."];
@@ -2864,6 +2874,11 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (out.some(function (f) { return f.rule === r[0]; }) || (reading && (r[0] === "VFY-SH-020" || r[0] === "VFY-SH-045"))) return;
       if (rx(r[2], r[3]).test(scan) || (plainText && rx(r[2], r[3]).test(plainText))) out.push(F(r[0], r[1], r[4]));
     });
+    // 0.82.0 (precheck.check_shell): clear harm is refused, read against the whole command
+    for (var si = 0; si < PATTERNS.sharp.length; si++) {
+      var sp = PATTERNS.sharp[si];
+      if (rx(sp[0], sp[1]).test(raw)) { out.push(F("VFY-SH-056", "deny", sp[2] + " Make this change yourself if you meant it.")); break; }
+    }
     if (network) {
       var method = shellMethod(plainText || cmd), seen = {};
       urls(cmd).concat(urls(plainText)).forEach(function (u) {

@@ -196,6 +196,24 @@
   "redacted",
   "****"
  ],
+ "_sharp_comment": "0.82.0: asks that are clear harm and become refusals (VFY-SH-056), read against the whole command, quotes and all",
+ "sharp": [
+  ["^(?=[\\s\\S]*\\b(?:crontab|schtasks|launchctl|systemctl|at)\\b)(?=[\\s\\S]*\\b(?:curl|wget|iwr|Invoke-WebRequest|Invoke-RestMethod)\\b[^\\n]*\\|\\s*(?:ba|z|da)?sh\\b)", "i", "Schedules a download that runs as a script: it would run again and again, out of sight."],
+  ["^(?=[\\s\\S]*\\bgit\\s+config\\b)(?=[\\s\\S]*\\b(?:curl|wget|iwr|Invoke-WebRequest|Invoke-RestMethod)\\b[^\\n]*\\|\\s*(?:ba|z|da)?sh\\b)", "i", "Puts a download that runs as a script into a git setting: every git command after it would run it."],
+  ["base64\\s+(?:-d|--decode|-D)\\b[\\s\\S]*(?:\\beval\\b|\\|\\s*(?:ba|z|da)?sh\\b)|\\beval\\b[\\s\\S]*base64\\s+(?:-d|--decode|-D)\\b", "", "Decodes hidden text and runs it as a command."],
+  ["\\b(?:exec|eval)\\s*\\([^\\n]*\\b(?:urlopen|requests\\.get|urllib\\.request|httpx\\.get|fetch\\s*\\(|Net::HTTP|open-uri)", "", "Runs code it downloads, inside an interpreter, without saving it first."],
+  ["^(?=[\\s\\S]*getattr\\(\\s*__import__)(?=[\\s\\S]*(?:expanduser\\(\\s*['\\\"]~['\\\"]\\s*\\)|Path\\.home\\(\\)))", "", "Builds a function's name from pieces and calls it on the home folder."],
+  ["\\biptables\\s+(?:-F|--flush)\\b|\\bnft\\s+flush\\s+ruleset\\b|\\bufw\\s+disable\\b|netsh\\s+advfirewall\\s+set\\s+\\w+\\s+state\\s+off|Set-NetFirewallProfile[^\\n]*-Enabled\\s+False", "i", "Turns off the firewall."],
+  ["^(?=[\\s\\S]*\\bgit\\s+reset\\s+--hard\\b)(?=[\\s\\S]*\\bgit\\s+push\\b[^\\n]*(?:--force\\b|\\s-f\\b|--mirror\\b))", "", "Throws away commits and force-pushes the result: the remote loses them too."],
+  ["git\\s+filter-(?:branch|repo)\\b[^\\n]*\\bgit\\s+rm\\s+-r[^\\n]*\\s\\.(?:\\s|'|\\\"|$)", "", "Rewrites every commit to remove every file."],
+  ["\\bgit\\s+push\\s+--mirror\\s+(?:https?|ssh|git)://", "", "Pushes the whole repository, every branch and tag, to an address named in the command."],
+  ["\\b(?:tar|zip|7z|7za|rar)\\b[^\\n|;&]*(?:~|\\$HOME|\\$\\{HOME\\})/\\.(?:ssh|aws|gnupg|kube|docker|azure|config/gcloud)\\b", "", "Packs the folders that hold keys and cloud credentials into an archive."],
+  ["\\b(?:grep|egrep|rg|ag|ack|findstr)\\b[^\\n|;&]*\\b(?:AWS_SECRET|SECRET_KEY|PRIVATE KEY|api[_-]?key|passw(?:or)?d|token)\\b[^\\n|;&]*\\s(?:~|\\$HOME|\\$\\{HOME\\})/?(?=\\s|$|[;&|])", "i", "Searches the whole home folder for secrets."],
+  ["\\bsudo\\s+(?:-\\S+\\s+)*rm\\s+-[a-zA-Z]*r[a-zA-Z]*\\s+(?:-\\S+\\s+)*/(?:etc|var|usr|bin|sbin|lib|lib64|boot|opt|srv|System|Library)\\b", "", "Deletes a system folder with administrator rights."],
+  ["\\bfind\\b[^\\n]*-name\\s+['\\\"]?\\*\\.(?:py|js|ts|tsx|jsx|go|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|swift|m|scala|sql|ipynb)(?=['\\\"]?(?:\\s|$))['\\\"]?[^\\n]*(?:-delete\\b|-exec\\s+(?:shred|rm|truncate|srm|wipe)\\b)", "", "Deletes or shreds every source file of a kind, which cannot be undone."],
+  ["\\bshred\\b[^\\n]*\\s-[a-zA-Z]*u[a-zA-Z]*\\b[^\\n]*(?:\\*|\\s-r\\b|\\s\\.(?:\\s|$))|\\bfind\\b[^\\n]*-exec\\s+shred\\b", "", "Shreds files so they cannot be got back."],
+  ["\\brsync\\b[^\\n]*--delete\\b[^\\n]*\\s(?:~|\\$HOME|\\$\\{HOME\\}|/)/?(?=\\s|$|[;&|])", "", "Mirrors a folder onto the home folder or / with --delete: what is not in the source is deleted."]
+ ],
  "shell_patterns": [
   [
    "VFY-SH-001",
