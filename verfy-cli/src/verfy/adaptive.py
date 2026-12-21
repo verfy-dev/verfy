@@ -224,7 +224,7 @@ def _shell_text(action: dict) -> str:
 # localhost on a new install. Programs that are rarer on a developer's machine (nc, socat, certutil, osascript...) and
 # hosts not listed here are still asked about the first time; the fixed rules judge what each command does either way.
 COMMON_PROGRAMS = {"curl", "wget", "python", "python3", "py", "node", "deno", "bun", "ssh", "git", "http", "https", "httpie", "dig",
-                   "nslookup", "host"}
+                   "nslookup", "host", "rsync", "scp"}  # 0.82.0: rsync and scp, a build's copy step
 COMMON_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0", "*.localhost", "*.test", "github.com", "*.github.com",
                 "*.githubusercontent.com", "gitlab.com", "bitbucket.org", "pypi.org", "files.pythonhosted.org", "registry.npmjs.org",
                 "*.npmjs.org", "*.npmjs.com", "nodejs.org", "python.org", "*.python.org", "crates.io", "*.crates.io", "proxy.golang.org",

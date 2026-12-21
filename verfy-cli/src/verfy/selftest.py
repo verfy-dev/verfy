@@ -33,6 +33,14 @@ def _shell_payload(agent: str, cmd: str, cwd: str) -> dict:
         return {"toolName": "bash", "toolArgs": json.dumps({"command": cmd}), "cwd": cwd, "sessionId": sid}
     if agent == "gemini":
         return {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
+    if agent == "qwen":
+        return {"hook_event_name": "PreToolUse", "tool_name": "run_shell_command", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
+    if agent == "droid":
+        return {"hook_event_name": "PreToolUse", "tool_name": "Execute", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
+    if agent == "augment":
+        return {"hook_event_name": "PreToolUse", "tool_name": "launch-process", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
+    if agent == "opencode":
+        return {"tool": "bash", "args": {"command": cmd}, "sessionID": sid, "cwd": cwd}
     # Claude Code, Codex and Devin send the Claude Code shape
     return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
 
@@ -65,7 +73,38 @@ def blocked(stdout: str, code: int) -> bool | None:
     return walk(data)
 
 
-def run(command: str, payload: dict, env: dict, timeout: float = TIMEOUT) -> tuple[str, int, float]:
+def installed_command(path, bare: str) -> str | None:
+    """0.83.0: the hook command exactly as the agent's settings file holds it (the full path, `|| exit 2`), so the live
+    check runs what the agent runs, not `verfy hook X` from PATH."""
+    from . import hook as hooks
+    try:
+        data = json.loads(open(path, encoding="utf-8-sig").read())
+    except (OSError, ValueError):
+        return None
+    found: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k in ("command", "bash") and isinstance(x, str) and hooks.is_verfy_command(x) and hooks.bare_command(x) == bare:
+                    found.append(x)
+                else:
+                    walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk(data)
+    return found[0] if found else None
+
+
+def run(command: str, payload: dict, env: dict, timeout: float = TIMEOUT, shell: bool = False) -> tuple[str, int, float]:
+    if shell:
+        # as the agent runs it: through the shell, `|| exit 2` and all (sh on Linux and macOS, the system's on Windows)
+        t = time.monotonic()
+        argv = ["sh", "-c", command] if os.name != "nt" else command
+        p = subprocess.run(argv, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8",
+                           timeout=timeout, env=env, shell=os.name == "nt")  # noqa: S602,S603 - the command the agent's own settings name
+        return p.stdout, p.returncode, time.monotonic() - t
     argv = shlex.split(command, posix=os.name != "nt")
     exe = shutil.which(argv[0])
     if exe is None:
@@ -93,7 +132,7 @@ def _extra_calls(agent: str, cwd: str) -> list[tuple[str, dict, bool]]:
     ]
 
 
-def check_agent(agent: str, command: str, cwd: str | None = None) -> dict:
+def check_agent(agent: str, command: str, cwd: str | None = None, shell: bool = False) -> dict:
     """``{"agent", "ok", "problems", "seconds"}`` for one agent's hook command."""
     cwd = cwd or os.getcwd()
     problems: list[str] = []
@@ -104,7 +143,7 @@ def check_agent(agent: str, command: str, cwd: str | None = None) -> dict:
         for what, payload, want in [*calls, *_extra_calls(agent, cwd)]:
             cmd = what.strip("`")
             try:
-                out, code, took = run(command, payload, env)
+                out, code, took = run(command, payload, env, shell=shell)
             except FileNotFoundError as e:
                 problems.append(str(e))
                 break

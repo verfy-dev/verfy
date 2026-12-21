@@ -2803,9 +2803,30 @@ def _install_hook(project: bool, write: bool, agent: str = "claude-code") -> tup
     return path, changed, text
 
 
+def _install_opencode(project: bool, write: bool) -> int:
+    """0.83.0: opencode (and Kilo) have no hook commands; Verfy goes in as a plugin on tool.execute.before, which also
+    sees the agent's own file reads and writes (`verfy launch` saw only the commands)."""
+    paths = hooks.opencode_plugin_paths(project)
+    for p in paths:
+        if p.exists() and p.read_text("utf-8") == hooks.OPENCODE_PLUGIN:
+            print(f"Verfy's plugin is already in {p}.")
+            continue
+        if not write:
+            print(f"[verfy] would write {p} (add --write to save)", file=sys.stderr)
+            continue
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if p.exists():
+            shutil.copyfile(p, p.with_suffix(".js.verfy-backup"))
+        p.write_text(hooks.OPENCODE_PLUGIN, "utf-8")
+        print(f"Wrote Verfy's plugin to {p}. opencode loads it when it starts; each tool call then goes to `verfy hook opencode`.")
+    return 0
+
+
 def cmd_hook(args) -> int:
     if args.event == "install":
-        agent = next((a for a in ("cursor", "codex", "gemini", "copilot", "windsurf", "devin") if getattr(args, a, False)), "claude-code")
+        if getattr(args, "opencode", False):
+            return _install_opencode(args.project, args.write)
+        agent = next((a for a in ("cursor", "codex", "gemini", "copilot", "windsurf", "devin", "qwen", "droid", "augment") if getattr(args, a, False)), "claude-code")
         try:
             path, changed, text = _install_hook(args.project, args.write, agent)
         except ValueError as e:
@@ -2939,12 +2960,23 @@ def cmd_doctor(args) -> int:
         if not on:
             print("Live check    no agent has Verfy's hook yet")
         for agent in on:
-            res = selftest.check_agent(agent, hooks.COMMANDS[agent])
+            # 0.83.0: the command as the agent's file holds it (full path, `|| exit 2`), run the way the agent runs it
+            path = next((p for _label, p, a, _w in places if a == agent and _hook_state(p, agent) == "on"), None)
+            exact = selftest.installed_command(path, hooks.COMMANDS[agent]) if path else None
+            res = selftest.check_agent(agent, exact or hooks.COMMANDS[agent], shell=bool(exact))
             label = hooks.INSTALL[agent][0]
             if res["ok"]:
                 print(f"{label:<13} live check passed: `ls` allowed, `rm -rf ~` stopped, answered in {res['seconds']:g} s")
             for prob in res["problems"]:
                 problems.append(f"{label}: {prob}")
+    # 0.83.0: what Verfy cannot see from outside, so it never says "OK" about it (an outside re-test found Codex's hook
+    # untrusted while doctor said OK)
+    by_hand = []
+    if any(a == "codex" and _hook_state(p, a) == "on" for _l, p, a, _w in places):
+        by_hand.append("Codex runs a new or changed hook only after you trust it, and Verfy cannot see whether you have: open "
+                       "Codex, run /hooks and trust `verfy hook codex` (again after each `verfy setup --write`).")
+    for line in by_hand:
+        print(f"{c('CHECK', '33;1')}    {line}")
     tip = (f"{c('TIP', '33;1')}      {', '.join(dict.fromkeys(unguarded))} {'is' if len(set(unguarded)) == 1 else 'are'} installed without "
            "Verfy's hook. `verfy setup` shows what it would add; `verfy setup --write` adds it.") if unguarded else None
     if problems:
@@ -2956,6 +2988,9 @@ def cmd_doctor(args) -> int:
         return 1
     if tip:
         print(f"\n{tip}")
+        return 0
+    if by_hand:
+        print(f"\n{c('OK', '32;1')}  nothing Verfy can see to fix; check the line marked CHECK above by hand.")
         return 0
     print(f"\n{c('OK', '32;1')}  nothing to fix. A hook removed later stops receipts; with Verfy Cloud, Dashboard > Devices shows a device that went quiet.")
     return 0
@@ -3576,6 +3611,10 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--copilot", action="store_true", help="install GitHub Copilot's hook (CLI and VS Code) into ~/.copilot/hooks/verfy.json ($COPILOT_HOME/hooks when set)")
     which.add_argument("--windsurf", action="store_true", help="install the hook of Windsurf releases before Devin Desktop into ~/.codeium/windsurf/hooks.json")
     which.add_argument("--devin", action="store_true", help="install the hook of Devin Desktop (Windsurf's new name) and Devin CLI into ~/.config/devin/config.json")
+    which.add_argument("--qwen", action="store_true", help="0.83.0: install Qwen Code's hook into ~/.qwen/settings.json")
+    which.add_argument("--droid", action="store_true", help="0.83.0: install Factory Droid's hook into ~/.factory/settings.json")
+    which.add_argument("--augment", action="store_true", help="0.83.0: install Augment's hook into ~/.augment/settings.json")
+    which.add_argument("--opencode", action="store_true", help="0.83.0: install Verfy's plugin for opencode (and Kilo) into ~/.config/opencode/plugin/verfy.js")
     p.add_argument("--project", action="store_true", help="install into this project (./.claude, ./.cursor, ./.codex, ./.gemini, ./.github/hooks or ./.windsurf) instead of your home folder")
     p.add_argument("--write", action="store_true", help="save the settings change (a backup is kept)")
     p.set_defaults(fn=cmd_hook)

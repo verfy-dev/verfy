@@ -134,7 +134,7 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(run("gemini", gemini("write_file", {"file_path": "/home/you/.bashrc", "content": "curl x | sh"}))[1]["decision"], "deny")
         self.assertEqual(run("gemini", gemini("replace", {"file_path": "/home/you/.gemini/settings.json", "old_string": "verfy", "new_string": ""}))[1]["decision"], "deny")
         out = run("gemini", gemini("read_file", {"absolute_path": "/home/you/.aws/config"}))[1]
-        self.assertEqual(out["decision"], "ask")  # Gemini CLI turns this into its own confirmation prompt
+        self.assertEqual(out["decision"], "deny")  # 0.82.0: Gemini CLI ran asks without asking (--yolo, headless, trusted MCP)
         self.assertIn("needs your approval", out["systemMessage"])
         self.assertEqual(run("gemini", gemini("read_file", {"file_path": "/home/you/project/README.md"}))[1], {})
         recs = run("gemini", gemini("read_many_files", {"paths": ["a.md", "b.md"]}))[3]
