@@ -651,7 +651,7 @@ fn ask_daemon(home: &PathBuf, version: &str, event: &str, stdin: &[u8]) -> Optio
     conn.write_all(&msg).ok()?;
     conn.finish().ok()?;
     let mut data = Vec::new();
-    conn.by_ref().take((MAX + 1) as u64).read_to_end(&mut data).ok()?;
+    Read::take(&mut *conn, (MAX + 1) as u64).read_to_end(&mut data).ok()?;
     if data.len() > MAX || !data.starts_with(MAGIC_A) {
         return None;
     }
