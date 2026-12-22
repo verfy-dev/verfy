@@ -53,6 +53,7 @@ AGENTS = (
     Agent("qwen", "Qwen Code", "qwen", ((".qwen",),), ("qwen",), ((".qwen", "settings.json"),), ((".qwen", "settings.json"),)),
     Agent("droid", "Factory Droid", "droid", ((".factory",),), ("droid",), ((".factory", "mcp.json"),), ()),
     Agent("augment", "Augment", "augment", ((".augment",),), ("auggie",), ((".augment", "settings.json"),), ()),
+    Agent("kiro", "Kiro", "kiro", ((".kiro",),), ("kiro-cli", "kiro"), ((".kiro", "settings", "mcp.json"),), ((".kiro", "settings", "mcp.json"),)),
     Agent("claude-desktop", "Claude Desktop", None, DESKTOP, (), tuple(d + ("claude_desktop_config.json",) for d in DESKTOP), ()),
 )
 BY_KEY = {a.key: a for a in AGENTS}
@@ -492,18 +493,34 @@ def launcher(exe: str | None = None) -> str:
     if getattr(sys, "frozen", False):
         own = quoted(sys.executable)
         if own:
-            return own
+            return with_native(own)
     else:
         import os
         folder = os.path.dirname(os.path.dirname(os.path.abspath(hooks.__file__)))
         py = python_launcher(sys.executable, folder, anchors())
         if py:
-            return py
-    return quoted(exe) or "verfy"
+            return with_native(py)
+    return with_native(quoted(exe) or "verfy")
+
+
+def with_native(launch: str) -> str:
+    """0.83.0: with `verfy hookd native` installed (and the daemon on), the hook starts the client without Python, which
+    asks the daemon and runs `launch` itself whenever the daemon does not answer (verfy-hook, native/verfy-hook)."""
+    from . import __version__
+    from . import hookd
+    try:
+        path = hookd.native_prefix()
+    except OSError:
+        path = None
+    q = quoted(path) if path else None
+    if not q or not re.fullmatch(r"[\w.+-]+", __version__):
+        return launch
+    return f"{q} --verfy-version {__version__} --fallback {launch}"
 
 
 GATE_COMMANDS = {"verfy hook pre-tool-use", "verfy hook cursor", "verfy hook codex", "verfy hook gemini", "verfy hook copilot",
-                 "verfy hook windsurf", "verfy hook devin", "verfy hook qwen", "verfy hook droid", "verfy hook augment"}
+                 "verfy hook windsurf", "verfy hook devin", "verfy hook qwen", "verfy hook droid", "verfy hook augment",
+                 "verfy hook kiro"}
 
 
 def pinned(config: object, prefix: str, platform: str | None = None) -> object:

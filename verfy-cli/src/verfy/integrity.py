@@ -216,6 +216,8 @@ def refusal(event: str, what: str, kind: str | None = None, out=None) -> int:
         "copilot": {"permissionDecision": "deny", "permissionDecisionReason": reason},
         "devin": {"decision": "block", "reason": reason},
         "opencode": {"decision": "deny", "reason": reason},
+        "cline": {"decision": "deny", "reason": reason},
+        # Kiro: the exit code and stderr only; stdout would be added to the agent's context
     }.get(event)
     if body is not None:
         out.write(json.dumps(body) + "\n")

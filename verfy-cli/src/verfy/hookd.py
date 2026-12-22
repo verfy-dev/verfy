@@ -33,7 +33,7 @@ STATE = "hookd.state"
 ENABLED = "hookd.enabled"
 IDLE = 6 * 3600
 MAX = 16 * 1024 * 1024
-ENV_PREFIXES = ("VERFY_", "CLAUDE_", "CURSOR_", "GEMINI_", "CODEX_", "COPILOT_", "WINDSURF_", "DEVIN_",
+ENV_PREFIXES = ("VERFY_", "CLAUDE_", "CURSOR_", "GEMINI_", "CODEX_", "COPILOT_", "WINDSURF_", "DEVIN_", "KIRO_", "CLINE_",
                 # 0.77.0: whether a person is there to answer (hook.unattended)
                 "CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "CIRCLECI")
 NOT_HANDLED = 254
@@ -452,8 +452,41 @@ def hook(argv: list[str]) -> int | None:
     return ans["code"]
 
 
+# ---------------------------------------------------------------- the client without Python (0.83.0)
+
+NATIVE = "verfy-hook.exe" if sys.platform == "win32" else "verfy-hook"
+PROTOCOL = "VFYQ1"
+
+
+def native_path(home) -> str:
+    """Where `verfy hookd native` keeps the client without Python: in Verfy's own folder, which the rules guard."""
+    return os.path.join(str(home), "bin", NATIVE)
+
+
+def native_version(path: str) -> str | None:
+    """`verfy-hook --version` when it speaks this daemon's protocol, else None."""
+    import subprocess
+    try:
+        p = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)  # noqa: S603 - the file the person named
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = p.stdout.strip()
+    return out if p.returncode == 0 and out.startswith("verfy-hook ") and f"protocol {PROTOCOL}" in out else None
+
+
+def native_prefix(home=None) -> str | None:
+    """The client without Python, when it is installed and the daemon is on; setup then writes each hook command as
+    `<it> --verfy-version V --fallback <the Python hook command>`."""
+    home = str(home or _home())
+    path = native_path(home)
+    if os.environ.get("VERFY_HOOKD") == "off" or not os.path.exists(os.path.join(home, ENABLED)) or not os.path.isfile(path):
+        return None
+    return path
+
+
 def status(home) -> dict:
     st = read_state(str(home))
     alive = st is not None and call(str(home), ["ping"], b"", op="ping", timeout=3) is not None
     return {"enabled": os.path.exists(os.path.join(str(home), ENABLED)), "running": alive,
-            "pid": st["pid"] if st else None, "version": st["version"] if st else None}
+            "pid": st["pid"] if st else None, "version": st["version"] if st else None,
+            "native": os.path.isfile(native_path(home))}

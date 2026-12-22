@@ -41,6 +41,10 @@ def _shell_payload(agent: str, cmd: str, cwd: str) -> dict:
         return {"hook_event_name": "PreToolUse", "tool_name": "launch-process", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
     if agent == "opencode":
         return {"tool": "bash", "args": {"command": cmd}, "sessionID": sid, "cwd": cwd}
+    if agent == "kiro":
+        return {"hook_event_name": "PreToolUse", "tool_name": "execute_bash", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
+    if agent == "cline":
+        return {"tool": "run_commands", "args": {"commands": [cmd]}, "cwd": cwd}
     # Claude Code, Codex and Devin send the Claude Code shape
     return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": sid}
 

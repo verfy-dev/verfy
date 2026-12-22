@@ -6,7 +6,8 @@ from __future__ import annotations
 import sys
 
 # 0.78.0: the hooks that decide whether a tool call runs; when Verfy cannot decide, these refuse (exit 2)
-GATES = ("pre-tool-use", "cursor", "codex", "gemini", "copilot", "windsurf", "devin", "qwen", "droid", "augment", "opencode")
+GATES = ("pre-tool-use", "cursor", "codex", "gemini", "copilot", "windsurf", "devin", "qwen", "droid", "augment", "opencode",
+         "kiro", "cline")
 # 0.83.0 (an outside re-test across agents): Codex, Gemini CLI and Copilot run the tool when a hook does not answer in
 # time, so Verfy answers first: it refuses when it has not decided after this many seconds (VERFY_HOOK_DEADLINE may only
 # make it shorter). A wait for a person's approval moves it (extend_deadline).

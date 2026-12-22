@@ -48,7 +48,8 @@ def run(agent: str, payload: dict, env: dict) -> tuple[str, str, int]:
 
 
 class AgentMatrix(unittest.TestCase):
-    AGENTS = ("pre-tool-use", "codex", "gemini", "copilot", "devin", "qwen", "droid", "augment", "opencode", "cursor", "windsurf")
+    AGENTS = ("pre-tool-use", "codex", "gemini", "copilot", "devin", "qwen", "droid", "augment", "opencode", "cursor", "windsurf",
+              "kiro", "cline")
 
     @classmethod
     def setUpClass(cls):
