@@ -8,7 +8,8 @@ What was left open after 0.82.0: a hook client that is not Python, and the agent
 
 - **verfy-hook, the hook client without Python.** With the hook daemon on (`verfy hookd enable`), what was left of a
   call's time was starting Python to ask the daemon. `verfy-hook` asks the same daemon over the same protocol (a Unix
-  socket or a loopback port, HMAC-SHA256 both ways) and starts in about a millisecond. It decides nothing itself:
+  socket or a loopback port, HMAC-SHA256 both ways) without starting Python: a call through the daemon took 2.5 ms
+  instead of 20.2 on Linux, 7.1 instead of 39.3 on macOS and 22.6 instead of 58.7 on Windows in CI. It decides nothing itself:
   when the daemon does not answer, or gives an answer that does not check, it runs the Python hook with the same input;
   under an administrator's lock the Python hook always answers; and for a call that decides whether a tool runs,
   anything that goes wrong is refused in the agent's own format with exit 2 (the Python hook not starting or exiting
