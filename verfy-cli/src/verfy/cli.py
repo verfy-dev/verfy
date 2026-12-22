@@ -2822,11 +2822,42 @@ def _install_opencode(project: bool, write: bool) -> int:
     return 0
 
 
+def _install_cline(project: bool, write: bool) -> int:
+    """0.83.0: Cline has no hook commands; Verfy goes in as a plugin on beforeTool (Cline's CLI, Kanban and SDK)."""
+    for p in hooks.cline_plugin_paths(project):
+        if p.exists() and p.read_text("utf-8") == hooks.CLINE_PLUGIN:
+            print(f"Verfy's plugin is already in {p}.")
+            continue
+        if not write:
+            print(f"[verfy] would write {p} (add --write to save)", file=sys.stderr)
+            continue
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if p.exists():
+            shutil.copyfile(p, p.with_suffix(".ts.verfy-backup"))
+        p.write_text(hooks.CLINE_PLUGIN, "utf-8")
+        print(f"Wrote Verfy's plugin to {p}. Cline loads it when it starts; each tool call then goes to `verfy hook cline`.")
+        print("Cline gives a plugin 3 seconds and runs the tool when a plugin takes longer, so keep Verfy fast: `verfy hookd enable`.")
+    return 0
+
+
+def _amazonq_hint() -> int:
+    """0.83.0: Amazon Q Developer CLI is Kiro CLI now (`verfy hook install --kiro`); an older `q` reads hooks from an
+    agent's own file, which Verfy does not choose for the person."""
+    print("Amazon Q Developer CLI is now Kiro CLI: update it and run `verfy hook install --kiro --write`.")
+    print("For an older `q chat`, add this to your agent's file in ~/.aws/amazonq/cli-agents/ (exit code 2 stops the tool):")
+    print(json.dumps(hooks.AMAZONQ_HOOK, indent=2))
+    return 0
+
+
 def cmd_hook(args) -> int:
     if args.event == "install":
         if getattr(args, "opencode", False):
             return _install_opencode(args.project, args.write)
-        agent = next((a for a in ("cursor", "codex", "gemini", "copilot", "windsurf", "devin", "qwen", "droid", "augment") if getattr(args, a, False)), "claude-code")
+        if getattr(args, "cline", False):
+            return _install_cline(args.project, args.write)
+        if getattr(args, "amazonq", False):
+            return _amazonq_hint()
+        agent = next((a for a in ("cursor", "codex", "gemini", "copilot", "windsurf", "devin", "qwen", "droid", "augment", "kiro") if getattr(args, a, False)), "claude-code")
         try:
             path, changed, text = _install_hook(args.project, args.write, agent)
         except ValueError as e:
@@ -3615,6 +3646,9 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--droid", action="store_true", help="0.83.0: install Factory Droid's hook into ~/.factory/settings.json")
     which.add_argument("--augment", action="store_true", help="0.83.0: install Augment's hook into ~/.augment/settings.json")
     which.add_argument("--opencode", action="store_true", help="0.83.0: install Verfy's plugin for opencode (and Kilo) into ~/.config/opencode/plugin/verfy.js")
+    which.add_argument("--kiro", action="store_true", help="0.83.0: install Kiro's hook (also Amazon Q Developer CLI, now Kiro CLI) into ~/.kiro/hooks/verfy.json")
+    which.add_argument("--cline", action="store_true", help="0.83.0: install Verfy's plugin for Cline into ~/.cline/plugins/verfy.ts")
+    which.add_argument("--amazonq", action="store_true", help="0.83.0: how to add Verfy's hook to an older Amazon Q Developer CLI agent")
     p.add_argument("--project", action="store_true", help="install into this project (./.claude, ./.cursor, ./.codex, ./.gemini, ./.github/hooks or ./.windsurf) instead of your home folder")
     p.add_argument("--write", action="store_true", help="save the settings change (a backup is kept)")
     p.set_defaults(fn=cmd_hook)

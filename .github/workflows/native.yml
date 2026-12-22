@@ -1,0 +1,97 @@
+# verfy-hook (native/verfy-hook), Verfy's hook client without Python: built and tested on Linux (x64, arm64), macOS
+# and Windows on every change to it or to the hook, and against the Python hook (scripts/native_parity.py: the same
+# answers through the daemon and without it, refusals when anything goes wrong). On a release tag the binaries are
+# attached to that GitHub release with NATIVE-SHA256SUMS and a Sigstore signature for each file.
+name: Native hook client
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["native/**", "verfy-cli/src/verfy/hook*.py", "verfy-cli/src/verfy/entry.py", "verfy-cli/src/verfy/integrity.py",
+            "scripts/native_parity.py", ".github/workflows/native.yml"]
+  push:
+    branches: [main]
+    paths: ["native/**", "verfy-cli/src/verfy/hook*.py", "verfy-cli/src/verfy/entry.py", "verfy-cli/src/verfy/integrity.py",
+            "scripts/native_parity.py", ".github/workflows/native.yml"]
+    tags: ["cli-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64, exe: verfy-hook }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, exe: verfy-hook }
+          - { os: macos-15, name: macos-arm64, exe: verfy-hook }
+          - { os: windows-latest, name: windows-x64, exe: verfy-hook.exe }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Rust (the runner's rustup, stable)
+        shell: bash
+        run: rustup toolchain install stable --profile minimal && rustup default stable && cargo --version
+      - name: Unit tests
+        shell: bash
+        working-directory: native/verfy-hook
+        run: cargo test --locked --release
+      - name: Build
+        shell: bash
+        working-directory: native/verfy-hook
+        run: cargo build --locked --release
+      - name: Against the Python hook
+        shell: bash
+        run: python scripts/native_parity.py "native/verfy-hook/target/release/${{ matrix.exe }}"
+      - name: Name the binary
+        shell: bash
+        run: |
+          mkdir out
+          cp "native/verfy-hook/target/release/${{ matrix.exe }}" "out/verfy-hook-${{ matrix.name }}${{ endsWith(matrix.exe, '.exe') && '.exe' || '' }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verfy-hook-${{ matrix.name }}
+          path: out/*
+
+  release:
+    name: Attach to the release
+    if: startsWith(github.ref, 'refs/tags/cli-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # upload to the release publish.yml creates
+      id-token: write # Sigstore signing
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verfy-hook-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum verfy-hook-* > NATIVE-SHA256SUMS && cat NATIVE-SHA256SUMS)
+      - uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
+        with:
+          inputs: ./dist/verfy-hook-* ./dist/NATIVE-SHA256SUMS
+          upload-signing-artifacts: false
+          release-signing-artifacts: false
+      - name: Upload, once publish.yml has made the release
+        run: |
+          echo "$TAG" | grep -Eqx 'cli-v[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::bad tag $TAG"; exit 1; }
+          for i in $(seq 1 60); do gh release view "$TAG" >/dev/null 2>&1 && break; [ "$i" = 60 ] && exit 1; sleep 30; done
+          gh release upload "$TAG" dist/* --clobber

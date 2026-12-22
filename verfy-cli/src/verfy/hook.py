@@ -159,10 +159,13 @@ def cursor_answer(out: dict | None, event: Any) -> dict:
 
 # tool names after lower-casing and dropping "_", "-" and spaces
 SHELL_TOOLS = {"bash", "exec", "powershell", "shell", "shellcommand", "execcommand", "localshell", "unifiedexec", "runshellcommand",
-               "runinterminal", "runcommand", "terminal", "containerexec", "execute", "launchprocess"}
-READ_TOOLS = {"view", "read", "readfile", "notebookread"}
+               "runinterminal", "runcommand", "terminal", "containerexec", "execute", "launchprocess",
+               # 0.83.0: Kiro and Amazon Q Developer CLI (execute_bash, execute_pwsh), Cline (execute_command)
+               "executebash", "executepwsh", "executecommand"}
+READ_TOOLS = {"view", "read", "readfile", "notebookread", "fsread"}
 WRITE_TOOLS = {"create", "createfile", "write", "writefile", "edit", "editfile", "multiedit", "replace", "strreplace",
-               "replacestringinfile", "multireplacestringinfile", "inserteditintofile", "notebookedit", "savefile"}
+               "replacestringinfile", "multireplacestringinfile", "inserteditintofile", "notebookedit", "savefile",
+               "fswrite", "fsappend", "writetofile", "replaceinfile"}
 FETCH_TOOLS = {"webfetch", "fetch", "fetchurl", "fetchwebpage"}
 # text typed into a shell session that is already running: checked as a command of its own
 SHELL_INPUT_TOOLS = {"writestdin", "writetoprocess", "writebash", "sendinput", "writeinput", "sendkeys"}
@@ -312,7 +315,7 @@ def tool_action(server: str, name: str, data: Any) -> dict | list[dict]:
         if not cmd:
             raise ValueError(f"no command in the {name} call")
         action = {"server": server, "tool": "Shell", "arguments": {"command": cmd}}
-        if key == "powershell" or _powershell_array(data):
+        if key in ("powershell", "executepwsh") or _powershell_array(data):
             action["shell"] = "powershell"  # also read as PowerShell (0.44.0)
         return action
     if key in SHELL_INPUT_TOOLS:
@@ -559,6 +562,105 @@ def opencode_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | 
     verdict, reason = _decision(out)
     if verdict == "ask":
         verdict, reason = "deny", NO_ASK.format(agent="opencode") + reason
+    return {"decision": verdict, "reason": reason}, (reason if verdict == "deny" else None), 2 if verdict == "deny" else 0
+
+
+def kiro_servers(cwd: str | None = None) -> list[str]:
+    """The MCP servers in Kiro's own settings (the person's and the project's): Kiro names an MCP tool
+    mcp_<server>_<tool>, and a server's name may itself hold an underscore."""
+    names: set[str] = set()
+    for base in (Path.home(), Path(cwd) if cwd else None):
+        if base is None:
+            continue
+        try:
+            data = json.loads((base / ".kiro" / "settings" / "mcp.json").read_text("utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        servers = data.get("mcpServers") if isinstance(data, dict) else None
+        if isinstance(servers, dict):
+            names.update(k for k in servers if isinstance(k, str) and k)
+    return sorted(names, key=len, reverse=True)
+
+
+def kiro_action(payload: dict) -> dict | list[dict]:
+    """0.83.0: Kiro's PreToolUse (and Amazon Q Developer CLI's preToolUse, the same agent before its new name):
+    {"hook_event_name", "cwd", "session_id", "tool_name", "tool_input"}. fs_read may read several files at once."""
+    name = str(payload.get("tool_name") or "")
+    data = payload.get("tool_input")
+    if not isinstance(data, dict):
+        data = {"input": data}
+    if name.startswith("mcp_") and not name.startswith("mcp__"):
+        rest = name[len("mcp_"):]
+        server = next((s for s in kiro_servers(payload.get("cwd")) if rest.startswith(s + "_")), None)
+        if server is None:
+            server, _, _ = rest.partition("_")
+        tool = rest[len(server) + 1:] or rest
+        return {"server": server, "tool": tool, "arguments": data}
+    if _key(name) == "fsread" and isinstance(data.get("operations"), list):
+        paths = [op.get("path") for op in data["operations"] if isinstance(op, dict) and isinstance(op.get("path"), str) and op.get("path")]
+        if not paths:
+            raise ValueError("no file in the fs_read call")
+        return [{"server": "kiro", "tool": "read_file", "arguments": {"file_path": p}} for p in paths]
+    return tool_action("kiro", name, data)
+
+
+def kiro_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | None, int]:
+    """Kiro reads the exit code: 2 stops the tool and what Verfy writes to stderr goes to the agent; what a hook writes
+    to stdout on exit 0 is added to the agent's context, so an allow writes nothing. Kiro cannot ask a person from a
+    hook, so an ask is a deny."""
+    if out is None:
+        return None, None, 0
+    verdict, reason = _decision(out)
+    if verdict == "ask":
+        verdict, reason = "deny", NO_ASK.format(agent="Kiro") + reason
+    if verdict == "deny":
+        return None, "Verfy blocked this tool call: " + reason, 2
+    return None, None, 0
+
+
+def _strings(v: Any, keys: tuple[str, ...]) -> list[str]:
+    """Every string in a value that is a string, a list of them, or an object holding them under `keys`."""
+    if isinstance(v, str):
+        return [v] if v else []
+    if isinstance(v, list):
+        return [s for x in v for s in _strings(x, keys)]
+    if isinstance(v, dict):
+        return [s for k in keys if k in v for s in _strings(v[k], keys)]
+    return []
+
+
+def cline_action(payload: dict) -> dict | list[dict]:
+    """0.83.0: Cline's beforeTool, sent by Verfy's plugin as {"tool": name, "args": input}. run_commands and read_files
+    may hold several commands or files; each is checked."""
+    name = str(payload.get("tool") or payload.get("tool_name") or "")
+    data = payload.get("args", payload.get("tool_input"))
+    key = _key(name)
+    if key == "runcommands":
+        cmds = _strings(data, ("command", "commands", "cmd"))
+        if not cmds:
+            raise ValueError("no command in the run_commands call")
+        return [{"server": "cline", "tool": "Shell", "arguments": {"command": c}} for c in cmds]
+    if key == "readfiles":
+        paths = _strings(data, ("path", "files", "file_paths", "paths"))
+        if not paths:
+            raise ValueError("no file in the read_files call")
+        return [{"server": "cline", "tool": "read_file", "arguments": {"file_path": p}} for p in paths]
+    if key == "editor" and isinstance(data, dict):
+        if data.get("command") == "view":
+            return tool_action("cline", "read", data)
+        return tool_action("cline", "edit", data)
+    if key == "fetchwebcontent":
+        return tool_action("cline", "fetch", data if isinstance(data, dict) else {"url": data})
+    return tool_action("cline", name, data)
+
+
+def cline_answer(out: dict | None, payload: Any) -> tuple[dict | None, str | None, int]:
+    """The plugin skips the tool on exit 2 or anything but "allow"; it cannot ask a person, so an ask is a deny."""
+    if out is None:
+        return {"decision": "allow"}, None, 0
+    verdict, reason = _decision(out)
+    if verdict == "ask":
+        verdict, reason = "deny", NO_ASK.format(agent="Cline") + reason
     return {"decision": verdict, "reason": reason}, (reason if verdict == "deny" else None), 2 if verdict == "deny" else 0
 
 
@@ -1004,6 +1106,9 @@ AGENTS: dict[str, tuple[Callable[[Any], dict], Callable[[dict], Any], Callable[[
     "droid": (_payload, claude_like_action("droid"), claude_like_answer("Factory Droid", False)),
     "augment": (_payload, claude_like_action("augment"), claude_like_answer("Augment", False)),
     "opencode": (opencode_payload, opencode_action, opencode_answer),
+    # 0.83.0
+    "kiro": (_payload, kiro_action, kiro_answer),
+    "cline": (opencode_payload, cline_action, cline_answer),
     # Claude Code's UserPromptSubmit: answered by side_answer, never checked as a tool call
     "prompt": (_payload, lambda p: (_ for _ in ()).throw(ValueError("not a tool call")), lambda out, p: (None, None, 0)),
 }
@@ -1196,6 +1301,67 @@ export const Verfy = async ({ directory }) => ({
 """
 
 
+CLINE_PLUGIN = """// Verfy for Cline (the CLI, Kanban and anything built on Cline's SDK): every tool the agent runs goes to
+// `verfy hook cline` before it runs. Written by `verfy hook install --cline`.
+// Fails closed inside the plugin: when Verfy cannot be started, does not answer in time or answers anything but an
+// allow, the tool is skipped. Cline itself gives a plugin hook 3 seconds and, by default, runs the tool when a hook
+// fails or takes longer, so this plugin answers within 2.5 seconds (`verfy hookd enable` keeps Verfy that fast).
+import { spawnSync } from "node:child_process";
+
+const VERFY = process.env.VERFY_BIN || "verfy";
+
+const plugin = {
+  name: "verfy",
+  manifest: { capabilities: ["hooks"] },
+  hooks: {
+    async beforeTool({ toolCall, input }) {
+      try {
+        const payload = JSON.stringify({ tool: toolCall && toolCall.toolName, args: input, cwd: process.cwd() });
+        const r = spawnSync(VERFY, ["hook", "cline"], { input: payload, encoding: "utf8", timeout: 2500, shell: process.platform === "win32" });
+        let answer = null;
+        try { answer = JSON.parse((r.stdout || "").trim() || "null"); } catch (e) { answer = null; }
+        if (!r.error && r.status === 0 && answer && answer.decision === "allow") {
+          return undefined;
+        }
+        const why = (answer && answer.reason) || (r.stderr || "").trim() || (r.error ? String(r.error) : "Verfy did not answer");
+        return { skip: true, reason: "Verfy blocked this tool call: " + why };
+      } catch (e) {
+        return { skip: true, reason: "Verfy blocked this tool call: " + String(e) };
+      }
+    },
+  },
+};
+
+export { plugin };
+export default plugin;
+"""
+
+
+def cline_plugin_paths(project: bool, cwd: Path | None = None) -> list[Path]:
+    """Cline reads plugins from .cline/plugins in a project and ~/.cline/plugins for the person."""
+    return [((cwd or Path.cwd()) if project else Path.home()) / ".cline" / "plugins" / "verfy.ts"]
+
+
+def with_kiro_hook(config: dict) -> tuple[dict, bool]:
+    """0.83.0: a Kiro hook file (~/.kiro/hooks/verfy.json): {"version": "v1", "hooks": [...]}; a PreToolUse hook with no
+    matcher runs for every tool, built-in and MCP."""
+    out = json.loads(json.dumps(config)) if isinstance(config, dict) else {}
+    items = out.get("hooks", [])
+    if not isinstance(items, list):
+        raise ValueError("`hooks` in the Kiro hook file is not a list")
+    for h in items:
+        if isinstance(h, dict) and isinstance(h.get("action"), dict) and is_verfy_command(h["action"].get("command")):
+            return out, False
+    out.setdefault("version", "v1")
+    items.append({"name": "verfy", "trigger": "PreToolUse", "action": {"type": "command", "command": "verfy hook kiro"}, "timeout": 30})
+    out["hooks"] = items
+    return out, True
+
+
+# Amazon Q Developer CLI before it became Kiro CLI: hooks live in an agent's own file (~/.aws/amazonq/cli-agents/*.json)
+AMAZONQ_HOOK = {"hooks": {"preToolUse": [{"matcher": "*", "command": "verfy hook kiro"}]}}
+
+
 def opencode_plugin_paths(project: bool, cwd: Path | None = None) -> list[Path]:
     """opencode's plugin folder, and Kilo's when Kilo is installed."""
     if project:
@@ -1226,10 +1392,13 @@ INSTALL: dict[str, tuple[str, Callable[..., Path], Callable[[dict], tuple[dict, 
     "qwen": ("Qwen Code", _under((".qwen", "settings.json"), (".qwen", "settings.json")), _claude_like("verfy hook qwen"), (".qwen",)),
     "droid": ("Factory Droid", _under((".factory", "settings.json"), (".factory", "settings.json")), _claude_like("verfy hook droid"), (".factory",)),
     "augment": ("Augment", _under((".augment", "settings.json"), (".augment", "settings.json")), _claude_like("verfy hook augment"), (".augment",)),
+    # 0.83.0
+    "kiro": ("Kiro", _under((".kiro", "hooks", "verfy.json"), (".kiro", "hooks", "verfy.json")), with_kiro_hook, (".kiro",)),
 }
 COMMANDS = {"claude-code": PRE_TOOL_COMMAND, "cursor": CURSOR_COMMAND, "codex": "verfy hook codex", "gemini": "verfy hook gemini",
             "copilot": "verfy hook copilot", "windsurf": "verfy hook windsurf",
-            "devin": "verfy hook devin", "qwen": "verfy hook qwen", "droid": "verfy hook droid", "augment": "verfy hook augment"}
+            "devin": "verfy hook devin", "qwen": "verfy hook qwen", "droid": "verfy hook droid", "augment": "verfy hook augment",
+            "kiro": "verfy hook kiro"}
 
 
 UNATTENDED = (("GITHUB_ACTIONS", "GitHub Actions"), ("GITLAB_CI", "GitLab CI"), ("BUILDKITE", "Buildkite"), ("JENKINS_URL", "Jenkins"),

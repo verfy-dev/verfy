@@ -17,7 +17,7 @@ from verfy import hook, selftest  # noqa: E402
 
 PY = sys.executable.replace("\\", "/")
 EVENTS = {"claude-code": "pre-tool-use", "cursor": "cursor", "codex": "codex", "gemini": "gemini", "copilot": "copilot",
-          "windsurf": "windsurf", "devin": "devin", "qwen": "qwen", "droid": "droid", "augment": "augment"}
+          "windsurf": "windsurf", "devin": "devin", "qwen": "qwen", "droid": "droid", "augment": "augment", "kiro": "kiro"}
 
 
 class Live(unittest.TestCase):

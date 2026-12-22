@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -359,8 +361,10 @@ def register(sub) -> None:
     p.set_defaults(fn=cmd_migrate)
 
     p = sub.add_parser("hookd", help="0.72.0: keep the hook in memory so each tool call is answered without starting Verfy again")
-    p.add_argument("action", choices=("enable", "disable", "status", "stop", "run"),
-                   help="enable: start it and keep it started; disable: stop it and answer the hook as before; run: in the foreground")
+    p.add_argument("action", choices=("enable", "disable", "status", "stop", "run", "native", "native-off"),
+                   help="enable: start it and keep it started; disable: stop it and answer the hook as before; run: in the foreground; "
+                        "native PATH: 0.83.0, ask it from verfy-hook, a client without Python; native-off: remove that client")
+    p.add_argument("path", nargs="?", help="native: the verfy-hook file to install")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_hookd)
 
@@ -685,6 +689,16 @@ def cmd_hookd(args) -> int:
     home = verfy_home()
     if args.action == "run":
         return hookd.Daemon(home).serve()
+    if args.action == "native":
+        return _hookd_native(home, args.path)
+    if args.action == "native-off":
+        dest = hookd.native_path(home)
+        if os.path.exists(dest):
+            os.unlink(dest)
+            print(f"Removed {dest}. Run `verfy setup --write` so the hooks start Verfy without it.")
+        else:
+            print("The client without Python is not installed.")
+        return 0
     if args.action == "enable":
         home.mkdir(parents=True, exist_ok=True)
         (home / hookd.ENABLED).write_text("on\n", "utf-8")
@@ -705,6 +719,33 @@ def cmd_hookd(args) -> int:
         print(f"Hook daemon: {'running' if st['running'] else 'not running'}" + (f" (pid {st['pid']}, verfy {st['version']})" if st["running"] else "")
               + f"; {'on: verfy hook is answered from memory' if st['enabled'] else 'off: verfy hook starts Verfy each time'}")
     return 0 if args.action != "enable" or st["running"] else 1
+
+
+def _hookd_native(home, path: str | None) -> int:
+    """0.83.0: install verfy-hook, the hook client without Python (built from native/verfy-hook, attached to each
+    release with its SHA-256), into Verfy's folder, and turn the daemon on."""
+    from . import hookd
+    if not path:
+        st = hookd.status(home)
+        print("The client without Python is " + ("installed: " + hookd.native_path(home) if st["native"] else
+              "not installed. Get verfy-hook for your system from https://github.com/verfy-dev/verfy/releases (from 0.83.0), "
+              "check its SHA-256 against NATIVE-SHA256SUMS there, then: verfy hookd native PATH"))
+        return 0
+    version = hookd.native_version(path)
+    if version is None:
+        print(f"{path} is not a verfy-hook that speaks this Verfy's protocol ({hookd.PROTOCOL}); nothing was changed.", file=sys.stderr)
+        return 1
+    dest = hookd.native_path(home)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".new"
+    shutil.copyfile(path, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dest)
+    (home / hookd.ENABLED).write_text("on\n", "utf-8")
+    print(f"Installed {version} as {dest}; the hook daemon is on.")
+    print("Run `verfy setup --write` so each agent's hook starts it. When the daemon does not answer, it runs the Python")
+    print("hook as before, and a call it cannot get an answer for is refused.")
+    return 0
 
 
 def cmd_protect(args) -> int:
