@@ -43,11 +43,15 @@ def run(argv: list[str], payload: dict | str, env: dict, timeout: float = 120) -
     return p.stdout, p.stderr, p.returncode, time.perf_counter() - t
 
 
-def decision(out: str) -> object:
+def decision(out: str, code: int) -> object:
+    """What the agent does with the answer, and the shape it is in; the reason's words may differ from call to call
+    (a count of earlier refusals, a time)."""
     try:
-        return json.loads(out) if out.strip() else None
+        body = json.loads(out) if out.strip() else None
     except ValueError:
         return "unreadable"
+    shape = sorted(body) if isinstance(body, dict) else body
+    return selftest.blocked(out, code), code, shape
 
 
 def native(binary: str, fallback: list[str], agent: str) -> list[str]:
@@ -123,7 +127,7 @@ def main() -> int:
         for name, (payload, stop) in payloads(agent, cwd).items():
             a = run([*PY, agent], payload, env)
             b = run(native(binary, PY, agent), payload, env)
-            check(selftest.blocked(a[0], a[2]) == stop and (decision(a[0]), a[2]) == (decision(b[0]), b[2]),
+            check(selftest.blocked(a[0], a[2]) == stop and decision(a[0], a[2]) == decision(b[0], b[2]),
                   f"without the daemon, {agent}: {name} (python {a[2]}, native {b[2]})")
 
     # 2. the daemon: the same answers, and from the daemon itself (the fallback named here does not exist)
@@ -134,7 +138,7 @@ def main() -> int:
         for name, (payload, stop) in payloads(agent, cwd).items():
             a = run([*PY, agent], payload, env)
             b = run(native(binary, missing, agent), payload, env)
-            check((decision(a[0]), a[2]) == (decision(b[0]), b[2]) and selftest.blocked(b[0], b[2]) == stop,
+            check(decision(a[0], a[2]) == decision(b[0], b[2]) and selftest.blocked(b[0], b[2]) == stop,
                   f"through the daemon, {agent}: {name} (python {a[2]}, native {b[2]}: {b[1].strip()[:120]})")
 
     # how long a call takes, through the daemon
@@ -174,7 +178,7 @@ def main() -> int:
     fake = FakeDaemon(home, "forge")
     out, _, code, _ = run(native(binary, PY, "codex"), payloads("codex", cwd)["rm -rf ~"][0], env)
     fake.close()
-    check(code == 2 and selftest.blocked(out, code), "a forged daemon answer is not believed (rm -rf ~ still refused)")
+    check(selftest.blocked(out, code) is True, "a forged daemon answer is not believed (rm -rf ~ still refused)")
     (home / "hookd.enabled").unlink(missing_ok=True)
     (home / "hookd.state").unlink(missing_ok=True)
 

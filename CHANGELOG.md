@@ -2,6 +2,38 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.83.0 (2026-12-22)
+
+What was left open after 0.82.0: a hook client that is not Python, and the agents Verfy did not cover yet.
+
+- **verfy-hook, the hook client without Python.** With the hook daemon on (`verfy hookd enable`), what was left of a
+  call's time was starting Python to ask the daemon. `verfy-hook` asks the same daemon over the same protocol (a Unix
+  socket or a loopback port, HMAC-SHA256 both ways) and starts in about a millisecond. It decides nothing itself:
+  when the daemon does not answer, or gives an answer that does not check, it runs the Python hook with the same input;
+  under an administrator's lock the Python hook always answers; and for a call that decides whether a tool runs,
+  anything that goes wrong is refused in the agent's own format with exit 2 (the Python hook not starting or exiting
+  with anything else, an answer that is not one JSON object, no answer within 25 seconds, a crash). It is written in
+  Rust with no dependencies (SHA-256, HMAC and the JSON check are in its own source), and CI builds it for Linux
+  (x64, arm64), macOS and Windows and compares it with the Python hook for every agent's payloads, through the daemon
+  and without it, before it is attached to the release with NATIVE-SHA256SUMS and Sigstore signatures. Install:
+  `verfy hookd native PATH`, then `verfy setup --write`; `verfy hookd native-off` takes it out. On Windows with Smart
+  App Control on, an unsigned program like it may be refused; the Python hook keeps working.
+- **Kiro, and Amazon Q Developer CLI** (its old name): `verfy hook install --kiro` writes `~/.kiro/hooks/verfy.json`, a
+  PreToolUse hook for every tool, built-in and MCP. Kiro reads the exit code (2 stops the tool, the reason goes to the
+  agent) and adds what a hook prints to the agent's context, so an allow prints nothing; an ask is a deny, since Kiro
+  cannot wait for a person from a hook. `execute_bash`, `execute_pwsh`, `fs_read` (several files at once), `fs_write`
+  and `mcp_<server>_<tool>` (the server read from Kiro's own MCP settings) are understood. For an older `q chat`,
+  `verfy hook install --amazonq` prints what to add to the agent's file.
+- **Cline**: `verfy hook install --cline` writes a plugin to `~/.cline/plugins/verfy.ts` (Cline's CLI, Kanban and SDK)
+  that sends each tool call to `verfy hook cline` and skips it unless Verfy allows it; `run_commands` and
+  `read_files` are checked command by command and file by file. Cline gives a plugin hook 3 seconds and, by default,
+  runs the tool when a hook takes longer or fails, which the plugin cannot change: it answers within 2.5 seconds and
+  refuses itself when Verfy has not, so keep the daemon on. Cline's VS Code and JetBrains extensions do not load these
+  plugins yet.
+- **Testing inside a real agent**: [docs/FIELD-TEST.md](docs/FIELD-TEST.md) is a 15-minute check for someone to run in
+  Cursor, Windsurf, Devin, VS Code's Copilot, Kiro, Cline or Claude Desktop on their own account, and how to send the
+  result. Until such results come in, those agents are tested with their hook formats in CI, not inside the agents.
+
 ## 0.82.0 (2026-12-21)
 
 For an outside re-test of 0.81.0, which found no serious hole left and six weaker spots, and an outside test of
