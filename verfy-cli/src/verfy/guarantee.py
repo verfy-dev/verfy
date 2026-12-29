@@ -66,7 +66,10 @@ RULES = {
 
 _HASH = re.compile(r"sha256:[0-9a-f]{64}")
 _KID = re.compile(r"atl_[0-9a-f]{16}")
-_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})")
+# exact shapes, so that every implementation reads the same files the same way (js/verfy-guarantee.mjs, the vectors)
+_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,3})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+_KEY = re.compile(r"[A-Za-z0-9_-]{43}")
+_SIG = re.compile(r"[A-Za-z0-9_-]{86}")
 
 
 # ---------------------------------------------------------------- signed documents
@@ -92,7 +95,7 @@ def sign(body: dict, key: Key) -> dict:
 
 def signed_by(doc: Any, public: bytes) -> bool:
     """The document is signed with this key, and says so."""
-    if not isinstance(doc, dict) or not isinstance(doc.get("sig"), str):
+    if not isinstance(doc, dict) or not isinstance(doc.get("sig"), str) or not _SIG.fullmatch(doc["sig"]):
         return False
     try:
         body = {k: v for k, v in doc.items() if k != "sig"}
@@ -103,14 +106,17 @@ def signed_by(doc: Any, public: bytes) -> bool:
 
 def _public(doc: dict, name: str, kid: str) -> bytes:
     """The key a guarantee carries, when it is the one its key id names."""
+    if not _KEY.fullmatch(doc[name]):
+        raise ValueError(f"{name} is not a key")
     pub = unb64u(doc[name])
-    if len(pub) != 32 or key_id(pub) != doc[kid]:
+    if key_id(pub) != doc[kid]:
         raise ValueError(f"{name} is not the key {doc.get(kid)}")
     return pub
 
 
 def _whole(v: Any, least: int = 0) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and least <= v <= MAX_MINOR
+    """A whole amount. JSON does not tell 5 from 5.0, and neither does what was signed (canonical JSON writes both as 5)."""
+    return not isinstance(v, bool) and (isinstance(v, int) or (isinstance(v, float) and v.is_integer())) and least <= v <= MAX_MINOR
 
 
 # ---------------------------------------------------------------- the refund policy
@@ -311,7 +317,7 @@ def guarantee_problems(doc: Any, issuer_public: bytes | None = None) -> list[str
     except ValueError:
         out.append("from and until are times such as 2027-01-01T00:00:00Z")
     try:
-        inside = unb64u(doc["issuer_public"])
+        inside = _public(doc, "issuer_public", "kid")
     except (ValueError, TypeError):
         inside = b""
     if not signed_by(doc, issuer_public if issuer_public is not None else inside):
@@ -385,7 +391,7 @@ def decide(record: Any, terms: Any, cert: Any, intent: Any, *, issuer_public: by
 
     def g3() -> bool:
         pub = _public(terms, "agent_public", "agent_kid")
-        return (verify_receipt(intent, pub) and intent["action"]["kind"] == "payment" and intent["outcome"]["status"] == "pending"
+        return (_SIG.fullmatch(intent["sig"]) is not None and verify_receipt(intent, pub) and intent["action"]["kind"] == "payment" and intent["outcome"]["status"] == "pending"
                 and "of" not in intent["outcome"] and _args(intent)["cover"] == cert["id"])
 
     def g4() -> bool:
@@ -420,7 +426,7 @@ def decide(record: Any, terms: Any, cert: Any, intent: Any, *, issuer_public: by
             ok = False
         if not ok:
             return {"verdict": "refuse", "payable": 0, "currency": currency, "rule": rule, "why": f"does not hold: {RULES[rule]}"}
-    return {"verdict": "pay", "payable": min(record["loss"], terms["per_event_max"], cert["amount"]), "currency": currency, "rule": "G0", "why": RULES["G0"]}
+    return {"verdict": "pay", "payable": int(min(record["loss"], terms["per_event_max"], cert["amount"])), "currency": currency, "rule": "G0", "why": RULES["G0"]}
 
 
 # ---------------------------------------------------------------- Verfy Cloud

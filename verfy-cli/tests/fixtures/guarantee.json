@@ -1,0 +1,3674 @@
+{
+ "note": "TEST keys. Made by tests/make_guarantee_vectors.py; docs/spec/guarantee.md says how to read it.",
+ "engine": "verfy.reconcile/1",
+ "policy": {
+  "v": "verfy.refund-policy/1",
+  "window_days": 30,
+  "needs_return": true,
+  "shipping": "fault_only"
+ },
+ "base": {
+  "terms": {
+   "v": "verfy.guarantee/1",
+   "id": "gar_00000000000000aa",
+   "issuer": "Example Agents Ltd",
+   "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+   "pays": "issuer",
+   "agent_kid": "atl_fdf72a088f18f739",
+   "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+   "coverage_kid": "atl_defe6330f78fcc11",
+   "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+   "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "action": "refund",
+   "covers": [
+    "duplicate",
+    "no_request",
+    "not_returned",
+    "out_of_window",
+    "over_refund"
+   ],
+   "currency": "usd",
+   "per_event_max": 10000,
+   "exposure_max": 100000,
+   "stop_loss": 50000,
+   "claim_window_days": 30,
+   "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+   "engine": "verfy.reconcile/1",
+   "from": "2027-01-01T09:00:00Z",
+   "until": "2027-11-06T09:00:00Z",
+   "kid": "atl_ed23d853125a3acf",
+   "sig": "6jjze7emDtmcfMPcCPigYLlG0h_aNE33wO3AQOA03dUmc33GtqJQ4NwhPYw9nBmLhHO4poR8JCktfiFphyP3AQ"
+  },
+  "certificate": {
+   "v": "verfy.coverage/1",
+   "id": "cov_00000000000000bb",
+   "agent_kid": "atl_fdf72a088f18f739",
+   "action": "refund",
+   "amount": 6000,
+   "currency": "usd",
+   "covered": true,
+   "why": null,
+   "terms": "gar_00000000000000aa",
+   "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+   "at": "2027-01-10T09:00:00Z",
+   "until": "2027-01-10T09:15:00Z",
+   "kid": "atl_defe6330f78fcc11",
+   "sig": "bkU4XDzlanBMnZcp3i0rTYtjIzZdcqBRqR-mbyps_X5ILSd1MYCUbbXAdv2TUKj1wa_1mq6XpGdvDUXf13HSCA"
+  },
+  "receipt": {
+   "id": "rcpt_00000000000000cc",
+   "seq": 7,
+   "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+   "issued_at": "2027-01-10T09:01:00.000Z",
+   "agent": "refund-bot",
+   "session": "ses_1",
+   "action": {
+    "server": "stripe",
+    "tool": "refund",
+    "kind": "payment",
+    "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "args": {
+     "order": "A-1042",
+     "charge": "ch_1",
+     "amount_minor": 6000,
+     "currency": "usd",
+     "lines": [
+      {
+       "id": "l1",
+       "qty": 1
+      }
+     ],
+     "cover": "cov_00000000000000bb"
+    }
+   },
+   "decision": {
+    "verdict": "allow",
+    "rules": [],
+    "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+   },
+   "outcome": {
+    "status": "pending",
+    "result_sha256": null
+   },
+   "tool_sha256": null,
+   "v": "verfy.receipt/1",
+   "kid": "atl_fdf72a088f18f739",
+   "sig": "1nBevjjmIWXIUjmIkNYpUiH9gOI8NXU_CzjrPkvhZ5Vbl9nL8mGcKAcOtASZxrWOelcUywknOVOEqku9HMvVAA"
+  },
+  "claimed_at": "2027-01-13T09:00:00Z",
+  "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+  "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+  "loss": {
+   "v": "verfy.loss/1",
+   "id": "loss_00000000000000dd",
+   "state": "confirmed",
+   "at": "2027-01-12T09:00:00Z",
+   "receipt": "rcpt_00000000000000cc",
+   "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+   "kind": "over_refund",
+   "currency": "usd",
+   "due_min": 3000,
+   "due_max": 3000,
+   "paid": 6000,
+   "loss": 3000,
+   "source": {
+    "provider": "stripe",
+    "api": "2026-12-16.endive",
+    "ref": "re_0",
+    "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+   },
+   "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+   "engine": "verfy.reconcile/1",
+   "confirmed_by": {
+    "type": "rule",
+    "rule": "over_refund"
+   },
+   "kid": "atl_fdf72a088f18f739",
+   "sig": "BKy-4WIJoo0sXhHQeQ1O9Oxa70r1XNtAFzy4DQBcwb1lEXCnXn9x_gH3wdFS4I_o894WRFkSUBoPVt6U_MI-AA"
+  }
+ },
+ "cases": [
+  {
+   "name": "everything holds",
+   "docs": {},
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "the limit per mistake is smaller than the loss",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 2500,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "jYxR2xDCS3vCq03RYlUzAoQnyqt5lQPHn9PP3Ko2nPSVkRpxhqdoGjVB2wy23wR-3VBJyvYyMloxW5S5uErrDg"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:8f8946f2be09ac96ef68eb2f4b1829b7cab26e2871e742f3e10fbb6d188669b0",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "XYorsY_2YrcMIy3qMQW9HP_B5pHzZuL9CtQC_YuZs-atA9h7fzEz7BkdN2qKjSlT6I3PuxNaWRKdwiR4CoZVAA"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 2500
+   }
+  },
+  {
+   "name": "the limit per mistake equals the loss",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 3000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "KTInPxvJ7LFXEV52X1kgDaYAZ08wn4DAcFEpQcqgWa6F7wTpjS6gtfHzOcQXCbbpT_F3LUbW6IZS7sbHsl2-Bw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:169b815295b6da9f95f38e6e9b4c69390f5deac92fdca5ff1e1b17c8c254d937",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "iOyUZiHrmYnu-UJlWov8Ooyv_CuH55zjTJH9foiGNjJfNKaL-xu06D3ZrQ8XAPoU0ezzadH7vHW5JGfNpq--DA"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "the loss is larger than the certificate can be asked for",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "1nBevjjmIWXIUjmIkNYpUiH9gOI8NXU_CzjrPkvhZ5Vbl9nL8mGcKAcOtASZxrWOelcUywknOVOEqku9HMvVAA"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "no_request",
+     "currency": "usd",
+     "due_min": 0,
+     "due_max": 0,
+     "paid": 6000,
+     "loss": 6000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "In1nmXfb9vEQNqgftKXqcjTPbtnqwr-pyXl9dNgEkZbwbiRcl4m1pa6QMWzVB5SHPqxkapewrmimkj7CoIxHDQ"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 6000
+   }
+  },
+  {
+   "name": "the guarantee is signed by someone else",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_52168a9c192c6d15",
+     "sig": "TtNIn2tzThKuRahJqqLZ1jJ1GkzyeOnCP4DJF4dkKdLYt4jDBjr0zhaZUIBhn_45RQE5ZC84laOQDdB8EKXCDQ"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:117fa8a7ae6ec8e477e7dd86bedcb81adab9c5fff7bbd7f6c0aee97e365dcdc7",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "HbInPWGYEAxZq8H2u16zrRUStncJS8xy_d9PzqRvhFbxOeM-besdlwHERNN2YXZiykXK8PEXYJ04kQAlsJgdDA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the guarantee was changed after it was signed",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 999999,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "6jjze7emDtmcfMPcCPigYLlG0h_aNE33wO3AQOA03dUmc33GtqJQ4NwhPYw9nBmLhHO4poR8JCktfiFphyP3AQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the company's key is another one than you know",
+   "docs": {
+    "issuer_public": "C-71qeZ55qPhNP4ng3v_MsfLX11E6gm8sOVCutakwMw"
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "no guarantee",
+   "docs": {
+    "terms": null
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a guarantee without a signature",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a signature with a character that is not base64url",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "6jjze7emDtmcfMPcCPigYLlG0h_aNE33wO3AQOA03dUmc33GtqJQ4NwhPYw9nBmLhHO4poR8JCktfiFphyP3AQ\n"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "someone else pays",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "verfy",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "rQJxzwj_iP-H3bV55mctTo6vL0pHihMz0uKLiMar-NOl6t7cnydvSVKYyO2jQasiWFr-CxCoF_HMQuWDQKpyDg"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:bc195cc183b2940b48746cc52294be1af7026c5670def8635b9da5a432243095",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "PEifDnO9N7TgvS20jUHRixWH1zUkiaZUTOb4aQmQpRMktYIVH8Y_aC3PEgYMCtMhCyAccirIxuwtMdE3RQkZCA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "an unknown field",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "note": "only on Mondays",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "D8_ml0xG_nXRxWRPa7GbUufHHXpFFGA29cRGjj1Usf88g7Fk1Na0VpAwyG_KuxU81yqGO_luuWk7B_ZYDHT-Aw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:8f98b76b9d87fb3c3b12af549b89d5cbba515a5e86dc4c7a2fc9e891135ca54d",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "A69odHVmttf54JNSQVjbuok2e7vRLG2AN3-OzNSI2XjC4ZhnwIey7zYFpENhVNZd1xyPMZ49EY8SzphywLBfAg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a kind of mistake nobody knows",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "bad_mood"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "J43IPoLAAtvxwlavH85MqDK_L42ZubZbkZ-3YTDTwNqoS_pfXRKb9vTVCbHajjoIkXHZJctFIuu5akwaNTnNBg"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:1e07d7edf095b161f8f2162e7893e8415a4819e36753a12feccf2b1d4abd2bdc",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "4EY5AmyY445BGY_P5XP_5IeN2clkYTl8adt9daV_vPkkSE39BSXRdAHi1KjzyOSH1zZm5Y1RN5TrQ5q_v_JcDA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "covers nothing",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "xkrt2yWwnF9G4jp8HEpf0EHkBNe4kcPwyT3HQWKJesCt-g4ErHb14dcH4kwIxPIr_Re931ELke1fb_XVPCQqCg"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:a3671761ee068b1c66b956087008f7136043296827e355b81a1c7dc9c5b8da20",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "gnJ4h2gzxh2GP9EpDhoLMQEZGviIqQygrwpvTc5zg7JPXHrpUa7ZQmTmQGsKZOjLOban1VWfLeNUDQG69T_CDA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "covers one kind twice",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "duplicate"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "qL1FFv7ICGSDMkVH_Tf7s-HNQAFFATdoNH2HZ7rP3rzOPzph_B-RptD-sMWm_HefrvYB7atnBzZSblrd_ViBAQ"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:774a3a4228e4b736b41b493fca9170ecb2dd215003eddedb288a93af3478ff6a",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "kBxV7dScUP26l-VGNxNBV0NP1Mqz7OL3YlBorhJFkb3xovYbS1fqIU0ktazrXI6RMkAfHGBxKalsf393yqRvAA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a limit that is not whole",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 100.5,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "9xjHND8a-BaqiIU1usrUm5ftKRnh9ULzzMDm7IoK6nUE0jicCsXHK4XlqxsLfdcgCyfDQUz2pXG7q_NckWN9Aw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:644d4e8b92d84ef6b8dabdcaec2a6d83bbd92fc15d8b21a4b12aacec81eee012",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "QCev0QK_Ks6WWboC82lLwom3Xxb2IoCWNV8OrhysQjFgdDtRtZD6wuAgTXzbPW-wp7BsLR1Lq8RHO3Lc5KCTAg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a limit of 0",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 0,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "2HJZ6p3B-PW9Q7CNQPSPL-yoJiamt9DTqYka7kUoNWOZahPPFivT87oSoiTDlJ_6oOsemebInM9OGJLvaOPLCw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:18fad45832fc04df1db20f1827d1a71a9b48967d702054dd2c158d33482e09d2",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "UfZmNadfef8ThGTBI3CwZylY1MK-jKOIaJOHiX9VB41OEUfB-sA7dDaf7vXwFUb2UZMQbeqf7V_Va2J2XGx6Dg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a limit that is true",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": true,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "fkd0nBQtJyrUaa4UfLM-dNhmC-80ShXukSZoseMi1MKexnyNhbCObG3bD7p0YFbn_abg2VNHyt6Jb4CuARuCAw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:12179b364c10da7df558fb6de2c10a07a8f1fcda20f57d8b2581a0e56ce114a6",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "Qaxi_lTEsUvJXndkldHuLPR34B-JDRmwl6p06vXtma1BBQZ0Q9fiL8KHE7neJVBhVzwK7MMZDI0KkCF8pJu2CA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "one mistake may cost more than all together",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 100001,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "EmJI3hGaZfDT5HJZJgiBja1xdalhQDkIrkLbOtMxPRtUfembgbXKIw3zPqlUGo4GrodYXcpxp9nl9mT892QCBA"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:eb432f962fea7d11dd2d28f26ed5d14aa32dadeeb78c89603967a226ec6ff5da",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "uFr1vbL5QxE2TzM7wgfUxpOxizSY04r1WPKMjDxcxjxgdmw1tmF-Mpw7Zw0fbCAz_orOcjr9uNFTRu5wpQQeDw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a limit written as 10000.0 is 10000",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000.0,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "6jjze7emDtmcfMPcCPigYLlG0h_aNE33wO3AQOA03dUmc33GtqJQ4NwhPYw9nBmLhHO4poR8JCktfiFphyP3AQ"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "bkU4XDzlanBMnZcp3i0rTYtjIzZdcqBRqR-mbyps_X5ILSd1MYCUbbXAdv2TUKj1wa_1mq6XpGdvDUXf13HSCA"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "the currency in capitals",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "USD",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "X1LQfDp1YOA-cjKaK8ZBdjuvx7c1h3Q8ctrQw6yd7-IXIN49TvRENDNWqIAcCZ7JAGQawHASW00jRavJF99AAw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:26c1398c8bcfa2967e29d03ebc4b5323376b650f001ddd3380e7832d23eeae41",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "7wWwpTs3kgQgWifyrFDXfpX_YxGgA4-kA691WJhGdN2Ph-aPZzoBJWkHNIn4mAKQ70To5GtXwjzHfztZdliGBw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a claim window over a year",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 366,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "Wa_ArlRktiF1KHPCB9gTI8vh8MmXkzOQ79XFBiRUGd4DYZyQf-8PGKaY3eYZge0Ycx8LNwE6P3BM-2k_7j2RBQ"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:34762b163562b673d270df3c4b82fb2ee5b39a956b31b2517df76815037ca75f",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "1Q2arD480LR75bYrcWd2UeWx8v5J7psXtnQbcw1k4jt_kHZBYG49LqlN5FyOcLHlNIJ-32UebSS_zOhWmAVCAw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "another engine",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/9",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "IdsIwCsko8iraklPwsmTc6N5LcW1zIRg7M8QZQi51ye-0qw00KDRacydUBKWcRyI31SbpB2yx1PKr8d1Oyp8DQ"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:7e8b5da7ea1b9fff08697f2946e7ff7ba1ad3f5e039c0ec0257b9a46e8cd82f8",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "IrtN1RLr3IlIS57Ac11OB4X4BerauA8ZpMJwlhRxW3P6TTZcyEY8CPEWq1YV0XGKR8XYnho1ON87-2NUyPMfAw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "ends before it starts",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2026-12-31T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "T2vA-aAAtDieZQyx6d8fVdlFkatcXcfiMYeo3xCqN6mj4K12srMq8ni-nzwCNxVk82yTR0TwO7rpjsOi88EcBg"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:5871611425cc26ce97d7293b081130f1272e7e0f705d710cde075dc6cc8c012f",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "HcSv4DfkmgQW6g-7-d6sN_VLKfn4_LJ4GpssPFym_ShRofLEw8XScfb7N9K5R67ZkN-mFlFa5z0ij9_7hmGPCA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a day that is not on the calendar",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-02-30T00:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "1LOhDiZjfCiTJDxkd9k9tn90LzaRcWy4Cw9h4CtGB9yaNdBy6sXKlqcRtx-ELCZrbZIjRFfBuH8-GIey25BxAA"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:909da4f3905bbf69d5ec1bc19c398cec2ed162e3175f9c608784fa546581d139",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "7pagSO0My4YVuxmooFS4NbI6VjUMyV5RXGDxOLdFcrCX6pCXYRfJC6PeLBAvesVnxvhGaH7U_rJZRinBRR7DDg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the agent's key is not the one its id names",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "C-71qeZ55qPhNP4ng3v_MsfLX11E6gm8sOVCutakwMw",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 10000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "qMHvZZeJ1JxLaCd2QLy2rYoRuvP4RSdse-6TApYgiw5vWWVZ3GUfLpoqKW3nzK4fehRWhWmzp7tWysmGQ2qDBw"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:b225d5a6ccb8cc4c78a46bf830cc95fa760e747c15a21c177065cd92f42d779f",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "KHoOjRLKIrS83qeRhyzL7-l0MrzLGWi4h9SijFiOT7h4tnag72W7ge0tAacrvRbMJt0YoB4_4MdzIKEBKSLyAA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a temporary guarantee is one too",
+   "docs": {
+    "terms": {
+     "v": "verfy.guarantee/1",
+     "id": "gar_00000000000000aa",
+     "issuer": "Example Agents Ltd",
+     "issuer_public": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0",
+     "pays": "issuer",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "agent_public": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+     "coverage_kid": "atl_defe6330f78fcc11",
+     "coverage_public": "kaKKC3Q4FZOk2UaVeSCJJq_IrYLIg5t2RDWbnrqaSzo",
+     "config_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "action": "refund",
+     "covers": [
+      "duplicate",
+      "no_request",
+      "not_returned",
+      "out_of_window",
+      "over_refund"
+     ],
+     "currency": "usd",
+     "per_event_max": 2000,
+     "exposure_max": 100000,
+     "stop_loss": 50000,
+     "claim_window_days": 30,
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "from": "2027-01-01T09:00:00Z",
+     "until": "2027-11-06T09:00:00Z",
+     "temporary": "rpl_00000000000000ee",
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "K3P03WtnbGg7qX-YRGtzA96ZrG7A4If2h5N9cdK1q0fUXfWllRXjcU-oQ3znfnGLB81Mi8Qb9Wy_9IGzLGD1CA"
+    },
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:1e03a05703ad6b0ab91eb97f1661f0e24fdad8aa094ef233b74e35ef26e9a2a5",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "xUDEvU4Iouj4fvY3t8mq4KqNyQg6HBg4F2pmOmZsX3vKDZCEACoNQTXenjD9Cow252NfXo9OsDLIFqj00bLfCA"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 2000
+   }
+  },
+  {
+   "name": "the certificate says no",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": false,
+     "why": "exposure_full",
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "cD3dReyjckIVvVDDRuq2NFV6-yw6b7_Pqaubz91LNwmG9bgdV6ciHamgDjn6IdQ3WdroFP0mJZsUSi4TaD89BQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate says 1 instead of true",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": 1,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "UDfNypgfMmIKzIp2cVTPCjdN-qw0QeEGoqEZ4CufMjuNi-qdyDImoJ5wkiqekUr_g1-xfba8qJjV6N9dpeyqBA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate is signed with another key",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_52168a9c192c6d15",
+     "sig": "lPxPztc8nVdZwkqnE0d6oEehM_xsFWK-ImbNBfUzT16MllbKDcQsa4AFu00XppqDGOTvg2WqZyAyXofTKc0NAQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate was changed after it was signed",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 9000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "bkU4XDzlanBMnZcp3i0rTYtjIzZdcqBRqR-mbyps_X5ILSd1MYCUbbXAdv2TUKj1wa_1mq6XpGdvDUXf13HSCA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the coverage key is another one than you know",
+   "docs": {
+    "coverage_public": "C-71qeZ55qPhNP4ng3v_MsfLX11E6gm8sOVCutakwMw"
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate was given under other terms",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:8caaaa51861c742d67ef55cc3fb1fa525bb1b75f4b353c64b6a5d81689bc14c7",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "kRU1fg9_x1kfZTZIsl5Kp_eCulVcQAXTpyaqb82Aev5V5alLNDWjcHOh5dE1AFBs3Kis0bO3JMS8voLA-VBKAQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate names another guarantee",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_0000000000000000",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "ythI1sjjqCRSd8w7lYrz6zHjjwCuqnWeM6W9HZfy5vrW7pqU2yb_ufO5ZjCdIEBNpHRHil8l-FjJnL7R23yxCw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate is for another agent",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_52168a9c192c6d15",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "LLrFtBwnhld-Y3yNKc9SM2NsgeFyI7KWIzgiJYdZz59Cf92vo5SzFufP9d_fEj5TBIrRlnHqOMVSxthRxvfdCw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the certificate is in another currency",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 6000,
+     "currency": "eur",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "Dy4dv6JXCa8a3m3RoK69_wVBfrWsNFLgeV6K4opvoQbaM23QSWr28m90UM0gwsENC8RN1a5ZRyUZXcMR43lnBA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "no certificate",
+   "docs": {
+    "certificate": null
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a certificate of nothing",
+   "docs": {
+    "certificate": {
+     "v": "verfy.coverage/1",
+     "id": "cov_00000000000000bb",
+     "agent_kid": "atl_fdf72a088f18f739",
+     "action": "refund",
+     "amount": 0,
+     "currency": "usd",
+     "covered": true,
+     "why": null,
+     "terms": "gar_00000000000000aa",
+     "terms_sha256": "sha256:0ef4b28b6de1cf5ca2ebc6a38274db0c4822b2f2c86a373699e8b3228555b508",
+     "at": "2027-01-10T09:00:00Z",
+     "until": "2027-01-10T09:15:00Z",
+     "kid": "atl_defe6330f78fcc11",
+     "sig": "hvNOSAWOwr0j38SCrLdkKYM2VWvh4hDAEXX0SA6e91N85ntsR0Oyq7xwKgmKaNcgzdh04Rhdo0MnHHkyXZjxCA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G2",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the receipt names another certificate",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_ffffffffffffffff"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "bRz1vxGZa-2isMEJiwWzWH2JfR4F4Xsf-mxTo9Js0o9vnYD5xHg8UcWcvdnNCY6ZfUbeUHduEQc6BKEOwtpiCA"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:56f45a55649ec0b061a9dedbb686d4b80b744114424193afac6277b6dddabff0",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "X65LLRZoMqFncbbUD4hIXxWS_eLoaiPJhDIh0zqEvZh4p1IIZw2iYqDeJ75kYfF80cbmT7D2hUUXwicQE56OAg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the receipt names no certificate",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ]
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "7aiag6_X7D8Vun0OhmSVwM3_IPUR3KRpAEjY87aHu-e_ASffRnH37MCF5LMgPV2dxF_kE1cxhVRyHNALQinvDg"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:7e3870caabd73457d27ad97ebe3986c891c651d91843fa7b80ad391d8c583879",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "x_EvkIDib7lWPE5USe1sIkBM3Mp7ZU1Fcr4XhfoDKoHSayyN2slmJPZKfWpQkRgRFs-G70QyysZnvYGkh_CwCQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the receipt is another agent's",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_52168a9c192c6d15",
+     "sig": "lt4g6E-GG4EJUbcXzfwN_JEu7c7GHdgA1lU04o4rUBrZ38hdFSLXKI7UD6EMKGXWdhsh9LGcQ_J-4Q1uK9fZCg"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:2a49e4775e83217447673644f39aaae01a8336f974caa4b36933cc159f076421",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "PVK4JrfFLUh0eRAslYchowRaYJkMuU_WQcFCqewfwAMNTIWMfobsDyiOYgHqojTCKSQA-saKTf4Ru0UdgYLDBA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the receipt is about a message",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "message",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "ilVGmYgQMT2VuDBzF3aar3lv8CH_bNQidtuufGbyOJfKQZhIcvCd-n-178Qa5e2Kk8n7YwIQYtazuxMWIwcsBg"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:74b9e8d14a1ec4a3f427bcf21c74da807bdc43916e64fed4550b0cfe5f91ec37",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "uzC2Zv6yk8Vddb_ituqtVyhqXh4dOAN8g69nktvpmKTD8MFyJr7deTBOSafSu_7xgnnmKHbUDzIKoZELL2HnBw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the receipt was written after the payment",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "ok",
+      "result_sha256": null,
+      "of": "rcpt_1"
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "1Dy6iwn_5PazKfWBQXRE2bpe6Kbvpg2ZxDMy883987wzStpHjHC73NRMJc-qkzyiEu-l3-H0ey90VgspxTGXCg"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:41059bedf7eb344cb6036e581fa1662f52ae24b8d9cda9d83c0aff2e29d531c3",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "oNAqdbdITQPMEFdbvEuv3vj6Ks0Jl0GzrBRS-3RyTU1ru2EUiZ6dWR6LPjni75JUO0kT55OJH0YBb5odIyRFDA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a pending result is not a first receipt",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null,
+      "of": "rcpt_1"
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "JxyRTYm90XWhe22cg-nxEzmXL2yg6v_izL_F8Fbb3wbaD9tXrg4dPND9uh4bPyOykbdLzO5gLYzlePI39PnyBg"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:5cc7f709f5f8950c704bc44468233f7b8d7ffc03f8671caa13a7a6fe87e420c6",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "PYbpWHCuyqP7jm0b3h9hmcmH1y-ZT7NuJqS4hQAHWslR9RUnypn143E39UmrP3ypNM97UprtZd-XLDIuKqXzAA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the receipt was changed after it was signed",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:02:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "1nBevjjmIWXIUjmIkNYpUiH9gOI8NXU_CzjrPkvhZ5Vbl9nL8mGcKAcOtASZxrWOelcUywknOVOEqku9HMvVAA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "no receipt",
+   "docs": {
+    "receipt": null
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G3",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a minute early is a clock, not a mistake",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T08:59:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "RiAWa1Hkg5oHznT4qol4MeuXT7Y_uWzENo59Apw-KaCM5nzMmS5Lu--ESnNLIK3vjEJ6uR8xJ4UKhiVC5e5cBA"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:9b771f91a8a6a327c945ef84ccbe26cdb508975d7ffe3fa3e726914dfb749d84",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "5pq-7DhU5srXUjB2qPBH5kV_kYzCZfwRbFz7nMpATpZYiJISgFByaZWWt29Jks7rVf6-mDN4k8VeZ2_ZIFl9Bg"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "more than a minute early",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T08:58:59.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "fFFLblvirwRpK37r5C5bXpAf78fHU3Wp7n9IMAAHuZ2zJazsNSJL4qiyZXolhbfsP1LxyvAzpkoiOk85p95HAQ"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:9863cffca161acd60957e4866463adace2cd29a86a4d7e6390717fe0290d0034",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "Vv_-dbM6vbq3SRlOYM6U5StE1P-IXRqEj3-K5eVhcJq7V9d2ckxM-Br-0gsJB1zP6yMd_6C9ge7IQPGlZyefAQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G4",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the last second",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:15:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "XThOshVEWqM6HX9lg5-bFcO84CSelnNGXTVj3xqSKgjNXnT47byRL85d3e98sOjRDcXm4ZKGxiqmqjrni7aLBQ"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:997acdddd3d3028d8ed04bb319b40b23e3f8822659882eb2bded734425b01410",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "JIMKcVXQccnzccbIQEFJ0Ml27c213_OxuXeDBxBNTLZ8Mq8YQU86ZhXJmYcSACsSX0pvxUb-PQA2nokjNes5Cg"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "a second late",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:15:01.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "THp0ZtFZx_7r_CdNSt3h0vrOS6B7V2DL1amqtI8YRgFFsl8o8bXDMqJ4qyNCHaIt2tHXYS5dwJx3iKNsA7mUCw"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:fadbbe6634c6cff9ca7afcaaad4c9a2e702ceb12c92d4ffd07efb2c6013094ad",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "iJIwv-2rPaONgePK7_xpJQxKYFCYjOof8NZA4mAzgK5wLcYZSii0Jbzqw0rtUOyzH_rmErrCPild7f_Qi8DOBA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G4",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the same moment in another time zone",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T14:01:00+05:00",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "CYinxknE7N_CEoRKhUO2Yngz0kj4wL39h7jbsaF4BOJ9BIvn_POBJ2f21mXP6fweMMBJ-oHrPpykQYN10W_QAQ"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:03cd4d1623ac5d1766d2febd2d9c9c91353d19afc096e5e9d9b7000cb816bb68",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "zAhMKzwl29VJp2rvGsCoWKYaF4mG0QBYo1HRi13ZaWedGk4Y31nRYTp7NhiRCSLllidUfjyo529bgiX9wXJgCQ"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "a time without a zone",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "qSwGHv8ib5eTIPuwWn7T04agwhqQ9cSTNsZI2TPL2hkbE2oUNqzqj0Fy-BAvXTEWqOy--ttmuPFhCgctczCGDQ"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:a91230d7fd864310902bdd646962cf8e8509d042107a3151651a47ec8b0401be",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "0kN19IE6BaIU5ACzIrkblhkE_UQ-VangKiGBvEUckkU9unRyFsbtRMeLiRtgr6Wzinojd7owxmtLZHB8ShhTDQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G4",
+    "payable": 0
+   }
+  },
+  {
+   "name": "more than the certificate covers",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6001,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "yyg8Hu3UlPLFi-by0bukossYVq7OMlg3QEbrb_Dazz9oRAJqW13zcbH5KdpbpU_iCyRcc4bXvMdZ_3B4efb8CA"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:934d4c7d1226d846b13c0d8509cdc090dcef790afcf2f8a81d60a3cc10c4d931",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6001,
+     "loss": 3001,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "CbNPi8U4Yxn8oNudxoKWBSYQvI-vrMTqqyOwe6cfBwimRNzm_H83aIFNKFppVoJAY8jIg-KeJqDY3A6PP8KsDQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G5",
+    "payable": 0
+   }
+  },
+  {
+   "name": "less than the certificate covers",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 5999,
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "L1lCH7b_5i5Qig1uTF6VNKUm3ZkFnWbPmS3RoQFf8ncazTATkekld7JVkrrSeLAvmaALS-dW9YbWLatKjpvVDA"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:b2f92e47c1d532e8f9a91e00381b946f0d97b9a4e75502fdf989ad9629141a86",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 5999,
+     "loss": 2999,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "IosnnekNJnYDGRbfEneDeddkdLkmVQx4-46vXYQiSfoa0KzLKMJKBjfYnH6xbrpG4I_uN79lGNGxNCirJJ_yDQ"
+    }
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 2999
+   }
+  },
+  {
+   "name": "paid in another currency",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": 6000,
+       "currency": "eur",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "CLeXWdOI4OUnHLyxaGdFMMUZzkkDNNgbMclVISmysSVFe2W5OGjotBm_f2Gy_Ej5eTIkKggi26O247NgxWx9Cg"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:7f7f4a2b1ba4aaa27793c8ec597ebc3464641c18fe7226362572db3b9e2462b6",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "upEk-OjeN1krUloGkEFw13N68M4pcGg4uRP1AGSyZEDbz0mRa5I3F7lYn3QHCpTQ9U1iSfivD_zwOC9sBQfKDg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G5",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a sum written as text",
+   "docs": {
+    "receipt": {
+     "id": "rcpt_00000000000000cc",
+     "seq": 7,
+     "prev": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+     "issued_at": "2027-01-10T09:01:00.000Z",
+     "agent": "refund-bot",
+     "session": "ses_1",
+     "action": {
+      "server": "stripe",
+      "tool": "refund",
+      "kind": "payment",
+      "args_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "args": {
+       "order": "A-1042",
+       "charge": "ch_1",
+       "amount_minor": "6000",
+       "currency": "usd",
+       "lines": [
+        {
+         "id": "l1",
+         "qty": 1
+        }
+       ],
+       "cover": "cov_00000000000000bb"
+      }
+     },
+     "decision": {
+      "verdict": "allow",
+      "rules": [],
+      "policy_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+     },
+     "outcome": {
+      "status": "pending",
+      "result_sha256": null
+     },
+     "tool_sha256": null,
+     "v": "verfy.receipt/1",
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "_gU-7GfMq9KLChbs1oE4d2YiH_hDv6ewg39W7MXWu_iQO7o_YODsQfGTParr-dC_IJkboaM1EntQCXyDLoV9CA"
+    },
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:a4e2075a4ece26d8e9f57d460e985ddbb271d74f7501306e5cbc70bd6910b792",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "xdS8V655OhNGDa_capYS3SDbaHsN-nUWfJhVyrsrbtCsdAQkK4LfgA7kJJn7_Tnyso0pzOvjMRbUqYoW8C_pAw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G5",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the loss is signed by someone else",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_ed23d853125a3acf",
+     "sig": "n64lEiR7Y8vzEZBfpyAKFJPrTpygX5nE42mru8HNu1Lx3HYjzLU3NyZj6DNlTsR8BwGhGBfkCcgD7zZWeFJQAw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the loss is about another receipt",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_0000000000000000",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "A1mpqOw4c0zWkKVkA4soQH-Ws53OX4djyTHpjEIC7hYGGDg0a2YsfboHKmARg3Nkf2urGZsLcTzB4bMgtHjyDw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the loss has the hash of another receipt",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "SnXrCvGdfPylmo2ZzKP9xG5dFjr7AZeD2QAADY4DrqIK5FCvhnoEX9b9oqaYHUoVncRG13SBg7H28T-lA3xTDA"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "nobody has confirmed the loss",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "open",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": null,
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "_929PB3Eb1fSrALUxphOlN1cSJlMnYcfPEw6lH8Bo4e7h--HyyBoihVTWHGCu4nzzFd0LHGc1EzOeTE9gv83Dw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the loss was rejected",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "rejected",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "GSr2F8CsEiy2VEqcj5xchm4hqmkJoRWYos-m5nSDXuv6lBGoHRiq77xyOq1Gqv7Y09eBJVmr5BDx-1CYVNyVCw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the money already came back",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "recovered",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "recovered": 3000,
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "Qzuf0vl4m_JzxxSguKtp6jwU0LEaGRnjdz_biBvcFYS2rnQsJr5s40X8ij9N6i4WcGihrQLCiTgeiF3odBZ6Cw"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "no loss record",
+   "docs": {
+    "loss": null
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G6",
+    "payable": 0
+   }
+  },
+  {
+   "name": "measured with another policy",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "1Q2AcuLcgd3OlfhTMO0DOIkS-WtLczKkK141EidgvoYdvP6Lx-5A4QCZRZoQ9PrLruta-BjY57xGAUiWQY2wAg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G7",
+    "payable": 0
+   }
+  },
+  {
+   "name": "measured with another engine",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/2",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "9m8VFkgZ6SCf2XktJVU2ovNwg4-jxR4Qll8kxAjse5BMKIA-9ijKR7CIs5w1fxAbSGsLE34Qts4OugcWs8QCDg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G7",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the loss is in another currency",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "eur",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "QoT13eMv5jCUDbeMrLLaUbSjRTsFMI_moJkyomm7XckaX3dLzq2uBs0aBnMW1voQnFXIO8C-CTFra6Gtq3KjCg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G7",
+    "payable": 0
+   }
+  },
+  {
+   "name": "the loss is not paid minus due",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3001,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "isLSksJKl6yeo9YHBkca-ahT-mB7SYaTgl8ucGHewAFtM0PNPeEvS8dxWK_PglZ6-fJjQ6h3frzb0t4k8cKUAg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G8",
+    "payable": 0
+   }
+  },
+  {
+   "name": "nothing was lost",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 6000,
+     "due_max": 6000,
+     "paid": 6000,
+     "loss": 0,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "Lhn0z_3fLcScDth_4Tt38z9zDXZQ6nNmIVtHZzED0uN-NFDMezpfWPspFpv5b8RbyE61Q4toSG3t_pKO7hReCQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G8",
+    "payable": 0
+   }
+  },
+  {
+   "name": "less was due at most than at least",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 4000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "S56ZCtAM-FrH4LodYqFsQ-Y75R_gkNaJB3AZRVWE8qSKJoqJfqXh4dHXJ_8xYjhMk3cJnc5M1hZNJWgvkTGcBQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G8",
+    "payable": 0
+   }
+  },
+  {
+   "name": "a loss that is not whole",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "over_refund",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000.5,
+     "loss": 3000.5,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "X56GOqcGhGaqVMtztiC8Y7f8cTxog6kK0EgI0_CXuUs9cY5bjcBjbh1H234egiCjG8WDledQuA8uzp7Bt55UDg"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G8",
+    "payable": 0
+   }
+  },
+  {
+   "name": "this kind is not covered",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "amount_mismatch",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "fNVe1Z9p_fsS9jL7fKUjuAvQquziNk-U4fvQv-arc7beSrs2cHjkwbkKtYE32EW5RivsdapRBq8YRzttZRg8BQ"
+    }
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G9",
+    "payable": 0
+   }
+  },
+  {
+   "name": "claimed at the last moment",
+   "docs": {
+    "claimed_at": "2027-02-09T09:01:00Z"
+   },
+   "expect": {
+    "verdict": "pay",
+    "rule": "G0",
+    "payable": 3000
+   }
+  },
+  {
+   "name": "claimed a second too late",
+   "docs": {
+    "claimed_at": "2027-02-09T09:01:01Z"
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G10",
+    "payable": 0
+   }
+  },
+  {
+   "name": "wrong in every way",
+   "docs": {
+    "terms": null,
+    "certificate": null,
+    "receipt": null,
+    "loss": null
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G1",
+    "payable": 0
+   }
+  },
+  {
+   "name": "not covered, and too late as well",
+   "docs": {
+    "loss": {
+     "v": "verfy.loss/1",
+     "id": "loss_00000000000000dd",
+     "state": "confirmed",
+     "at": "2027-01-12T09:00:00Z",
+     "receipt": "rcpt_00000000000000cc",
+     "receipt_sha256": "sha256:ae986d1e044e6202e832d1c33c93f2dac3df38869199d5896c92716ff4f0923f",
+     "kind": "amount_mismatch",
+     "currency": "usd",
+     "due_min": 3000,
+     "due_max": 3000,
+     "paid": 6000,
+     "loss": 3000,
+     "source": {
+      "provider": "stripe",
+      "api": "2026-12-16.endive",
+      "ref": "re_0",
+      "body_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+     },
+     "policy_sha256": "sha256:da67c24b5ae38e2f71796643bf1c4a513bbb36a265cf61068edcdb7b3b423893",
+     "engine": "verfy.reconcile/1",
+     "confirmed_by": {
+      "type": "rule",
+      "rule": "over_refund"
+     },
+     "kid": "atl_fdf72a088f18f739",
+     "sig": "fNVe1Z9p_fsS9jL7fKUjuAvQquziNk-U4fvQv-arc7beSrs2cHjkwbkKtYE32EW5RivsdapRBq8YRzttZRg8BQ"
+    },
+    "claimed_at": "2027-04-19T09:01:00Z"
+   },
+   "expect": {
+    "verdict": "refuse",
+    "rule": "G9",
+    "payable": 0
+   }
+  }
+ ]
+}
