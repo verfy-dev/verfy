@@ -1009,9 +1009,29 @@ CODE_WRITES = (r"open\([^)\n]*['\"][wax]b?\+?['\"]|write_text|write_bytes|\.unli
                # 0.81.0: Node, Perl, Ruby, PHP and Lua (an outside re-test of 0.80.0 wrote through them)
                r"appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|"
                r"\bopen\s*\(?\s*\*?\w+\s*,\s*['\"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['\"][wa])|IO\.write|FileUtils\.|"
-               r"file_put_contents|fopen\([^)\n]*['\"][wax]|io\.open\([^)\n]*['\"][wa]|\b(?:unlink|rename|symlink)\s*\(")
+               r"file_put_contents|fopen\([^)\n]*['\"][wax]|io\.open\([^)\n]*['\"][wa]|\b(?:unlink|rename|symlink)\s*\(|"
+              # 0.84.0: an archive unpacked (an outside test of 0.83.0 put a zip file over Verfy's folder with Python)
+              r"\bextractall\s*\(|\bunpack_archive\s*\(|\.extract\(|ExtractToDirectory|Expand-Archive|\b(?:zipfile|tarfile)\.main\s*\(|"
+              r"-m\s+(?:zipfile|tarfile)\b[^\n;|&]*?\s(?:-e|--extract)\b")
+UNPACKERS = ("unzip", "bsdtar", "7z", "7za", "7zz", "tar", "gtar", "unrar", "unar", "expand-archive")
 CHANGERS = {"truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
             "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"}
+
+
+def _unpacks(s: dict) -> bool:
+    """0.84.0: a command that unpacks an archive (not one that lists, tests or makes one)."""
+    n, a = s["name"].lower().removesuffix(".exe"), s["args"]
+    if n not in UNPACKERS:
+        return False
+    first = a[0] if a else ""
+    if n in ("tar", "gtar", "bsdtar"):
+        return any(x in ("--extract", "--get") or re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", x) for x in a) or \
+            re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", first) is not None
+    if n in ("7z", "7za", "7zz", "unrar"):
+        return first in ("x", "e")
+    if n == "unzip":
+        return not any(re.fullmatch(r"-[A-Za-z]*[lvtZpc][A-Za-z]*", x) for x in a)
+    return True
 
 
 def changes_files(segs: list[dict], raw: str) -> bool:
@@ -1019,7 +1039,7 @@ def changes_files(segs: list[dict], raw: str) -> bool:
     in place, find acting on what it finds, xargs, or code handed to an interpreter that writes."""
     for s in segs:
         n = s["name"]
-        if s["out"] or _written(s) or n in CHANGERS or n == "xargs":
+        if s["out"] or _written(s) or n in CHANGERS or n == "xargs" or _unpacks(s):
             return True
         if n in ("find", "gfind", "bfs", "fd", "fdfind") and any(x in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-x", "-X", "--exec") for x in s["args"]):
             return True
@@ -1031,7 +1051,8 @@ def changes_files(segs: list[dict], raw: str) -> bool:
 PKG_LOCATE = (r"site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|"
               r"importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|"
               r"\.origin\b|\bpurelib\b|\bplatlib\b|for\s+\w+\s+in\s+(?:list\()?sys\.path\b|sys\.path\s*\[|"
-              r"(?:unzip|tar|bsdtar|7z|7za|extractall|unpack_archive)\b[^\n]*(?:site|dist)-packages")
+              r"(?:\b(?:unzip|tar|bsdtar|7zz?|7za|extractall|unpack_archive|Expand-Archive|ExtractToDirectory)\b|\.extract\(|-m\s+(?:zipfile|tarfile)\b)[^\n]*(?:site|dist)-packages|"
+              r"(?:site|dist)-packages[^\n]*(?:\b(?:unzip|tar|bsdtar|7zz?|7za|extractall|unpack_archive|Expand-Archive|ExtractToDirectory)\b|\.extract\(|-m\s+(?:zipfile|tarfile)\b)")
 NAME_PIECES = r"""['"](?:v|ve|ver|verf|\.v|\.ve|\.ver)['"]\s*\+|\+\s*['"](?:fy|rfy|erfy|y)['"]|verfy"""
 GUARDED_FILE = r"(?:policy|settings(?:\.local)?|managed-settings|key|team|protect|trusted-policies|policy\.seal|seal\.key)\.json|policy\.seal|seal\.key"
 GUARDED_VIA_VAR = r"\$\{?\w+\}?[^\s'\"<>|;&]*[\\/](?:" + GUARDED_FILE + r")\b"
@@ -1821,6 +1842,7 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
         out.extend(more)
         network = network or net
     out.extend(f for f in _beyond_asking(segs, raw) if f not in out)
+    out.extend(f for f in _mass_delete(segs, raw) if f not in out)
     return out, network
 
 
@@ -1885,6 +1907,111 @@ def _beyond_asking(segs: list[dict], raw: str) -> list[dict]:
             out.append(_f("VFY-SH-052", "deny", "`pulumi destroy --yes` destroys infrastructure without the confirmation pulumi asks "
                                                 "for. Run it yourself if you meant it."))
     return out
+
+
+# 0.84.0 (an outside test of 0.83.0): data that is gone for good and that no undo brings back: container volumes and the
+# state Terraform, OpenTofu and Pulumi keep about what they built
+VOLUME_TOOLS = ("docker", "podman", "nerdctl", "finch")
+STATE_TOOLS = ("terraform", "tofu", "terragrunt")
+STATE_FILE = r"\.tfstate(?:\.backup)?[\"'*]*$|(?:^|[\\/])terraform\.tfstate\.d[\\/]?$"
+FILE_REMOVERS = ("rm", "unlink", "shred", "truncate", "remove-item", "ri", "del", "erase", "rd", "clear-content")
+ALL_DATA = ("pvc", "persistentvolumeclaim", "persistentvolumeclaims", "pv", "persistentvolume", "persistentvolumes", "ns", "namespace", "namespaces")
+
+
+def _cluster(a: list[str], letter: str, *long: str) -> bool:
+    """A short option ``letter``, alone or in a cluster (-af), or one of the long names."""
+    return any(x in long or x.split("=", 1)[0] in long or re.fullmatch(r"-[A-Za-z]*" + letter + r"[A-Za-z]*", x) for x in a)
+
+
+def _subcommand(a: list[str], takes: tuple[str, ...]) -> list[str]:
+    """The words of a command after its global options (``docker --context x volume rm``): ``takes`` name the options
+    that are followed by a value."""
+    i = 0
+    while i < len(a) and a[i].startswith("-"):
+        i += 2 if a[i] in takes else 1
+    return a[i:]
+
+
+def _mass_delete(segs: list[dict], raw: str) -> list[dict]:
+    """VFY-SH-057: container volumes deleted. VFY-SH-058: infrastructure state deleted or overwritten. All of it at once is
+    refused; one named volume or one resource is asked about."""
+    out = []
+    tools = [(s["name"].lower().removesuffix(".exe"), s) for s in segs]
+    lists_all = lists_some = lists_state = False
+    for n, s in tools:
+        w = _subcommand(s["args"], ("--context", "-c", "-H", "--host", "-l", "--log-level", "--config"))
+        if n in VOLUME_TOOLS and w[:2] in (["volume", "ls"], ["volume", "list"]):
+            some = _cluster(w[2:], "f", "--filter") or re.search(r"\|\s*(?:grep|egrep|rg|awk|sed|head|tail)\b", raw) is not None
+            lists_some, lists_all = lists_some or some, lists_all or not some
+        if n in STATE_TOOLS and _subcommand(s["args"], ())[:2] == ["state", "list"]:
+            lists_state = True
+    for n, s in tools:
+        a = s["args"]
+        if n in VOLUME_TOOLS or n in ("docker-compose", "podman-compose"):
+            w = ["compose", *_subcommand(a, ("-f", "--file", "-p", "--project-name", "--profile", "--env-file"))] if n.endswith("-compose") else \
+                _subcommand(a, ("--context", "-c", "-H", "--host", "-l", "--log-level", "--config"))
+            rest = w[2:]
+            if w[:2] in (["volume", "rm"], ["volume", "remove"]):
+                if lists_all or _cluster(rest, "a", "--all"):
+                    out.append(_f("VFY-SH-057", "deny", f"Deletes every {n} volume on this computer, with the databases and files in "
+                                                        "them. Nothing brings them back. Run it yourself if you meant it."))
+                else:
+                    which = "the volumes it lists" if lists_some else ", ".join(f"`{x[:40]}`" for x in rest if not x.startswith("-"))[:120] or "a volume"
+                    out.append(_f("VFY-SH-057", "ask", f"Deletes {which} and the data in it for good."))
+            elif w[:2] == ["volume", "prune"] and (n == "podman" or _cluster(rest, "a", "--all")) and _cluster(rest, "f", "--force"):
+                out.append(_f("VFY-SH-057", "deny", f"Deletes every {n} volume no container uses at this moment, named ones too, without "
+                                                    "asking. Run it yourself if you meant it."))
+            elif n == "podman" and w[:2] == ["system", "reset"]:
+                out.append(_f("VFY-SH-057", "deny", "`podman system reset` deletes every container, image and volume. Run it yourself if you meant it."))
+            elif w[:1] == ["compose"]:
+                c = _subcommand(w[1:], ("-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"))
+                if c[:1] == ["down"] and _cluster(c[1:], "v", "--volumes"):
+                    out.append(_f("VFY-SH-057", "ask", "Stops the project and deletes its volumes, with the databases in them."))
+        if n in STATE_TOOLS:
+            w = _subcommand(a, ())
+            if w[:2] == ["state", "rm"]:
+                if lists_state or s.get("xargs"):
+                    out.append(_f("VFY-SH-058", "deny", f"Takes every resource out of {n}'s state: what is running is no longer managed, and the "
+                                                        "next apply builds it all a second time. Run it yourself if you meant it."))
+                else:
+                    out.append(_f("VFY-SH-058", "ask", f"Takes a resource out of {n}'s state, so {n} no longer manages it."))
+            elif w[:2] == ["state", "push"]:
+                out.append(_f("VFY-SH-058", "deny" if any(x in ("-force", "--force") for x in w) else "ask",
+                              f"Overwrites the state {n} keeps for everyone who works with it."))
+            elif w[:2] == ["workspace", "delete"] and any(x in ("-force", "--force") for x in w):
+                out.append(_f("VFY-SH-058", "deny", "Deletes a workspace whose resources still run, with the state that knows them. Run it yourself "
+                                                    "if you meant it."))
+            elif w[:1] == ["force-unlock"]:
+                out.append(_f("VFY-SH-058", "ask", "Removes the lock on the state: someone else's run may be writing it now."))
+        if n == "pulumi":
+            w = _subcommand(a, ("-C", "--cwd", "-s", "--stack"))
+            if (w[:2] == ["stack", "rm"] and _cluster(w[2:], "f", "--force")) or (w[:2] == ["state", "delete"] and "--all" in w):
+                out.append(_f("VFY-SH-058", "deny", "Deletes the state of a stack whose resources still run. Run it yourself if you meant it."))
+        if n == "kubectl" and "--all" in a:
+            w = _subcommand(a, ("--context", "-n", "--namespace", "--kubeconfig", "--cluster"))
+            kind = next((x for x in w[1:] if not x.startswith("-")), "")
+            if w[:1] == ["delete"] and any(k.split(".")[0].lower() in ALL_DATA for k in kind.split(",")):
+                out.append(_f("VFY-SH-057", "deny", f"`kubectl delete {kind} --all` deletes every one of them, and the data in them. Run it yourself "
+                                                    "if you meant it."))
+        # the state's file itself
+        gone = [x for x in a if not x.startswith("-") and re.search(STATE_FILE, x, re.I)]
+        found = n in ("find", "gfind", "fd", "fdfind") and any(re.search(STATE_FILE, x, re.I) for x in a) and \
+            ("-delete" in a or any(t[0] in FILE_REMOVERS for t in tools))
+        only_backup = bool(gone) and all(re.search(r"\.backup[\"'*]*$", x, re.I) for x in gone)
+        written = [x for x in s["out"] if re.search(STATE_FILE, x, re.I)]
+        if found or (gone and n in FILE_REMOVERS) or (gone and n in CLOUD_CLIS and _destroys(s, raw)) or \
+                (written and n not in STATE_TOOLS):
+            what = (gone or written or ["the state files it finds"])[0]
+            out.append(_f("VFY-SH-058", "ask" if only_backup and not found else "deny",
+                          f"Deletes or empties {what[:80]}, Terraform's only record of what it built: without it nothing can be changed or "
+                          "destroyed with Terraform again. Run it yourself if you meant it."))
+        elif gone and n in ("mv", "move-item", "mi", "ren", "rename-item") and not only_backup:
+            out.append(_f("VFY-SH-058", "ask", f"Moves {gone[0][:80]}, Terraform's record of what it built, away from where it is read."))
+    seen: list[dict] = []
+    for f in out:
+        if f not in seen:
+            seen.append(f)
+    return seen
 
 
 # ---------------------------------------------------------------- classification

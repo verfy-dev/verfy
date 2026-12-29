@@ -19,8 +19,8 @@ from verfy import limits, recorder, team  # noqa: E402
 from verfy.receipts import read_ledger, verify_ledger  # noqa: E402
 from verfy.recorder import ActionDenied, Recorder, RecordError  # noqa: E402
 
-BIG = {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "then": "ask"}
-DAY = {"id": "refund-day", "kind": "payment", "amount": "amount", "daily": 2000, "then": "deny"}
+BIG = {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "currency": "USD", "then": "ask"}
+DAY = {"id": "refund-day", "kind": "payment", "amount": "amount", "daily": 2000, "currency": "USD", "then": "deny"}
 DROP = {"id": "no-drop", "action": "drop_*", "then": "deny"}
 
 
@@ -66,18 +66,18 @@ class Rules(unittest.TestCase):
         def ev(action, system="", kind="other", args=None, spent=None):
             return limits.evaluate(rules, action=action, system=system, kind=kind, args=args or {}, spent=spent or {}, agent="bot")["verdict"]
 
-        self.assertEqual(ev("refund", kind="payment", args={"amount": 100}), "allow")
-        self.assertEqual(ev("refund", kind="payment", args={"amount": 501}), "ask")
-        self.assertEqual(ev("refund", kind="payment", args={"amount": "750.5"}), "ask")
+        self.assertEqual(ev("refund", kind="payment", args={"currency": "USD", "amount": 100}), "allow")
+        self.assertEqual(ev("refund", kind="payment", args={"currency": "USD", "amount": 501}), "ask")
+        self.assertEqual(ev("refund", kind="payment", args={"currency": "USD", "amount": "750.5"}), "ask")
         self.assertEqual(ev("refund", kind="payment", args={}), "deny")  # no amount: both limits fail closed
-        self.assertEqual(ev("refund", kind="payment", args={"amount": 400}, spent={"bot|refund-day": 1700}), "deny")
-        self.assertEqual(ev("refund", kind="payment", args={"amount": 400}, spent={"other|refund-day": 1900}), "allow")
+        self.assertEqual(ev("refund", kind="payment", args={"currency": "USD", "amount": 400}, spent={"bot|refund-day": 1700}), "deny")
+        self.assertEqual(ev("refund", kind="payment", args={"currency": "USD", "amount": 400}, spent={"other|refund-day": 1900}), "allow")
         self.assertEqual(ev("drop_table"), "deny")
         self.assertEqual(ev("rows", system="prod-eu", kind="delete"), "ask")
         self.assertEqual(ev("rows", system="staging", kind="delete"), "allow")
         self.assertEqual(ev("rows", system="billing", kind="delete"), "ask")
-        nested = limits.load_rules([{"kind": "payment", "amount": "payment.total", "over": 10, "then": "deny"}])
-        self.assertEqual(limits.evaluate(nested, action="pay", system="", kind="payment", args={"payment": {"total": 11}}, spent={}, agent="a")["verdict"], "deny")
+        nested = limits.load_rules([{"kind": "payment", "amount": "payment.total", "over": 10, "currency": "USD", "then": "deny"}])
+        self.assertEqual(limits.evaluate(nested, action="pay", system="", kind="payment", args={"payment": {"total": 11, "currency": "USD"}}, spent={}, agent="a")["verdict"], "deny")
         for weird in (True, float("nan"), "abc", None, [5]):
             self.assertIsNone(limits.amount_at({"a": weird}, "a"))
 
@@ -107,46 +107,46 @@ class Guard(unittest.TestCase):
     def test_asking_with_nobody_there_declines(self):
         r = self.rec(rules=[BIG])
         with self.assertRaises(ActionDenied) as cm:
-            r.guard("refund", kind="payment", args={"amount": 900})
+            r.guard("refund", kind="payment", args={"currency": "USD", "amount": 900})
         self.assertEqual(cm.exception.verdict, "ask")
         self.assertEqual(cm.exception.receipt["outcome"]["status"], "declined")
-        self.assertEqual(r.guard("refund", kind="payment", args={"amount": 90})["verdict"], "allow")
+        self.assertEqual(r.guard("refund", kind="payment", args={"currency": "USD", "amount": 90})["verdict"], "allow")
 
     def test_a_person_approves_through_a_function(self):
         asked = []
         r = self.rec(rules=[BIG], on_ask=lambda req: asked.append(req) or "alice@example.com")
-        d = r.guard("refund", kind="payment", args={"amount": 900, "order": "A-1"})
+        d = r.guard("refund", kind="payment", args={"currency": "USD", "amount": 900, "order": "A-1"})
         self.assertEqual(d["approved_by"], "alice@example.com")
         self.assertEqual(asked[0]["findings"][0]["rule"], "big-refund")
-        rec = r.record("refund", kind="payment", args={"amount": 900, "order": "A-1"}, decision=d)
+        rec = r.record("refund", kind="payment", args={"currency": "USD", "amount": 900, "order": "A-1"}, decision=d)
         self.assertEqual(rec["decision"]["verdict"], "ask")
         self.assertEqual(rec["decision"]["approved_by"], "alice@example.com")
         self.assertEqual(rec["decision"]["rules"], ["big-refund"])
         for answer in (False, None, "", 0):
             no = self.rec(rules=[BIG], on_ask=lambda req, a=answer: a)
             with self.assertRaises(ActionDenied):
-                no.guard("refund", kind="payment", args={"amount": 900})
+                no.guard("refund", kind="payment", args={"currency": "USD", "amount": 900})
 
         def broken(req):
             raise RuntimeError("approver crashed")
 
         with self.assertRaises(ActionDenied) as cm:
-            self.rec(rules=[BIG], on_ask=broken).guard("refund", kind="payment", args={"amount": 900})
+            self.rec(rules=[BIG], on_ask=broken).guard("refund", kind="payment", args={"currency": "USD", "amount": 900})
         self.assertIn("approval function failed", str(cm.exception))
 
     def test_daily_limits_count_what_went_through(self):
         r = self.rec(rules=[DAY])
-        r.guard("refund", kind="payment", args={"amount": 1500})
+        r.guard("refund", kind="payment", args={"currency": "USD", "amount": 1500})
         with self.assertRaises(ActionDenied):
-            r.guard("refund", kind="payment", args={"amount": 600})
-        r.guard("refund", kind="payment", args={"amount": 500})  # exactly 2000 is not over
+            r.guard("refund", kind="payment", args={"currency": "USD", "amount": 600})
+        r.guard("refund", kind="payment", args={"currency": "USD", "amount": 500})  # exactly 2000 is not over
         with self.assertRaises(ActionDenied):
-            r.guard("refund", kind="payment", args={"amount": 1})
-        self.assertEqual(r.check("refund", kind="payment", args={"amount": 1})["verdict"], "deny")
+            r.guard("refund", kind="payment", args={"currency": "USD", "amount": 1})
+        self.assertEqual(r.check("refund", kind="payment", args={"currency": "USD", "amount": 1})["verdict"], "deny")
         with mock.patch.object(limits, "today", return_value="2999-01-01"):
-            r.guard("refund", kind="payment", args={"amount": 1999})  # a new day starts from 0
-            self.assertEqual(r.check("refund", kind="payment", args={"amount": 2})["verdict"], "deny")
-            self.assertEqual(r.check("refund", kind="payment", args={"amount": 1})["verdict"], "allow")
+            r.guard("refund", kind="payment", args={"currency": "USD", "amount": 1999})  # a new day starts from 0
+            self.assertEqual(r.check("refund", kind="payment", args={"currency": "USD", "amount": 2})["verdict"], "deny")
+            self.assertEqual(r.check("refund", kind="payment", args={"currency": "USD", "amount": 1})["verdict"], "allow")
 
     def test_daily_limits_hold_across_threads(self):
         r = self.rec(rules=[DAY])
@@ -154,7 +154,7 @@ class Guard(unittest.TestCase):
 
         def try_once():
             try:
-                r.guard("refund", kind="payment", args={"amount": 300})
+                r.guard("refund", kind="payment", args={"currency": "USD", "amount": 300})
                 allowed.append(1)
             except ActionDenied:
                 denied.append(1)
@@ -168,16 +168,16 @@ class Guard(unittest.TestCase):
         self.assertTrue(r.verify()["ok"])
 
     def test_a_denial_while_waiting_wins_over_the_approval(self):
-        rules = [BIG, {"id": "day", "kind": "payment", "amount": "amount", "daily": 1000, "then": "deny"}]
+        rules = [BIG, {"id": "day", "kind": "payment", "amount": "amount", "daily": 1000, "currency": "USD", "then": "deny"}]
         other = self.rec(rules=rules)
 
         def approve_after_spending(req):
-            other.guard("refund", kind="payment", args={"amount": 400})  # spends most of the day while the person decides
+            other.guard("refund", kind="payment", args={"currency": "USD", "amount": 400})  # spends most of the day while the person decides
             return "alice"
 
         r = self.rec(rules=rules, on_ask=approve_after_spending)
         with self.assertRaises(ActionDenied) as cm:
-            r.guard("refund", kind="payment", args={"amount": 700})
+            r.guard("refund", kind="payment", args={"currency": "USD", "amount": 700})
         self.assertEqual(cm.exception.verdict, "deny")
 
     def test_guarded_track_and_action(self):
@@ -193,11 +193,11 @@ class Guard(unittest.TestCase):
         self.assertEqual(ran, [])
 
         @r.track("refund", kind="payment")
-        def refund(order, amount):
+        def refund(order, amount, currency):
             ran.append(order)
             return {"ok": True}
 
-        self.assertEqual(refund("A-1", 20), {"ok": True})
+        self.assertEqual(refund("A-1", 20, "USD"), {"ok": True})
         self.assertEqual(self.receipts()[-1]["decision"]["policy_sha256"], r.rules_sha)
         with self.assertRaises(ActionDenied):
             with r.action("drop_view", kind="delete"):
@@ -268,11 +268,11 @@ class TeamApproval(unittest.TestCase):
 
     def test_approved_by_the_team(self):
         r, cloud = self.make(["pending", "approved"])
-        d = r.guard("refund", system="stripe", kind="payment", args={"amount": 900, "order": "A-1042"})
+        d = r.guard("refund", system="stripe", kind="payment", args={"currency": "USD", "amount": 900, "order": "A-1042"})
         self.assertEqual(d["approved_by"], "team:Alice")
         sent = cloud.requests[0]
         self.assertEqual((sent["server_id"], sent["tool_name"], sent["kind"]), ("stripe", "refund", "payment"))
-        self.assertEqual(sent["args_sha256"], r._ledger.hash({"amount": 900, "order": "A-1042"}))
+        self.assertEqual(sent["args_sha256"], r._ledger.hash({"currency": "USD", "amount": 900, "order": "A-1042"}))
         # the person deciding sees why it was asked (the amount against the limit), never the arguments themselves
         self.assertEqual(sent["findings"], [{"rule": "big-refund", "verdict": "ask", "message": "900 is over 500"}])
         self.assertNotIn("A-1042", json.dumps(sent))
@@ -281,11 +281,11 @@ class TeamApproval(unittest.TestCase):
         for answers, words in ((["rejected"], "rejected"), (["expired"], "in time")):
             r, _ = self.make(answers)
             with self.assertRaises(ActionDenied) as cm:
-                r.guard("refund", kind="payment", args={"amount": 900})
+                r.guard("refund", kind="payment", args={"currency": "USD", "amount": 900})
             self.assertIn(words, str(cm.exception))
         r = Recorder(agent="bot", home=tmpdir(self), upload="off", rules=[BIG], on_ask="team", approval_timeout=10)
         with self.assertRaises(ActionDenied) as cm:  # not enrolled
-            r.guard("refund", kind="payment", args={"amount": 900})
+            r.guard("refund", kind="payment", args={"currency": "USD", "amount": 900})
         self.assertIn("could not reach your team", str(cm.exception))
 
 

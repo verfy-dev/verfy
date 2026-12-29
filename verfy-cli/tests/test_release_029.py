@@ -343,13 +343,13 @@ class IdentityTests(Home):
         (self.home / "mid").mkdir()
         mid_key.save(self.home / "mid" / "key.json")
         d1 = boss.delegate(to_public=mid_key.public, to_agent="mid", tools=["buy_*", "search"], minutes=30,
-                           rules=[{"id": "cap", "kind": "payment", "amount": "amount", "over": 50, "then": "deny"}])
+                           rules=[{"id": "cap", "kind": "payment", "amount": "amount", "over": 50, "currency": "USD", "then": "deny"}])
         mid = Recorder("mid", home=self.home, key=self.home / "mid" / "key.json", delegation=d1, policy_rules=False)
-        self.assertEqual(mid.guard("buy_book", kind="payment", args={"amount": 10})["verdict"], "allow")
+        self.assertEqual(mid.guard("buy_book", kind="payment", args={"currency": "USD", "amount": 10})["verdict"], "allow")
         with self.assertRaises(ActionDenied):
-            mid.guard("buy_book", kind="payment", args={"amount": 80})
+            mid.guard("buy_book", kind="payment", args={"currency": "USD", "amount": 80})
         with self.assertRaises(ActionDenied):
-            mid.guard("wire_money", kind="payment", args={"amount": 1})
+            mid.guard("wire_money", kind="payment", args={"currency": "USD", "amount": 1})
         d2 = mid.delegate(to_public=last_key.public, to_agent="last", tools=["buy_*", "sell_*"], minutes=600)
         self.assertEqual(d2["tools"], ["buy_*"])
         self.assertLessEqual(d2["expires_at"], d1["expires_at"])

@@ -2352,11 +2352,21 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   }
   // 0.78.0 (precheck.OWN_PLACE, CODE_WRITES, changes_files)
   var OWN_PLACE = /(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'"*?]|$)|(?:pipx[\\/]+venvs|uv[\\/]+tools|Programs)[\\/]+verfy(?:[\\/\s'"*?]|$)|\/usr\/local\/lib\/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info/i;
-  var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content|appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['"][wa])|IO\.write|FileUtils\.|file_put_contents|fopen\([^)\n]*['"][wax]|io\.open\([^)\n]*['"][wa]|\b(?:unlink|rename|symlink)\s*\(/;
+  var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content|appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['"][wa])|IO\.write|FileUtils\.|file_put_contents|fopen\([^)\n]*['"][wax]|io\.open\([^)\n]*['"][wa]|\b(?:unlink|rename|symlink)\s*\(|\bextractall\s*\(|\bunpack_archive\s*\(|\.extract\(|ExtractToDirectory|Expand-Archive|\b(?:zipfile|tarfile)\.main\s*\(|-m\s+(?:zipfile|tarfile)\b[^\n;|&]*?\s(?:-e|--extract)\b/;
+  // 0.84.0 (precheck._unpacks): a command that unpacks an archive
+  var UNPACKERS = ["unzip", "bsdtar", "7z", "7za", "7zz", "tar", "gtar", "unrar", "unar", "expand-archive"];
+  function unpacks(s) {
+    var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, first = a.length ? a[0] : "";
+    if (!has(UNPACKERS, n)) return false;
+    if (has(["tar", "gtar", "bsdtar"], n)) return a.some(function (x) { return x === "--extract" || x === "--get" || /^-[A-Za-z]*x[A-Za-z]*$/.test(x); }) || /^[A-Za-z]*x[A-Za-z]*$/.test(first);
+    if (has(["7z", "7za", "7zz", "unrar"], n)) return first === "x" || first === "e";
+    if (n === "unzip") return !a.some(function (x) { return /^-[A-Za-z]*[lvtZpc][A-Za-z]*$/.test(x); });
+    return true;
+  }
   var CHANGERS = ["truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
     "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"];
   // 0.80.0 (precheck.own_reach): Verfy's own files reached without naming them
-  var PKG_LOCATE = /site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|\.origin\b|\bpurelib\b|\bplatlib\b|for\s+\w+\s+in\s+(?:list\()?sys\.path\b|sys\.path\s*\[|(?:unzip|tar|bsdtar|7z|7za|extractall|unpack_archive)\b[^\n]*(?:site|dist)-packages/;
+  var PKG_LOCATE = /site\.getusersitepackages|site\.getsitepackages|\bUSER_SITE\b|sysconfig\.get_paths?\b|find_spec\(|importlib\.resources|importlib\.metadata\.(?:files|distribution|packages_distributions)|\bpkgutil\.(?:get_loader|find_loader|iter_modules)|\.origin\b|\bpurelib\b|\bplatlib\b|for\s+\w+\s+in\s+(?:list\()?sys\.path\b|sys\.path\s*\[|(?:\b(?:unzip|tar|bsdtar|7zz?|7za|extractall|unpack_archive|Expand-Archive|ExtractToDirectory)\b|\.extract\(|-m\s+(?:zipfile|tarfile)\b)[^\n]*(?:site|dist)-packages|(?:site|dist)-packages[^\n]*(?:\b(?:unzip|tar|bsdtar|7zz?|7za|extractall|unpack_archive|Expand-Archive|ExtractToDirectory)\b|\.extract\(|-m\s+(?:zipfile|tarfile)\b)/;
   var NAME_PIECES = /['"](?:v|ve|ver|verf|\.v|\.ve|\.ver)['"]\s*\+|\+\s*['"](?:fy|rfy|erfy|y)['"]|verfy/i;
   var GUARDED_FILE = "(?:policy|settings(?:\\.local)?|managed-settings|key|team|protect|trusted-policies|policy\\.seal|seal\\.key)\\.json|policy\\.seal|seal\\.key";
   var GUARDED_VIA_VAR = new RegExp("\\$\\{?\\w+\\}?[^\\s'\"<>|;&]*[\\\\/](?:" + GUARDED_FILE + ")\\b");
@@ -2425,7 +2435,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   function changesFiles(segs, raw) {
     for (var i = 0; i < segs.length; i++) {
       var s = segs[i], n = s.name;
-      if (s.out.length || written(s).length || has(CHANGERS, n) || n === "xargs") return true;
+      if (s.out.length || written(s).length || has(CHANGERS, n) || n === "xargs" || unpacks(s)) return true;
       if (has(["find", "gfind", "bfs", "fd", "fdfind"], n) && s.args.some(function (x) { return has(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-x", "-X", "--exec"], x); })) return true;
     }
     return CODE_WRITES.test(raw);
@@ -2606,6 +2616,92 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         out.push(F("VFY-SH-052", "deny", "`pulumi destroy --yes` destroys infrastructure without the confirmation pulumi asks for. Run it yourself if you meant it."));
     });
     return out;
+  }
+  // 0.84.0 (precheck._mass_delete): container volumes and infrastructure state, gone for good
+  var VOLUME_TOOLS = ["docker", "podman", "nerdctl", "finch"], STATE_TOOLS = ["terraform", "tofu", "terragrunt"];
+  var STATE_FILE = /\.tfstate(?:\.backup)?["'*]*$|(?:^|[\\/])terraform\.tfstate\.d[\\/]?$/i;
+  var FILE_REMOVERS = ["rm", "unlink", "shred", "truncate", "remove-item", "ri", "del", "erase", "rd", "clear-content"];
+  var ALL_DATA = ["pvc", "persistentvolumeclaim", "persistentvolumeclaims", "pv", "persistentvolume", "persistentvolumes", "ns", "namespace", "namespaces"];
+  var DOCKER_OPTS = ["--context", "-c", "-H", "--host", "-l", "--log-level", "--config"];
+  function cluster(a, letter, long) {
+    var re = new RegExp("^-[A-Za-z]*" + letter + "[A-Za-z]*$");
+    return a.some(function (x) { return x === long || x.split("=")[0] === long || re.test(x); });
+  }
+  function subcommand(a, takes) {
+    var i = 0;
+    while (i < a.length && a[i].charAt(0) === "-") i += has(takes, a[i]) ? 2 : 1;
+    return a.slice(i);
+  }
+  function massDelete(segs, raw) {
+    var out = [], tools = segs.map(function (s) { return [s.name.toLowerCase().replace(/\.exe$/, ""), s]; });
+    var listsAll = false, listsSome = false, listsState = false, forced = function (x) { return x === "-force" || x === "--force"; };
+    tools.forEach(function (t) {
+      var w = subcommand(t[1].args, DOCKER_OPTS);
+      if (has(VOLUME_TOOLS, t[0]) && w[0] === "volume" && (w[1] === "ls" || w[1] === "list")) {
+        var some = cluster(w.slice(2), "f", "--filter") || /\|\s*(?:grep|egrep|rg|awk|sed|head|tail)\b/.test(raw);
+        listsSome = listsSome || some; listsAll = listsAll || !some;
+      }
+      var v = subcommand(t[1].args, []);
+      if (has(STATE_TOOLS, t[0]) && v[0] === "state" && v[1] === "list") listsState = true;
+    });
+    tools.forEach(function (t) {
+      var n = t[0], s = t[1], a = s.args, w, rest;
+      if (has(VOLUME_TOOLS, n) || n === "docker-compose" || n === "podman-compose") {
+        w = /-compose$/.test(n) ? ["compose"].concat(subcommand(a, ["-f", "--file", "-p", "--project-name", "--profile", "--env-file"])) : subcommand(a, DOCKER_OPTS);
+        rest = w.slice(2);
+        if (w[0] === "volume" && (w[1] === "rm" || w[1] === "remove")) {
+          if (listsAll || cluster(rest, "a", "--all"))
+            out.push(F("VFY-SH-057", "deny", "Deletes every " + n + " volume on this computer, with the databases and files in them. Nothing brings them back. Run it yourself if you meant it."));
+          else {
+            var which = listsSome ? "the volumes it lists" : rest.filter(function (x) { return x.charAt(0) !== "-"; }).map(function (x) { return "`" + x.slice(0, 40) + "`"; }).join(", ").slice(0, 120) || "a volume";
+            out.push(F("VFY-SH-057", "ask", "Deletes " + which + " and the data in it for good."));
+          }
+        } else if (w[0] === "volume" && w[1] === "prune" && (n === "podman" || cluster(rest, "a", "--all")) && cluster(rest, "f", "--force"))
+          out.push(F("VFY-SH-057", "deny", "Deletes every " + n + " volume no container uses at this moment, named ones too, without asking. Run it yourself if you meant it."));
+        else if (n === "podman" && w[0] === "system" && w[1] === "reset")
+          out.push(F("VFY-SH-057", "deny", "`podman system reset` deletes every container, image and volume. Run it yourself if you meant it."));
+        else if (w[0] === "compose") {
+          var c = subcommand(w.slice(1), ["-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"]);
+          if (c[0] === "down" && cluster(c.slice(1), "v", "--volumes")) out.push(F("VFY-SH-057", "ask", "Stops the project and deletes its volumes, with the databases in them."));
+        }
+      }
+      if (has(STATE_TOOLS, n)) {
+        w = subcommand(a, []);
+        if (w[0] === "state" && w[1] === "rm") {
+          if (listsState || s.xargs)
+            out.push(F("VFY-SH-058", "deny", "Takes every resource out of " + n + "'s state: what is running is no longer managed, and the next apply builds it all a second time. Run it yourself if you meant it."));
+          else out.push(F("VFY-SH-058", "ask", "Takes a resource out of " + n + "'s state, so " + n + " no longer manages it."));
+        } else if (w[0] === "state" && w[1] === "push")
+          out.push(F("VFY-SH-058", w.some(forced) ? "deny" : "ask", "Overwrites the state " + n + " keeps for everyone who works with it."));
+        else if (w[0] === "workspace" && w[1] === "delete" && w.some(forced))
+          out.push(F("VFY-SH-058", "deny", "Deletes a workspace whose resources still run, with the state that knows them. Run it yourself if you meant it."));
+        else if (w[0] === "force-unlock")
+          out.push(F("VFY-SH-058", "ask", "Removes the lock on the state: someone else's run may be writing it now."));
+      }
+      if (n === "pulumi") {
+        w = subcommand(a, ["-C", "--cwd", "-s", "--stack"]);
+        if ((w[0] === "stack" && w[1] === "rm" && cluster(w.slice(2), "f", "--force")) || (w[0] === "state" && w[1] === "delete" && has(w, "--all")))
+          out.push(F("VFY-SH-058", "deny", "Deletes the state of a stack whose resources still run. Run it yourself if you meant it."));
+      }
+      if (n === "kubectl" && has(a, "--all")) {
+        w = subcommand(a, ["--context", "-n", "--namespace", "--kubeconfig", "--cluster"]);
+        var kind = w.slice(1).filter(function (x) { return x.charAt(0) !== "-"; })[0] || "";
+        if (w[0] === "delete" && kind.split(",").some(function (k) { return has(ALL_DATA, k.split(".")[0].toLowerCase()); }))
+          out.push(F("VFY-SH-057", "deny", "`kubectl delete " + kind + " --all` deletes every one of them, and the data in them. Run it yourself if you meant it."));
+      }
+      var gone = a.filter(function (x) { return x.charAt(0) !== "-" && STATE_FILE.test(x); });
+      var found = has(["find", "gfind", "fd", "fdfind"], n) && a.some(function (x) { return STATE_FILE.test(x); }) &&
+        (has(a, "-delete") || tools.some(function (u) { return has(FILE_REMOVERS, u[0]); }));
+      var onlyBackup = gone.length > 0 && gone.every(function (x) { return /\.backup["'*]*$/i.test(x); });
+      var over = s.out.filter(function (x) { return STATE_FILE.test(x); });
+      if (found || (gone.length && has(FILE_REMOVERS, n)) || (gone.length && has(CLOUD_CLIS, n) && destroys(s, raw)) || (over.length && !has(STATE_TOOLS, n)))
+        out.push(F("VFY-SH-058", onlyBackup && !found ? "ask" : "deny", "Deletes or empties " + (gone.length ? gone : over.length ? over : ["the state files it finds"])[0].slice(0, 80) +
+          ", Terraform's only record of what it built: without it nothing can be changed or destroyed with Terraform again. Run it yourself if you meant it."));
+      else if (gone.length && has(["mv", "move-item", "mi", "ren", "rename-item"], n) && !onlyBackup)
+        out.push(F("VFY-SH-058", "ask", "Moves " + gone[0].slice(0, 80) + ", Terraform's record of what it built, away from where it is read."));
+    });
+    var seen = {};
+    return out.filter(function (f) { var k = JSON.stringify(f); if (seen[k]) return false; seen[k] = true; return true; });
   }
   function shortFlag(x, ch) { return x.charAt(0) === "-" && x.indexOf("--") !== 0 && x.slice(1).indexOf(ch) >= 0; }
   function gitCommand(args) {
@@ -2901,7 +2997,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       out = out.concat(more[0]);
       network = network || more[1];
     }
-    beyondAsking(segs, raw).forEach(function (f) { if (!out.some(function (g) { return JSON.stringify(g) === JSON.stringify(f); })) out.push(f); });
+    beyondAsking(segs, raw).concat(massDelete(segs, raw)).forEach(function (f) { if (!out.some(function (g) { return JSON.stringify(g) === JSON.stringify(f); })) out.push(f); });
     return [out, network];
   }
 

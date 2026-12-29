@@ -25,7 +25,7 @@ from verfy.recorder import ActionDenied, Recorder  # noqa: E402
 HAS_LANGCHAIN = importlib.util.find_spec("langchain_core") is not None
 HAS_AGENTS = importlib.util.find_spec("agents") is not None
 HAS_CREWAI = importlib.util.find_spec("crewai") is not None
-BIG = {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "then": "deny"}
+BIG = {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "currency": "USD", "then": "deny"}
 
 
 def tmpdir(test: unittest.TestCase) -> Path:
@@ -44,14 +44,14 @@ class LangChainHandler(unittest.TestCase):
 
     def test_records_calls_and_errors(self):
         a, b = uuid.uuid4(), uuid.uuid4()
-        self.h.on_tool_start({"name": "refund"}, '{"amount": 20}', run_id=a, inputs={"amount": 20, "order": "A-1"})
+        self.h.on_tool_start({"name": "refund"}, '{"amount": 20, "currency": "USD"}', run_id=a, inputs={"amount": 20, "currency": "USD", "order": "A-1"})
         self.h.on_tool_start({"name": "lookup"}, "order A-1", run_id=b)
         self.h.on_tool_end("found", run_id=b)
         self.h.on_tool_end({"ok": True}, run_id=a)
         r = self.receipts()
         self.assertEqual([(x["action"]["tool"], x["action"]["kind"], x["action"]["server"]) for x in r],
                          [("lookup", "other", "langchain"), ("refund", "payment", "langchain")])
-        self.assertEqual(r[1]["action"]["args_sha256"], self.rec._ledger.hash({"amount": 20, "order": "A-1"}))
+        self.assertEqual(r[1]["action"]["args_sha256"], self.rec._ledger.hash({"amount": 20, "currency": "USD", "order": "A-1"}))
         self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"input": "order A-1"}))
         self.assertEqual(r[1]["decision"]["policy_sha256"], self.rec.rules_sha)
         c = uuid.uuid4()
@@ -64,7 +64,7 @@ class LangChainHandler(unittest.TestCase):
     def test_a_denied_call_raises_and_is_recorded_once(self):
         run = uuid.uuid4()
         with self.assertRaises(ActionDenied):
-            self.h.on_tool_start({"name": "refund"}, "", run_id=run, inputs={"amount": 900})
+            self.h.on_tool_start({"name": "refund"}, "", run_id=run, inputs={"amount": 900, "currency": "USD"})
         self.h.on_tool_error(ActionDenied("x", verdict="deny", findings=[], receipt=None), run_id=run)  # LangChain may report it too
         r = self.receipts()
         self.assertEqual([x["outcome"]["status"] for x in r], ["blocked"])
@@ -76,19 +76,19 @@ class LangChainHandler(unittest.TestCase):
         ran = []
 
         @tool
-        def refund(order: str, amount: int) -> str:
+        def refund(order: str, amount: int, currency: str) -> str:
             """Refund an order."""
             ran.append(order)
             return f"refunded {order}"
 
         cfg = {"callbacks": [self.h]}
-        self.assertEqual(refund.invoke({"order": "A-1", "amount": 20}, config=cfg), "refunded A-1")
+        self.assertEqual(refund.invoke({"order": "A-1", "amount": 20, "currency": "USD"}, config=cfg), "refunded A-1")
         with self.assertRaises(ActionDenied):
-            refund.invoke({"order": "A-2", "amount": 900}, config=cfg)
+            refund.invoke({"order": "A-2", "amount": 900, "currency": "USD"}, config=cfg)
         self.assertEqual(ran, ["A-1"])
         r = self.receipts()
         self.assertEqual([x["outcome"]["status"] for x in r], ["ok", "blocked"])
-        self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20}))
+        self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20, "currency": "USD"}))
         self.assertEqual(r[0]["outcome"]["result_sha256"], self.rec._ledger.hash("refunded A-1"))
 
 
@@ -110,19 +110,19 @@ class AgentsHooks(unittest.TestCase):
     def test_records_parallel_calls(self):
         async def go():
             t = FakeTool("refund")
-            c1, c2 = FakeContext("call_1", '{"amount": 10}'), FakeContext("call_2", '{"amount": 30}')
+            c1, c2 = FakeContext("call_1", '{"amount": 10, "currency": "USD"}'), FakeContext("call_2", '{"amount": 30, "currency": "USD"}')
             await self.hooks.on_tool_start(c1, None, t)
             await self.hooks.on_tool_start(c2, None, t)
             await self.hooks.on_tool_end(c2, None, t, "ok 30")
             await self.hooks.on_tool_end(c1, None, t, "ok 10")
             with self.assertRaises(ActionDenied):
-                await self.hooks.on_tool_start(FakeContext("call_3", '{"amount": 900}'), None, t)
+                await self.hooks.on_tool_start(FakeContext("call_3", '{"amount": 900, "currency": "USD"}'), None, t)
             for name in ("on_agent_start", "on_handoff"):
                 self.assertTrue(hasattr(self.hooks, name))
         asyncio.run(go())
         r = read_ledger(self.rec.ledger_path)
         self.assertEqual([x["outcome"]["status"] for x in r], ["ok", "ok", "blocked"])
-        self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"amount": 30}))
+        self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"amount": 30, "currency": "USD"}))
         self.assertEqual(r[0]["outcome"]["result_sha256"], self.rec._ledger.hash("ok 30"))
         self.assertEqual(r[0]["action"]["kind"], "payment")
 
@@ -145,7 +145,7 @@ class AgentsHooks(unittest.TestCase):
                 self.turn += 1
                 if self.turn == 1:
                     out = [ResponseFunctionToolCall(id="fc_1", call_id="call_1", name="refund", type="function_call", status="completed",
-                                                    arguments='{"order": "A-1", "amount": %d}' % self.amount)]
+                                                    arguments='{"order": "A-1", "amount": %d, "currency": "USD"}' % self.amount)]
                 else:
                     out = [ResponseOutputMessage(id="m1", role="assistant", status="completed", type="message",
                                                  content=[ResponseOutputText(text="done", type="output_text", annotations=[])])]
@@ -157,7 +157,7 @@ class AgentsHooks(unittest.TestCase):
         ran = []
 
         @function_tool
-        def refund(order: str, amount: int) -> str:
+        def refund(order: str, amount: int, currency: str) -> str:
             """Refund an order."""
             ran.append(order)
             return f"refunded {order}"
@@ -178,7 +178,7 @@ class AgentsHooks(unittest.TestCase):
         self.assertEqual(ran, ["A-1"])
         r = read_ledger(self.rec.ledger_path)
         self.assertEqual([x["outcome"]["status"] for x in r], ["ok", "blocked"])
-        self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20}))
+        self.assertEqual(r[0]["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20, "currency": "USD"}))
         self.assertEqual(r[0]["outcome"]["result_sha256"], self.rec._ledger.hash("refunded A-1"))
 
 
@@ -204,25 +204,25 @@ class CrewHooks(unittest.TestCase):
         return [r["outcome"]["status"] for r in read_ledger(self.rec.ledger_path)]
 
     def test_records_calls_and_blocks_what_the_rules_stop(self):
-        self.assertEqual(self.call("refund", {"order": "A-1", "amount": 20}, "refunded", "refunded"), (None, None))
-        allowed, replaced = self.call("refund", {"order": "A-2", "amount": 900})
+        self.assertEqual(self.call("refund", {"order": "A-1", "amount": 20, "currency": "USD"}, "refunded", "refunded"), (None, None))
+        allowed, replaced = self.call("refund", {"order": "A-2", "amount": 900, "currency": "USD"})
         self.assertIs(allowed, False)
         self.assertIn("Verfy stopped this tool call", replaced)
         self.assertEqual(self.call("lookup", {"q": "x"}, "boom", RuntimeError("down")), (None, None))
         self.assertEqual(self.statuses(), ["ok", "blocked", "error"])
         r = read_ledger(self.rec.ledger_path)[0]
         self.assertEqual((r["action"]["tool"], r["action"]["kind"], r["action"]["server"]), ("refund", "payment", "crewai"))
-        self.assertEqual(r["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20}))
+        self.assertEqual(r["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20, "currency": "USD"}))
 
     def test_a_check_that_fails_blocks_the_call(self):
         with mock.patch.object(self.rec, "_guard", side_effect=RuntimeError("state unreadable")):
-            allowed, replaced = self.call("refund", {"order": "A-3", "amount": 1})
+            allowed, replaced = self.call("refund", {"order": "A-3", "amount": 1, "currency": "USD"})
         self.assertIs(allowed, False)  # CrewAI would run the tool if the hook raised
         self.assertIn("did not run", replaced)
         self.assertEqual(self.statuses(), ["blocked"])  # from 0.47.0 the refusal is recorded (VFY-ADAPT-001)
 
     def test_a_call_another_hook_stopped_is_not_recorded(self):
-        data = {"order": "A-4", "amount": 5}
+        data = {"order": "A-4", "amount": 5, "currency": "USD"}
         self.assertIsNone(self.hooks.before(CrewContext("refund", data)))
         self.assertIsNone(self.hooks.after(CrewContext("refund", data, "Tool execution blocked by hook. Tool: refund")))
         self.assertEqual(self.statuses(), [])
@@ -239,7 +239,7 @@ class CrewHooks(unittest.TestCase):
         ran = []
 
         @tool("refund")
-        def refund(order: str, amount: int) -> str:
+        def refund(order: str, amount: int, currency: str) -> str:
             """Refund an order."""
             ran.append(order)
             return f"refunded {order}"
@@ -253,7 +253,7 @@ class CrewHooks(unittest.TestCase):
                 self.turn += 1
                 self.seen = [*self.seen, str(messages)]
                 if self.turn == 1:
-                    return 'Thought: refund it.\nAction: refund\nAction Input: {"order": "A-1", "amount": %d}' % self.amount
+                    return 'Thought: refund it.\nAction: refund\nAction Input: {"order": "A-1", "amount": %d, "currency": "USD"}' % self.amount
                 return "Thought: I know the final answer.\nFinal Answer: done"
 
             def supports_function_calling(self) -> bool:
@@ -278,7 +278,7 @@ class CrewHooks(unittest.TestCase):
         self.assertIn("Verfy stopped this tool call", seen)  # and the agent read why
         self.assertEqual(self.statuses(), ["ok", "blocked"])
         r = read_ledger(self.rec.ledger_path)[0]
-        self.assertEqual(r["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20}))
+        self.assertEqual(r["action"]["args_sha256"], self.rec._ledger.hash({"order": "A-1", "amount": 20, "currency": "USD"}))
         self.assertEqual(r["outcome"]["result_sha256"], self.rec._ledger.hash("refunded A-1"))
         self.assertEqual((len(hooks.get_before_tool_call_hooks()), len(hooks.get_after_tool_call_hooks())), (0, 0))
 

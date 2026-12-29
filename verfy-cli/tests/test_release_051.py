@@ -129,7 +129,7 @@ class CloudBudget(unittest.TestCase):
         self.env.start()
         self.owner, self.agent = Key.generate(), Key.generate()
         self.agent.save(self.home / "agent.json")
-        self.m = identity.mandate(self.owner, to_public=self.agent.public, to_agent="buyer", task="Rent one server for the demo", budget=500)
+        self.m = identity.mandate(self.owner, to_public=self.agent.public, to_agent="buyer", task="Rent one server for the demo", budget=500, currency="USD")
         from verfy import team
         self.status = mock.patch.object(team, "mandate_status", return_value=[])  # 0.53.0: nothing withdrawn in Verfy Cloud
         self.status.start()
@@ -149,16 +149,16 @@ class CloudBudget(unittest.TestCase):
         rec = self.rec()
         calls = []
         with mock.patch.object(team, "spend_mandate", side_effect=lambda home, m, amount, **kw: calls.append((m["id"], amount)) or {"allowed": True, "spent": amount, "budget": 500}):
-            self.assertEqual(rec.guard("pay", kind="payment", args={"amount": 120})["verdict"], "allow")
+            self.assertEqual(rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 120})["verdict"], "allow")
         self.assertEqual(calls, [(self.m["id"], 120.0)])
         with mock.patch.object(team, "spend_mandate", return_value={"allowed": False, "reason": "over the mandate's budget", "spent": 450, "budget": 500}):
             with self.assertRaises(ActionDenied) as e:
-                rec.guard("pay", kind="payment", args={"amount": 100})
+                rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 100})
         self.assertEqual(e.exception.findings[0]["rule"], "VFY-DLG-003")
         # Verfy Cloud cannot be asked: the payment does not run
         with mock.patch.object(team, "spend_mandate", side_effect=team.TeamError("this device is not enrolled")):
             with self.assertRaises(ActionDenied):
-                rec.guard("pay", kind="payment", args={"amount": 1})
+                rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 1})
         # not a payment: Verfy Cloud is not asked
         with mock.patch.object(team, "spend_mandate", side_effect=AssertionError("asked")):
             self.assertEqual(rec.guard("read_quote", kind="other", args={})["verdict"], "allow")
@@ -167,7 +167,7 @@ class CloudBudget(unittest.TestCase):
         from verfy import team
         from verfy.recorder import RecordError
         with mock.patch.object(team, "spend_mandate", side_effect=AssertionError("asked")):
-            self.assertEqual(self.rec("local").guard("pay", kind="payment", args={"amount": 10})["verdict"], "allow")
+            self.assertEqual(self.rec("local").guard("pay", kind="payment", args={"currency": "USD", "amount": 10})["verdict"], "allow")
         with self.assertRaises(RecordError):
             self.rec("everywhere")
 

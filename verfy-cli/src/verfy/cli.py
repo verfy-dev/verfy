@@ -2790,9 +2790,11 @@ def _install_hook(project: bool, write: bool, agent: str = "claude-code") -> tup
     if not isinstance(current, dict):
         raise ValueError(f"{path} does not hold a JSON object")
     updated, changed = add(current)
-    # 0.78.0: a hook that cannot run refuses the call ("onFailure": "block"; `|| exit 2` on Linux and macOS). `verfy` from
-    # PATH, as this command always wrote it; `verfy setup --write` writes the full path
-    updated = agentlib.pinned(updated, "verfy")
+    # 0.78.0: a hook that cannot run refuses the call ("onFailure": "block"; `|| exit 2` on Linux and macOS). 0.84.0: the
+    # same command `verfy setup --write` writes, by full path and with the SHA-256 of the files it starts from: an outside
+    # test of 0.83.0 damaged entry.py, and the plain `verfy hook codex` this wrote let `rm -rf ~` through. A project's
+    # file is shared with people whose Verfy is elsewhere, so it stays `verfy` from PATH
+    updated = agentlib.pinned(updated, "verfy" if project else agentlib.launcher(shutil.which("verfy")))
     changed = changed or updated != current
     text = json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
     if changed and write:
@@ -2808,7 +2810,8 @@ def _install_opencode(project: bool, write: bool) -> int:
     sees the agent's own file reads and writes (`verfy launch` saw only the commands)."""
     paths = hooks.opencode_plugin_paths(project)
     for p in paths:
-        if p.exists() and p.read_text("utf-8") == hooks.OPENCODE_PLUGIN:
+        text = hooks.plugin_text("opencode", None if project else agentlib.launcher(shutil.which("verfy")))
+        if p.exists() and p.read_text("utf-8") == text:
             print(f"Verfy's plugin is already in {p}.")
             continue
         if not write:
@@ -2817,7 +2820,7 @@ def _install_opencode(project: bool, write: bool) -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.exists():
             shutil.copyfile(p, p.with_suffix(".js.verfy-backup"))
-        p.write_text(hooks.OPENCODE_PLUGIN, "utf-8")
+        p.write_text(text, "utf-8")
         print(f"Wrote Verfy's plugin to {p}. opencode loads it when it starts; each tool call then goes to `verfy hook opencode`.")
     return 0
 
@@ -2825,7 +2828,8 @@ def _install_opencode(project: bool, write: bool) -> int:
 def _install_cline(project: bool, write: bool) -> int:
     """0.83.0: Cline has no hook commands; Verfy goes in as a plugin on beforeTool (Cline's CLI, Kanban and SDK)."""
     for p in hooks.cline_plugin_paths(project):
-        if p.exists() and p.read_text("utf-8") == hooks.CLINE_PLUGIN:
+        text = hooks.plugin_text("cline", None if project else agentlib.launcher(shutil.which("verfy")))
+        if p.exists() and p.read_text("utf-8") == text:
             print(f"Verfy's plugin is already in {p}.")
             continue
         if not write:
@@ -2834,7 +2838,7 @@ def _install_cline(project: bool, write: bool) -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.exists():
             shutil.copyfile(p, p.with_suffix(".ts.verfy-backup"))
-        p.write_text(hooks.CLINE_PLUGIN, "utf-8")
+        p.write_text(text, "utf-8")
         print(f"Wrote Verfy's plugin to {p}. Cline loads it when it starts; each tool call then goes to `verfy hook cline`.")
         print("Cline gives a plugin 3 seconds and runs the tool when a plugin takes longer, so keep Verfy fast: `verfy hookd enable`.")
     return 0
@@ -2870,6 +2874,9 @@ def cmd_hook(args) -> int:
             print(f"[verfy] would update {path} (add --write to save; a backup is kept)", file=sys.stderr)
         else:
             print(f"Added `{hooks.COMMANDS[agent]}` to {path}.")
+            if args.project:
+                print("This file is shared with the project, so it starts the `verfy` on each person's PATH. For the command that also "
+                      "checks Verfy's own files before every call, run: verfy setup --write")
             if agent in INSTALL_NOTES:
                 print(f"{INSTALL_NOTES[agent]}\n{CHECK_NOTE}")
         return 0

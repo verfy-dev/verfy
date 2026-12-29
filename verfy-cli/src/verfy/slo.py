@@ -1,7 +1,8 @@
 """``verfy slo``: how reliably the agents here work, from their receipts, against the targets you set.
 
-Since 0.36.0 a call that runs gets a result receipt (``outcome.of``) with whether it failed and how long it took. This
-adds them up by agent or by tool: calls, the share that succeeded, the time a call took (median and 95th percentile),
+Since 0.36.0 a call that runs gets a result receipt (``outcome.of``) with whether it failed and how long it took; a
+receipt that ``Recorder`` writes when the action ended says so itself (its own status, ``ok`` or ``error``). A result
+receipt that comes later wins over it (0.84.0). This adds them up by agent or by tool: calls, the share that succeeded, the time a call took (median and 95th percentile),
 and the share Verfy blocked or asked about. With targets (``--success 0.95 --p95-ms 5000 --max-blocked 0.05``) each
 group with enough calls passes or misses, and the exit code says whether any missed, for a cron job or a CI step.
 """
@@ -28,12 +29,18 @@ def _time(v: object) -> datetime | None:
     return t if t.tzinfo else None
 
 
+def _ms(outcome: dict) -> int | None:
+    v = outcome.get("duration_ms")
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
 def report(receipts: Iterable[dict], by: str = "agent", days: int = 7, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
     keep = [r for r in receipts if isinstance(r, dict) and (t := _time(r.get("issued_at"))) and t >= since]
     calls: dict[str, dict] = {}
     key_of: dict[str, str] = {}
+    ended: dict[str, tuple[str, int | None]] = {}  # receipt id -> how the call ended, and how long it took
     groups: dict[str, dict] = defaultdict(lambda: {"calls": 0, "blocked": 0, "asked": 0, "ok": 0, "error": 0, "ms": []})
     for r in keep:
         if (r.get("outcome") or {}).get("of"):
@@ -47,15 +54,18 @@ def report(receipts: Iterable[dict], by: str = "agent", days: int = 7, now: date
         verdict = (r.get("decision") or {}).get("verdict")
         g["blocked"] += verdict == "deny"
         g["asked"] += verdict == "ask"
-    for r in keep:
         o = r.get("outcome") or {}
-        of = o.get("of")
-        if not of or of not in key_of:
-            continue
-        g = groups[key_of[of]]
-        g["ok" if o.get("status") == "ok" else "error"] += 1
-        if isinstance(o.get("duration_ms"), int):
-            g["ms"].append(o["duration_ms"])
+        if o.get("status") in ("ok", "error"):  # written when the action had ended (Recorder), so it is a result too
+            ended[str(r.get("id"))] = (o["status"], _ms(o))
+    for r in sorted((r for r in keep if (r.get("outcome") or {}).get("of")), key=lambda r: _time(r.get("issued_at")) or now):
+        o = r["outcome"]
+        if o["of"] in key_of and o.get("status") in ("ok", "error"):  # "pending": not finished yet
+            ended[o["of"]] = (o["status"], _ms(o) if _ms(o) is not None else ended.get(o["of"], ("", None))[1])
+    for rid, (status, ms) in ended.items():
+        g = groups[key_of[rid]]
+        g[status] += 1
+        if ms is not None:
+            g["ms"].append(ms)
     out = {}
     for key, g in sorted(groups.items()):
         finished = g["ok"] + g["error"]

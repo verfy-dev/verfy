@@ -819,7 +819,8 @@ def cmd_outcome(args) -> int:
     from . import outcome
     try:
         if args.check == "http":
-            res = outcome.check_http(args.target, status=args.status, contains=args.contains, json_path=args.json_path, equals=args.equals)
+            res = outcome.check_http(args.target, status=args.status, contains=args.contains, json_path=args.json_path, equals=args.equals,
+                                     auth_env=args.auth_env, auth_header=args.auth_header)
         elif args.check == "git":
             if not args.commit:
                 raise ValueError("git needs --commit")
@@ -1428,7 +1429,11 @@ def cmd_claim(args) -> int:
     verdict = json.loads(Path(args.verdict).read_text("utf-8")) if args.verdict else None
     lock = load_lock(args.lock) if args.lock else None
     try:
-        out = claim.build(doc, read_ledger(cli._ledger_path(args)), cli.get_key(None), verdict=verdict, lock=lock)
+        losses, papers = [json.loads(Path(p).read_text("utf-8")) for p in args.loss], {}
+        for name in ("coverage", "guarantee"):
+            if getattr(args, name):
+                papers[name] = json.loads(Path(getattr(args, name)).read_text("utf-8"))
+        out = claim.build(doc, read_ledger(cli._ledger_path(args)), cli.get_key(None), verdict=verdict, lock=lock, losses=losses, **papers)
     except ValueError as e:
         print(f"verfy claim: {e}", file=sys.stderr)
         return 1
@@ -1438,6 +1443,10 @@ def cmd_claim(args) -> int:
     print(f"Attribution ({li['rule']}): {li['party']}. {li['why']}")
     if li.get("open"):
         print(f"  Open: {li['open']}")
+    if out.get("outcomes"):
+        print(f"  {len(out['outcomes'])} later receipt(s) about this action are in the file: results and outcome checks.")
+    if out.get("losses"):
+        print(f"  Loss record(s): {len(out['losses'])}." + (f" By the guarantee's rules: {out['decision']['verdict']} ({out['decision']['rule']})." if out.get("decision") else ""))
     print(f"Wrote {path}. Anyone can check it: verfy claim verify {path}")
     print("Nothing was sent: Verfy has no insurance or arbitration partner yet.")
     return 0
@@ -1812,6 +1821,8 @@ def register(sub, pol) -> None:
     p.add_argument("--contains", help="http: text the body must contain")
     p.add_argument("--json-path", help="http: a field in a JSON body, as a.b.0.c")
     p.add_argument("--equals", help="http: the value that field must have")
+    p.add_argument("--auth-env", metavar="NAME", help="http: send the key in this environment variable, over https and to this host only (0.84.0)")
+    p.add_argument("--auth-header", metavar="HEADER", default="Authorization", help="http: the header the key goes in (default Authorization: Bearer)")
     p.add_argument("--repo", default=".", help="git: the clone to ask from (default this folder)")
     p.add_argument("--remote", default="origin")
     p.add_argument("--branch", default="main")
@@ -1866,6 +1877,9 @@ def register(sub, pol) -> None:
     p.add_argument("file", nargs="?", help="build: the dispute record; verify: the claim")
     p.add_argument("--verdict", help="build: the arbitrator's verdict file (verfy.verdict/1)")
     p.add_argument("--lock", help="build: verfy.lock, to see whether the tool changed under the agent")
+    p.add_argument("--loss", action="append", default=[], metavar="FILE", help="build: a loss record about this payment (verfy.loss/1; repeat) (0.84.0)")
+    p.add_argument("--coverage", metavar="FILE", help="build: the certificate the payment's receipt names (verfy.coverage/1)")
+    p.add_argument("--guarantee", metavar="FILE", help="build: the guarantee the certificate was given under (verfy.guarantee/1)")
     p.add_argument("--out")
     p.add_argument("--ledger")
     p.set_defaults(fn=cmd_claim)

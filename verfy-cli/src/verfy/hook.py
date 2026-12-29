@@ -1278,6 +1278,23 @@ def _claude_like(command: str) -> Callable[[dict], tuple[dict, bool]]:
     return add
 
 
+PLUGIN_START = 'const VERFY = process.env.VERFY_BIN || "verfy";'
+PLUGIN_CALL = {"opencode": 'spawnSync(VERFY, ["hook", "opencode"], {', "cline": 'spawnSync(VERFY, ["hook", "cline"], {'}
+
+
+def plugin_text(agent: str, launch: str | None) -> str:
+    """The opencode or Cline plugin. 0.84.0: with ``launch`` (agents.launcher) it starts Verfy by its full path, as the
+    hooks do, and the start refuses the call when Verfy's own files are not as they were; without it (a project's file,
+    shared with others) it starts the ``verfy`` on PATH."""
+    text = {"opencode": OPENCODE_PLUGIN, "cline": CLINE_PLUGIN}[agent]
+    if not launch or launch == "verfy":
+        return text
+    text = text.replace(PLUGIN_START, f"// how `verfy hook install --{agent}` found Verfy on this computer, with the SHA-256 of the files it starts from\n"
+                                      f"const VERFY = {json.dumps(launch)};")
+    text = text.replace(PLUGIN_CALL[agent], f'spawnSync(VERFY + " hook {agent}", {{')
+    return text.replace('shell: process.platform === "win32"', "shell: true")
+
+
 OPENCODE_PLUGIN = """// Verfy for opencode (and Kilo, which reads opencode's plugins): every tool the agent runs, its own file reads
 // and writes included, goes to `verfy hook opencode` before it runs. Written by `verfy hook install --opencode`.
 // Fails closed: when Verfy cannot be started, does not answer in time or answers anything but an allow, the tool is

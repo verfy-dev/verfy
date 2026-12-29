@@ -5,7 +5,10 @@ A result receipt (0.36.0) holds what the tool answered. An agent can still say "
 receipt, linked with ``--of`` to the receipt of the call it checks:
 
 * ``http URL``: the status (``--status``, 200 by default), and optionally that the body contains a text or that a
-  JSON field has a value (``--json-path a.b --equals v``): a health check after a deploy.
+  JSON field has a value (``--json-path a.b --equals v``): a health check after a deploy. ``--auth-env STRIPE_KEY``
+  (0.84.0) sends the key in that environment variable, for a system that answers only its own customers: whether a
+  payment went through, for one. The key goes over https only and to that host only (safehttp.py), and is in neither
+  the receipt nor the output.
 * ``git``: that a remote branch (``--remote``, ``--branch``) is at a commit, or has it in its history (``--commit``).
 * ``github-pr OWNER/REPO#N``: that a pull request exists and, with ``--merged``, that it was merged (GitHub's public
   API; ``GITHUB_TOKEN`` is used when set, for private repositories and rate limits).
@@ -48,11 +51,24 @@ def _json_path(data: Any, path: str) -> Any:
 
 
 def check_http(url: str, status: int = 200, contains: str | None = None, json_path: str | None = None, equals: str | None = None,
-               opener: Callable[..., Any] | None = None) -> dict:
+               opener: Callable[..., Any] | None = None, auth_env: str | None = None, auth_header: str = "Authorization") -> dict:
     if not re.match(r"^https?://", url):
         raise ValueError("the URL must start with http:// or https://")
+    secret = ""
+    if auth_env is not None:
+        from . import safehttp
+        safehttp.check_url(url)
+        secret = safehttp.secret_from_env(auth_env)
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", auth_header) or auth_header.lower() in ("host", "content-length", "cookie", "user-agent"):
+            raise ValueError("--auth-header is the header the key goes in, such as X-Shopify-Access-Token")
+        if secret in url:
+            raise ValueError("the key is in the URL too; take it out: a URL is shown and kept")
     try:
-        got, body = _get(url, opener=opener)
+        if secret:
+            value = f"Bearer {secret}" if auth_header.lower() == "authorization" else secret
+            got, _headers, body = safehttp.request("GET", url, headers={auth_header: value}, secret=secret, timeout=TIMEOUT, opener=opener)
+        else:
+            got, body = _get(url, opener=opener)
     except OSError as e:
         return {"ok": False, "check": "http", "url": url, "problems": [f"no answer: {e}"]}
     problems = []
@@ -69,6 +85,8 @@ def check_http(url: str, status: int = 200, contains: str | None = None, json_pa
             problems.append("the body is not JSON")
         if equals is not None and str(value) != equals:
             problems.append(f"{json_path} is {value!r}, expected {equals!r}")
+    if secret:  # a server that repeats the key back does not get it into the output
+        problems = [p.replace(secret, "[key]") for p in problems]
     return {"ok": not problems, "check": "http", "url": url, "status": got, "body_sha256": "sha256:" + hashlib.sha256(body).hexdigest(), "problems": problems}
 
 

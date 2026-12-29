@@ -43,10 +43,11 @@ class Ledger(unittest.TestCase):
     def test_outside(self):
         t = self.m["mandate"]
         self.assertIsNone(identity.outside_mandate(t, {"amount": 5, "currency": "USD", "merchant": "hetzner"}))
-        self.assertIsNone(identity.outside_mandate(t, {"amount": 5, "payee": "Acme Cloud"}))  # no currency: the mandate's
+        self.assertIsNone(identity.outside_mandate(t, {"amount": 5, "currency": "usd", "payee": "Acme Cloud"}))
+        self.assertIn("no currency", identity.outside_mandate(t, {"amount": 5, "payee": "Acme Cloud"}))  # 0.84.0
         self.assertIn("EUR", identity.outside_mandate(t, {"amount": 5, "currency": "eur", "merchant": "Hetzner"}))
         self.assertIn("Evil Shop", identity.outside_mandate(t, {"amount": 5, "currency": "USD", "to": "Evil Shop"}))
-        self.assertIn("no merchant", identity.outside_mandate(t, {"amount": 5}))
+        self.assertIn("no merchant", identity.outside_mandate(t, {"amount": 5, "currency": "USD"}))
 
     def test_recorder_refuses_on_the_machine(self):
         from verfy.recorder import ActionDenied
@@ -104,7 +105,7 @@ class TrustRedTeam(unittest.TestCase):
 
     def test_negative_amount_cannot_lower_a_total(self):
         from verfy import limits
-        rules = [{"id": "cap", "kind": "payment", "amount": "amount", "total": 100, "then": "deny"}]
+        rules = [{"id": "cap", "kind": "payment", "amount": "amount", "total": 100, "currency": "USD", "then": "deny"}]
         res = limits.evaluate(rules, action="pay", system="", kind="payment", args={"amount": -500}, spent={}, agent="a")
         self.assertEqual(res["verdict"], "deny")
         self.assertEqual(res["amounts"], {})

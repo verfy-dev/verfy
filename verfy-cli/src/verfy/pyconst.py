@@ -54,6 +54,7 @@ class Strings:
         self.found: list[str] = []
         self.walks: list[str] = []      # folders the code walks or lists
         self.unpacks: list[str] = []    # folders it unpacks or copies into
+        self.chdirs: list[str] = []     # folders it moves to
         self.commands: list[str] = []   # 0.78.0: commands it hands to the shell, worked out
         self.literals: set[str] = set()
         self.alias: dict[str, str] = {}  # a name the code gave a module or one of its parts -> the dotted name
@@ -348,7 +349,16 @@ class Strings:
                 where = first()
             if where is not None:
                 self.walks.append(where)
-        if name in ("extractall", "unpack_archive", "copytree", "move", "copy_tree"):
+        if name == "chdir" and n.args:  # 0.84.0: what a relative folder is measured from after it
+            where = first(None)
+            if where:
+                self.chdirs.append(where)
+        if f in ("zipfile.main", "tarfile.main") and n.args:
+            v = _quiet(self.val, n.args[0])
+            if isinstance(v, (list, tuple)) and any(x in ("-e", "--extract") for x in v):
+                ops = [str(x) for x in v if not str(x).startswith("-")]
+                self.unpacks.append(ops[1] if len(ops) > 1 else ".")
+        if name in ("extractall", "extract", "unpack_archive", "copytree", "move", "copy_tree"):
             target = None
             for kw in n.keywords:
                 if kw.arg in ("path", "dst", "extract_dir", "dest"):
@@ -357,13 +367,13 @@ class Strings:
                     except Exception:  # noqa: BLE001
                         target = None
             if target is None:
-                pos = {"extractall": 0, "unpack_archive": 1, "copytree": 1, "move": 1, "copy_tree": 1}[name]
+                pos = {"extractall": 0, "extract": 1, "unpack_archive": 1, "copytree": 1, "move": 1, "copy_tree": 1}[name]
                 if len(n.args) > pos:
                     try:
                         target = str(self.val(n.args[pos]))
                     except Exception:  # noqa: BLE001
                         target = None
-                elif name in ("extractall", "unpack_archive"):
+                elif name in ("extractall", "unpack_archive") or (name == "extract" and self.chdirs):
                     target = "."
             if target is not None:
                 self.unpacks.append(target)

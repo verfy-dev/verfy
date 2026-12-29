@@ -75,7 +75,7 @@ class Deals(unittest.TestCase):
         self.assertEqual(len(read_ledger(self.buyer.ledger_path)), 0)
 
     def test_rules_guard_both_sides(self):
-        careful = Recorder(agent="buyer", home=tmpdir(self), upload="off", rules=[{"kind": "payment", "amount": "price", "over": 1000, "then": "deny"}])
+        careful = Recorder(agent="buyer", home=tmpdir(self), upload="off", rules=[{"kind": "payment", "amount": "price", "over": 1000, "currency": "USD", "then": "deny"}])
         with self.assertRaises(ActionDenied):
             careful.accept(self.seller.offer("sell", kind="payment", counterparty="b", terms=TERMS))
 
@@ -167,9 +167,9 @@ class Payments(unittest.TestCase):
                 r.record_payment(1, kw.pop("currency"), **kw)
 
     def test_guard_then_record(self):
-        r = Recorder(agent="pay-bot", home=tmpdir(self), upload="off", rules=[{"kind": "payment", "amount": "amount", "over": 100, "then": "ask"}],
+        r = Recorder(agent="pay-bot", home=tmpdir(self), upload="off", rules=[{"kind": "payment", "amount": "amount", "over": 100, "currency": "USD", "then": "ask"}],
                      on_ask=lambda req: "bob")
-        d = r.guard("payment", kind="payment", args={"amount": 250})
+        d = r.guard("payment", kind="payment", args={"currency": "USD", "amount": 250})
         rec = r.record_payment(250, "USD", payee="p", decision=d)
         self.assertEqual(rec["decision"]["approved_by"], "bob")
         self.assertEqual(rec["decision"]["verdict"], "ask")
