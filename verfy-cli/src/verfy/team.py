@@ -115,6 +115,8 @@ def http_transport(method: str, url: str, body: dict | None, headers: dict) -> t
 
 
 def _problem(status: int, body: Any) -> TeamError:
+    if status == 402 and isinstance(body, dict):  # 0.84.0: this service is not in the organization's plan
+        return TeamError(" ".join(str(body[k]) for k in ("title", "detail") if body.get(k)) or "not in your organization's plan", status, body.get("code"))
     if isinstance(body, dict):
         msg = body.get("detail") or body.get("title") or json.dumps(body)[:200]
         return TeamError(f"team service answered {status}: {msg}", status, body.get("code"))

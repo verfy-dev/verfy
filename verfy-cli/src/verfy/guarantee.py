@@ -365,6 +365,55 @@ def certificate_problems(cert: Any, terms: dict | None = None, coverage_public: 
     return out
 
 
+def _post_json(url: str, body: dict, timeout: float) -> tuple[int, Any]:
+    import json
+    import urllib.request
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a: Any, **k: Any) -> None:
+            return None
+
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers={"Content-Type": "application/json", "User-Agent": "verfy"})
+    with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as res:  # noqa: S310 - https checked below
+        return res.status, json.loads(res.read(65536))
+
+
+def check_coverage(certificate: Any, terms: dict | None, *, amount: int, currency: str, agent_kid: str | None = None, coverage_public: bytes | None = None,
+                   url: str = "https://verfy.dev", timeout: float = 0.3, post: Any = None) -> dict:
+    """For a shop or another agent, before it accepts an agent's payment: the certificate offline, and then whether it is
+    still live in Verfy Cloud. ``{"covered": True, "why": None}`` or ``{"covered": False, "why": "..."}``. Anything else
+    than a clear yes within ``timeout`` seconds, all of it together, is "not covered". Never raises."""
+    def no(why: str) -> dict:
+        return {"covered": False, "why": why}
+
+    try:
+        bad = certificate_problems(certificate, terms, coverage_public, amount=amount, currency=currency, agent_kid=agent_kid)
+    except Exception:  # noqa: BLE001 - what cannot be read does not cover
+        return no("the certificate cannot be read")
+    if bad:
+        return no(bad[0])
+    if not re.match(r"https://|http://(?:localhost|127\.0\.0\.1)(?::|/|$)", url):
+        return no("the address is not https")
+    import threading
+    said: list[dict] = []
+
+    def ask() -> None:
+        try:
+            status, got = (post or _post_json)(url.rstrip("/") + "/api/v1/coverage/check", {"certificate": certificate}, timeout)
+            if status != 200 or not isinstance(got, dict) or got.get("id") != certificate["id"]:
+                said.append(no("no readable answer"))
+            else:
+                said.append({"covered": True, "why": None} if got.get("covered") is True else no(got["why"] if isinstance(got.get("why"), str) else "not covered"))
+        except Exception:  # noqa: BLE001 - no answer is a no
+            said.append(no("no answer"))
+
+    # a thread, because a socket's own timeout does not count looking up the name
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(timeout)
+    return said[0] if said else no("no answer in time")
+
+
 # ---------------------------------------------------------------- pay or refuse
 
 def _args(intent: Any) -> dict:
@@ -461,7 +510,20 @@ class Coverage:
         bad = certificate_problems(cert, terms, amount=amount.minor, currency=amount.currency, agent_kid=agent_kid)
         if bad and not (isinstance(cert, dict) and cert.get("covered") is False):
             raise NotCovered(f"{bad[0]}. Nothing was sent.")
+        if not bad:
+            try:
+                from .measure import keep_certificate
+                keep_certificate(self.home, cert, terms)
+            except OSError as e:
+                self._quietly_released(cert["id"])
+                raise NotCovered(f"the certificate could not be kept on this computer ({e}), and a claim needs it. Nothing was sent.") from None
         return cert
+
+    def _quietly_released(self, cert_id: str) -> None:
+        try:
+            self.released(cert_id)
+        except Exception:  # noqa: BLE001 - it lapses by itself after 15 minutes
+            pass
 
     def used(self, cert_id: str) -> None:
         self._call(f"/api/v1/coverage/{cert_id}/used", {})

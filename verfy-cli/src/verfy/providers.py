@@ -195,7 +195,8 @@ class Stripe(_Client):
 
     def facts(self, start: datetime, orders: dict[str, dict]) -> Iterator[dict]:
         """One bundle per order with a refund since ``start``: every refund of its charges, reduced to REFUND_KEYS.
-        ``orders``: what was bought, from your shop (Stripe does not know); each names its ``charge``."""
+        ``orders``: what was bought, from your shop (Stripe does not know); each names its ``charge``, and in ``requests``
+        what the customer asked for."""
         by_charge = {str(c): oid for oid, o in orders.items() for c in ([o["charge"]] if isinstance(o.get("charge"), str) else o.get("charge") or [])}
         touched: dict[str, None] = {}
         for r, _raw in self._refunds({"created[gte]": int(start.timestamp())}):
@@ -214,7 +215,8 @@ class Stripe(_Client):
             done.add(first)
             charges = [c for c, oid in by_charge.items() if oid == first] or [charge]
             yield {"order": keep_order({**orders[first], "id": first}),
-                   "refunds": [self._fact(r, raw, first) for c in charges for r, raw in self._refunds({"charge": c})], "requests": []}
+                   "refunds": [self._fact(r, raw, first) for c in charges for r, raw in self._refunds({"charge": c})],
+                   "requests": [keep({**q, "order": first}, REQUEST_KEYS) for q in orders[first].get("requests") or []]}
 
     def _fact(self, r: dict, raw: bytes, order: str | None) -> dict:
         got = self._refund(r, raw)
@@ -417,6 +419,10 @@ class Shopify(_Client):
         for page, _top in self._pages(_Q_ORDERS, {"q": q}, ("orders",)):
             for o in page.get("nodes") or []:
                 yield self._bundle(o["id"])
+
+    def order_facts(self, order: str) -> dict:
+        """One order as ``measure.due`` wants it: ``order``, ``refunds`` and ``requests``."""
+        return self._bundle(self._order({"order": order}))
 
     def _bundle(self, oid: str) -> dict:
         try:
