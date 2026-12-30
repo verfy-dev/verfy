@@ -1045,6 +1045,8 @@ verfy usage --by project --price '*=3,15,3.75,0.3'            # tokens from Clau
 verfy outcome http https://app.example/health --json-path version --equals 1.4.0 --of rcpt_...   # did the deploy happen?
 verfy outcome git --branch main --commit 1ca59bc   # is the commit on the remote branch
 verfy outcome github-pr owner/repo#12 --merged     # was the pull request merged
+verfy outcome payme --receipt ID --amount 450000 --of rcpt_...   # did the customer's money go back? asked of Payme, read only
+verfy outcome click --payment-id ID --service-id ID   # the same at Click; its status code is shown for a person to decide
 verfy preview rm "rm -rf build dist"               # what a delete would remove, with the hash to approve it by
 verfy preview sql "DELETE FROM orders WHERE status = 'old'" --db app.db   # how many rows (SQLite, read-only)
 verfy facts airtable              # the trust registry's facts about a server, checked with Verfy's published key

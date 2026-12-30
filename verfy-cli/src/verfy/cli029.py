@@ -825,6 +825,14 @@ def cmd_outcome(args) -> int:
             if not args.commit:
                 raise ValueError("git needs --commit")
             res = outcome.check_git(args.repo, args.branch, args.commit, args.remote)
+        elif args.check == "payme":
+            if not args.receipt or not args.amount:
+                raise ValueError("payme needs --receipt ID and --amount SO'M")
+            res = outcome.check_payme(args.receipt, args.amount, args.auth_env or "PAYME_AUTH", args.test)
+        elif args.check == "click":
+            if not args.payment_id or not args.service_id:
+                raise ValueError("click needs --payment-id and --service-id")
+            res = outcome.check_click(args.payment_id, args.service_id, args.auth_env or "CLICK_AUTH", args.returned_status)
         else:
             res = outcome.check_github_pr(args.target, merged=args.merged)
         receipt = None if args.no_record else outcome.record(_cli().verfy_home(), res, args.of)
@@ -834,7 +842,7 @@ def cmd_outcome(args) -> int:
     if args.json:
         print(json.dumps({**res, "receipt": receipt["id"] if receipt else None}, indent=2))
     else:
-        print(("CONFIRMED" if res["ok"] else "NOT CONFIRMED") + f"  {res['check']}: " + str(res.get("url") or res.get("ref") or res.get("branch") or ""))
+        print(("CONFIRMED" if res["ok"] else "UNCLEAR" if res.get("verdict") == "unclear" else "NOT CONFIRMED") + f"  {res['check']}: " + str(res.get("url") or res.get("ref") or res.get("branch") or "") + (f"  ({res['saw']})" if res.get("saw") else ""))
         for p in res["problems"]:
             print("  " + p)
         if res.get("note"):
@@ -1814,20 +1822,26 @@ def register(sub, pol) -> None:
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_bench)
 
-    p = sub.add_parser("outcome", help="check with the system itself that what an agent says happened did (HTTP, git, GitHub PR), recorded as a receipt")
-    p.add_argument("check", choices=["http", "git", "github-pr"])
+    p = sub.add_parser("outcome", help="check with the system itself that what an agent says happened did (HTTP, git, GitHub PR; a refund at Payme or Click), recorded as a receipt")
+    p.add_argument("check", choices=["http", "git", "github-pr", "payme", "click"])
     p.add_argument("target", nargs="?", default="", help="http: the URL; github-pr: OWNER/REPO#N")
     p.add_argument("--status", type=int, default=200, help="http: the status it must answer (default 200)")
     p.add_argument("--contains", help="http: text the body must contain")
     p.add_argument("--json-path", help="http: a field in a JSON body, as a.b.0.c")
     p.add_argument("--equals", help="http: the value that field must have")
-    p.add_argument("--auth-env", metavar="NAME", help="http: send the key in this environment variable, over https and to this host only (0.84.0)")
+    p.add_argument("--auth-env", metavar="NAME", help="http: send the key in this environment variable, over https and to this host only (0.84.0); payme: PAYME_AUTH holds CASH-REGISTER-ID:KEY; click: CLICK_AUTH holds MERCHANT-USER-ID:SECRET-KEY")
     p.add_argument("--auth-header", metavar="HEADER", default="Authorization", help="http: the header the key goes in (default Authorization: Bearer)")
     p.add_argument("--repo", default=".", help="git: the clone to ask from (default this folder)")
     p.add_argument("--remote", default="origin")
     p.add_argument("--branch", default="main")
     p.add_argument("--commit", help="git: the commit that must be on the branch")
     p.add_argument("--merged", action="store_true", help="github-pr: it must be merged")
+    p.add_argument("--receipt", metavar="ID", help="payme: the receipt whose money was to go back (0.84.0)")
+    p.add_argument("--amount", metavar="SOM", help="payme: how much, in so'm")
+    p.add_argument("--test", action="store_true", help="payme: ask the test cash register (checkout.test.paycom.uz)")
+    p.add_argument("--payment-id", metavar="ID", help="click: the payment (0.84.0)")
+    p.add_argument("--service-id", metavar="ID", help="click: your service")
+    p.add_argument("--returned-status", type=int, metavar="CODE", help="click: the payment_status that means the money went back, from your Click documents; without it a person decides")
     p.add_argument("--of", help="the receipt id of the call this checks (rcpt_...)")
     p.add_argument("--no-record", action="store_true", help="do not write a receipt")
     p.add_argument("--json", action="store_true")

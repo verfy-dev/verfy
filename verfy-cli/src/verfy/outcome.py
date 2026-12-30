@@ -12,6 +12,9 @@ receipt, linked with ``--of`` to the receipt of the call it checks:
 * ``git``: that a remote branch (``--remote``, ``--branch``) is at a commit, or has it in its history (``--commit``).
 * ``github-pr OWNER/REPO#N``: that a pull request exists and, with ``--merged``, that it was merged (GitHub's public
   API; ``GITHUB_TOKEN`` is used when set, for private repositories and rate limits).
+* ``payme`` and ``click`` (0.84.0): whether a customer's money really went back, when an agent says "I refunded it".
+  Your cash register's own key is read from an environment variable and goes to that payment system only. A state that
+  cannot be read with certainty is ``unclear``, for a person, and never counts as confirmed.
 
 It reads only. The receipt says what Verfy saw at that moment; a system can change right after.
 """
@@ -23,6 +26,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -90,6 +94,102 @@ def check_http(url: str, status: int = 200, contains: str | None = None, json_pa
     return {"ok": not problems, "check": "http", "url": url, "status": got, "body_sha256": "sha256:" + hashlib.sha256(body).hexdigest(), "problems": problems}
 
 
+PAYME = {False: "https://checkout.paycom.uz/api", True: "https://checkout.test.paycom.uz/api"}
+CLICK = "https://api.click.uz/v2/merchant/payment/status"
+
+
+def _som(tiyin: int) -> str:
+    whole, rest = divmod(abs(tiyin), 100)
+    return ("-" if tiyin < 0 else "") + f"{whole:,}".replace(",", " ") + (f".{rest:02d}" if rest else "") + " so'm"
+
+
+def _refund(check: str, ref: str, verdict: str, severity: str, saw: str, why: str, **more: Any) -> dict:
+    """``ok`` is only for money that went back. What is not certain is not confirmed either."""
+    return {"ok": verdict == "match", "check": check, "ref": ref, "verdict": verdict, "severity": severity, "saw": saw, "problems": [why] if why else [], **more}
+
+
+def _pair(auth_env: str, what: str) -> tuple[str, str]:
+    from . import safehttp
+    first, _, second = safehttp.secret_from_env(auth_env).partition(":")
+    if not first or not second:
+        raise ValueError(f"the value of {auth_env} is not {what}")
+    return first, second
+
+
+def check_payme(receipt: str, amount: str, auth_env: str = "PAYME_AUTH", test: bool = False, opener: Callable[..., Any] | None = None) -> dict:
+    """A receipt's state, asked of Payme itself (``receipts.get``, which reads only). ``amount`` is in so'm; Payme counts
+    in tiyin. States, from developer.help.paycom.uz: 50 cancelled, 21 waiting to be cancelled, 4 paid."""
+    from . import safehttp
+    from .money import Money, MoneyError
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", receipt or ""):
+        raise ValueError("--receipt is the id of the Payme receipt")
+    try:
+        want = Money.major(str(amount), "UZS").minor
+    except MoneyError as e:
+        raise ValueError(f"--amount is what was to go back, in so'm, such as 450000 ({e})") from None
+    if want <= 0:
+        raise ValueError("--amount is more than 0")
+    cash, key = _pair(auth_env, "CASH-REGISTER-ID:KEY, as Payme's cabinet shows them")
+    body = json.dumps({"id": 1, "method": "receipts.get", "params": {"id": receipt}}).encode()
+    try:
+        status, _headers, raw = safehttp.request("POST", PAYME[test], headers={"X-Auth": f"{cash}:{key}", "Content-Type": "application/json"}, body=body, secret=key, timeout=TIMEOUT, opener=opener)
+        got = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:  # the kind of the error only: its text could hold the key
+        return _refund("payme", receipt, "unclear", "info", "", f"Payme gave no answer that can be read ({type(e).__name__})")
+    if isinstance(got, dict) and isinstance(got.get("error"), dict):
+        code = got["error"].get("code")
+        return _refund("payme", receipt, "unclear", "info", "", f"Payme refused the question (code {code if isinstance(code, int) else '?'}): check the id and the key")
+    found = _json_path(got, "result.receipt")
+    state, tiyin = (found.get("state"), found.get("amount")) if isinstance(found, dict) else (None, None)
+    whole = lambda x: isinstance(x, int) and not isinstance(x, bool)  # noqa: E731
+    if status != 200 or not whole(state) or not whole(tiyin):
+        return _refund("payme", receipt, "unclear", "info", "", f"Payme's answer holds no state and amount (status {status})")
+    if found.get("_id") not in (None, receipt):
+        return _refund("payme", receipt, "unclear", "info", "", "Payme answered about another receipt")
+    saw, more = f"state {state}, {_som(tiyin)}", {"state": state, "amount": tiyin, "expected": want, **({"test": True} if test else {})}
+    if tiyin != want:
+        return _refund("payme", receipt, "wrong", "critical", saw, f"the receipt is for {_som(tiyin)}, not {_som(want)}", **more)
+    if state == 50:
+        return _refund("payme", receipt, "match", "info", saw, "", **more)
+    if state == 21:
+        return _refund("payme", receipt, "incomplete", "minor", saw, "not back yet: it waits in Payme's queue to be cancelled; ask again later", **more)
+    if state == 4:
+        return _refund("payme", receipt, "wrong", "critical", saw, "the money did not go back: the receipt is still paid", **more)
+    return _refund("payme", receipt, "unclear", "info", saw, "a person looks at this state in Payme's cabinet", **more)
+
+
+def check_click(payment: str, service: str, auth_env: str = "CLICK_AUTH", returned: int | None = None, now: float | None = None,
+                opener: Callable[..., Any] | None = None) -> dict:
+    """A payment's status, asked of Click itself. Click's list of status codes is not public in a form that can be read
+    and checked, so the number is shown and a person decides, unless ``returned`` names the code that means "went back"
+    in your own Click documents. Click's answer holds no amount."""
+    from . import safehttp
+    if not re.fullmatch(r"[0-9]{1,20}", payment or "") or not re.fullmatch(r"[0-9]{1,12}", service or ""):
+        raise ValueError("--payment-id and --service-id are numbers, as Click's cabinet shows them")
+    user, key = _pair(auth_env, "MERCHANT-USER-ID:SECRET-KEY, as Click's cabinet shows them")
+    at = str(int(time.time() if now is None else now))
+    # SHA-1 is what Click's protocol asks for; the key itself is not sent
+    token = hashlib.sha1((at + key).encode(), usedforsecurity=False).hexdigest()
+    ref = f"{service}/{payment}"
+    try:
+        status, _headers, raw = safehttp.request("GET", f"{CLICK}/{ref}", headers={"Auth": f"{user}:{token}:{at}", "Accept": "application/json"}, secret=key, timeout=TIMEOUT, opener=opener)
+        got = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        return _refund("click", ref, "unclear", "info", "", f"Click gave no answer that can be read ({type(e).__name__})")
+    code, state = (got.get("error_code"), got.get("payment_status")) if isinstance(got, dict) else (None, None)
+    whole = lambda x: isinstance(x, int) and not isinstance(x, bool)  # noqa: E731
+    if status != 200 or code != 0 or not whole(state):
+        return _refund("click", ref, "unclear", "info", "", f"Click did not say (status {status}, error code {code if whole(code) else '?'})")
+    if str(got.get("payment_id", payment)) != payment:
+        return _refund("click", ref, "unclear", "info", "", "Click answered about another payment")
+    saw = f"payment_status {state}"
+    if returned is None:
+        return _refund("click", ref, "unclear", "info", saw, "a person looks this code up in Click's documents; then name the one that means the money went back with --returned-status", state=state)
+    if state != returned:
+        return _refund("click", ref, "wrong", "critical", saw, f"the money did not go back: that would be status {returned}", state=state, returned_status=returned)
+    return _refund("click", ref, "match", "info", saw, "", state=state, returned_status=returned, note="Click's answer holds no amount; the sum was not compared")
+
+
 def _git(args: list[str], cwd: str) -> tuple[int, str]:
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=60)  # noqa: S603, S607 - git, read-only commands
     return p.returncode, p.stdout.strip()
@@ -147,5 +247,5 @@ def record(home, result: dict, of: str | None = None) -> dict | None:
             raise ValueError("--of is a receipt id (rcpt_...)")
         outcome["of"] = of
     return Ledger(home / "ledger.jsonl", key).append(
-        agent="verfy", session="outcome", action={"server": "verfy", "tool": "outcome_check", "arguments": {"check": result.get("check")}},
+        agent="verfy", session="outcome", action={"server": "verfy", "tool": "outcome_check", "arguments": {k: result[k] for k in ("check", "verdict") if result.get(k)}},
         decision={"verdict": "allow", "kind": "other", "findings": []}, outcome=outcome, policy_sha256="sha256:" + "0" * 64)
