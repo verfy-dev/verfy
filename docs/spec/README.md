@@ -4,7 +4,7 @@ These pages describe every format Verfy writes or checks, precisely enough to bu
 interoperates with this one. They are part of the MIT-licensed project: anyone may implement them.
 
 Together they are a trust layer that sits on top of MCP and A2A, not in place of them. They answer, between
-companies as well as inside one, five questions about an agent:
+companies as well as inside one, six questions about an agent:
 
 | Question | Formats |
 | --- | --- |
@@ -12,6 +12,7 @@ companies as well as inside one, five questions about an agent:
 | What may it do, and for how much? | Task mandates and hand-overs ([passport.md](passport.md)), action rules ([rules.md](rules.md)), the mandate ledger and revocation ([ledger.md](ledger.md)) |
 | Is this message really from it? | `verfy.a2a/1` ([a2a.md](a2a.md)) |
 | What did it do? | Receipts ([receipt.md](receipt.md)), passkey approvals ([approval.md](approval.md)), deals ([deal.md](deal.md)) |
+| Who pays when it is wrong, and how much? | Refund policies ([refund-policy.md](refund-policy.md)), loss records ([loss.md](loss.md)), guarantees ([guarantee.md](guarantee.md)), coverage certificates ([coverage.md](coverage.md)) |
 | Can a third party check that? | Witness statements ([witness.md](witness.md)), the transparency log ([log.md](log.md)), incidents ([incident.md](incident.md)), claims ([claim.md](claim.md)) |
 
 What Verfy sees and stops for each agent, framework and runtime is published as data, not prose:
@@ -33,6 +34,12 @@ What Verfy sees and stops for each agent, framework and runtime is published as 
 | `verfy.a2a/1` | A message from one agent key to another: signed, for one receiver, until a set time, once | [a2a.md](a2a.md) |
 | `verfy.mandaterevoke/1`, the mandate ledger | Withdrawing mandates on every machine; one budget shared and counted once per payment, with merchants and currency; public passport revocation lists | [ledger.md](ledger.md) |
 | `verfy.server-attestation/1`, `verfy-attest/1` | What an MCP server is, signed; the pin `verfy proxy --attest` holds it to | [server-attestation.md](server-attestation.md) |
+| `verfy.refund-policy/1` | A shop's refund rules as data, and what is due under them | [refund-policy.md](refund-policy.md) |
+| `verfy.loss/1` | One mistake in money: paid, due, and the difference | [loss.md](loss.md) |
+| `verfy.guarantee/1`, `verfy.agent-config/1` | A company's promise to pay for its own agent's mistakes, with limits; the setup it was measured with; rules G1 to G10 for a claim | [guarantee.md](guarantee.md) |
+| `verfy.coverage/1` (certificate) | "This payment is covered", for 15 minutes; how a shop checks it; SCITT statements | [coverage.md](coverage.md) |
+| Payments other than refunds | Supplier invoices, purchases under a mandate, pay and commission: what is due for each | [reconcile-actions.md](reconcile-actions.md) |
+| Agentic Risk Standard | How the four formats above fit it | [agentic-risk-standard.md](agentic-risk-standard.md) |
 | `verfy.completeness/1` | Every tool call matched to its receipt, and the ledger checked against its earlier heads | [completeness.md](completeness.md) |
 | `verfy-corpus/1` | Attacks and harmless calls in one open format, to run against any guard | [../BYPASS_CORPUS.md](../BYPASS_CORPUS.md) |
 
@@ -41,11 +48,13 @@ Four implementations check these formats, tested against each other on shared ve
 - Python: the `verfy` package (`verfy-cli/src/verfy`).
 - JavaScript: `verfy-cli/js/verfy-engine.mjs` (browsers and Node.js) and `verfy-cli/js/verfy-node.mjs` (a Node.js
   recorder). Verfy Cloud's server uses the same engine.
+  Guarantees, certificates and loss records: `verfy-cli/js/verfy-guarantee.mjs`, with no dependencies.
 - Go: `verifiers/go` (standard library only): receipts, ledgers and passkey approvals.
 - Rust: `verifiers/rust` (crate `verfy-verify`): receipts, ledgers and passkey approvals.
 
 The vectors are in `verfy-cli/tests/fixtures`: `canonical.json`, `receipts.json`, `witness.json`, `merkle.json`,
-`passkey_proofs.json` (made with node:crypto) and `ap2_jws.json` (AP2 mandate signatures). A new implementation that
+`passkey_proofs.json` (made with node:crypto), `ap2_jws.json` (AP2 mandate signatures), `guarantee.json` (75 cases of
+guarantees, certificates and claims, right and wrong) and `history.json` (error histories, worked out by Verfy Cloud). A new implementation that
 passes them interoperates with these four.
 
 Verfy also speaks two outside formats: the OWASP Agent Control Standard as a Guardian ([../ACS.md](../ACS.md)), and

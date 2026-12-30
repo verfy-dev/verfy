@@ -8,7 +8,7 @@
  *
  * No dependencies: Web Crypto only (Node 20 or newer, Deno, Bun, Cloudflare Workers and today's browsers).
  *
- *   import { checkCoverage, decide } from "verfy/guarantee";
+ *   import { checkCoverage, decide } from "./verfy-guarantee.mjs"; // copy this file next to yours
  *   const { covered, why } = await checkCoverage({ certificate, terms, amount: 4999, currency: "usd", agentKid });
  *   if (!covered) return refuse(why);           // no answer within 300 ms means not covered
  *

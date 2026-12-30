@@ -207,14 +207,17 @@ class UpdateChecksItself(unittest.TestCase):
     def run_update(self, verified):
         import subprocess
         from verfy import update
-        real = subprocess.run
 
+        # both of the commands an update runs afterwards are answered here. Until 0.84.0 `setup --write` was really run,
+        # and wrote hooks into the agents of whoever ran the tests
         def fake(cmd, *a, **kw):
             if "self-verify" in cmd:
                 return subprocess.CompletedProcess(cmd, 0 if verified else 1, "ok" if verified else "", "" if verified else "provenance does not match")
-            return real(cmd, *a, **kw)
+            self.assertEqual(cmd[-3:], ["setup", "--write", "--refresh"])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(update, "run", return_value=0), mock.patch.object(update, "latest", return_value="99.0.0"), \
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"VERFY_HOME": home}), \
+                mock.patch.object(update, "run", return_value=0), mock.patch.object(update, "latest", return_value="99.0.0"), \
                 mock.patch.object(update, "method", return_value="pip"), mock.patch("verfy.cli.subprocess.run", side_effect=fake), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(["update"])

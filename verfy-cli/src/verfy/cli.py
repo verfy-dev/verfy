@@ -364,7 +364,8 @@ def cmd_update(args) -> int:
             ok = r.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
-        print("Hooks written again for the new version." if ok else
+        print(("No agent here has Verfy's hook; `verfy setup` shows what it would add." if "nothing to write again" in (r.stdout or "")
+               else "Hooks written again for the new version.") if ok else
               "verfy update: could not write the hooks again; run `verfy setup --write` now, or the hooks refuse every call.",
               file=sys.stdout if ok else sys.stderr)
     # 0.73.0: the copy just installed checks itself against what verfy-dev/verfy published (PyPI wheel, provenance
@@ -847,8 +848,20 @@ def cmd_verify(args) -> int:
 
 
 def cmd_scitt_export(args) -> int:
-    from .scitt import export_statement
+    from .scitt import CoseError, export_document, export_statement
     key = get_key(args.key)
+    if args.document:
+        try:
+            data = export_document(json.loads(Path(args.document).read_text("utf-8")), key, signer=public_from(args.signer) if args.signer else None, issuer=args.issuer)
+        except (CoseError, ValueError) as e:
+            print(f"verfy scitt: {e}", file=sys.stderr)
+            return 1
+        out = Path(args.out)
+        if out.is_dir():
+            out = out / (Path(args.document).stem + ".cose")
+        out.write_bytes(data)
+        print(f"Wrote one SCITT signed statement (COSE_Sign1) to {out}.")
+        return 0
     receipts = [r for r in read_ledger(_ledger_path(args)) if isinstance(r, dict) and r.get("kid") == key.kid]
     if args.last:
         receipts = receipts[-args.last:]
@@ -862,12 +875,19 @@ def cmd_scitt_export(args) -> int:
 
 
 def cmd_scitt_verify(args) -> int:
-    from .scitt import CoseError, verify_statement
+    from .scitt import CoseError, verify_document, verify_statement
     pub = public_from(args.pub) if args.pub else get_key(args.key).public
+    signer = public_from(args.signer) if args.signer else None
     bad = 0
     for f in args.files:
         try:
-            res = verify_statement(Path(f).read_bytes(), pub)
+            data = Path(f).read_bytes()
+            if args.document:
+                res = verify_document(data, pub, signer=signer)
+                d = res["document"]
+                print(f"{c('VERIFIED', '32;1')}  {f}  {d['v']} {d.get('id', '')}  iss {res['issuer']}")
+                continue
+            res = verify_statement(data, pub)
             r = res["receipt"]
             print(f"{c('VERIFIED', '32;1')}  {f}  receipt #{r.get('seq')} {r.get('decision', {}).get('verdict', '?')}  iss {res['issuer']}")
         except CoseError as e:
@@ -2580,6 +2600,12 @@ def cmd_setup(args) -> int:
             print("The profile to add by hand to settings.json:\n" + json.dumps(snippet, indent=4) + "\n")
         return _setup_finish(args, items)
     agents = [agentlib.BY_KEY[k] for k in args.agent] if args.agent else agentlib.found(home)
+    if args.refresh:  # 0.84.0: what an update runs; an agent Verfy was taken out of, or never was in, stays as it is
+        hooked = {i["agent"].key for i in agentlib.undo_plan(agents, home, cwd, args.project, hooks_only=True) if i["kind"] == "hook" and i["state"] == "add"}
+        agents = [a for a in agents if a.key in hooked]
+        if not agents:
+            print("No agent here has Verfy's hook, so there is nothing to write again.")
+            return 0
     if not agents:
         print("No coding agent found here (looked for Claude Code, Cursor, Codex CLI, Gemini CLI, GitHub Copilot, Windsurf and Claude Desktop).")
         print("Name one with --agent if it is installed somewhere else.")
@@ -2587,7 +2613,7 @@ def cmd_setup(args) -> int:
     items = agentlib.plan(agents, home, cwd, args.project, "verfy" if args.project else (shutil.which("verfy") or "verfy"),
                           watch_servers=getattr(args, "watch_servers", False), contain_servers=getattr(args, "contain_servers", False),
                           launch=agentlib.launcher(shutil.which("verfy")))
-    if args.hooks_only:
+    if args.hooks_only or args.refresh:
         items = [i for i in items if i["kind"] == "hook"]
     return _setup_finish(args, items)
 
@@ -3416,11 +3442,15 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--key")
     x.add_argument("--issuer", help="CWT issuer (default: the device key id)")
     x.add_argument("--last", type=int, help="only the newest N receipts")
+    x.add_argument("--document", metavar="FILE", help="a guarantee, coverage certificate or loss record instead of receipts; --out is then a file (0.84.0)")
+    x.add_argument("--signer", metavar="KEY", help="with --document: the key that signed it, when it is not yours")
     x.set_defaults(fn=cmd_scitt_export)
     x = sc.add_parser("verify", help="check .cose statements: COSE signature, subject and the receipt inside")
     x.add_argument("files", nargs="+")
     x.add_argument("--pub", help="public key (base64url or key file) of the signer")
     x.add_argument("--key")
+    x.add_argument("--document", action="store_true", help="the statements hold guarantees, certificates or loss records (0.84.0)")
+    x.add_argument("--signer", metavar="KEY", help="with --document: the key that signed what is inside, when it is not the statement's")
     x.set_defaults(fn=cmd_scitt_verify)
 
     p = sub.add_parser("record", help="sign a receipt for any action a program or agent took (a refund, an email, a deploy)")
@@ -3636,6 +3666,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--watch-servers", dest="watch_servers", action="store_true",
                    help="start each local MCP server under the watch too, so every program a server starts is checked (verfy proxy --watch)")
     p.add_argument("--hooks-only", action="store_true", help="add the hooks and leave the MCP configs as they are")
+    p.add_argument("--refresh", action="store_true", help="write the hook again only in the agents that have it now, as `verfy update` does (0.84.0)")
     p.add_argument("--no-daemon", dest="no_daemon", action="store_true", help="leave the hook daemon off (verfy hookd): each hook call then starts Verfy itself")
     p.add_argument("--system", action="store_true", help="put the Claude Code and Cursor hooks in machine-wide files that an agent running as you cannot change (needs administrator rights or sudo)")
     p.add_argument("--undo", action="store_true", help="take Verfy out again: its hooks, the gateway in front of MCP servers and the sandboxed terminal; everything else in those files, and your key and receipts, stay (shows the changes; --write makes them)")

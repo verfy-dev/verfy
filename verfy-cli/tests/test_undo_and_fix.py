@@ -105,6 +105,22 @@ class UndoTests(Home):
         code, out = self.cli("setup")
         self.assertIn("add the hook", out)
 
+    def test_an_update_does_not_put_back_what_a_person_took_out(self):
+        self.setup_then()
+        self.assertEqual(self.cli("setup", "--undo", "--write", "--agent", "cursor")[0], 0)
+        hooks = self.home / ".claude/settings.json"
+        hooks.write_text(hooks.read_text("utf-8").replace("hook pre-tool-use", "hook  pre-tool-use"), "utf-8")  # as an older version wrote it
+        code, out = self.cli("setup", "--write", "--refresh")
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.home / ".cursor/hooks.json").exists())
+        self.assertIn("pre-tool-use", hooks.read_text("utf-8"))
+        self.assertEqual(self.read(".cursor/mcp.json"), self.BEFORE[".cursor/mcp.json"])  # its servers stay as they are, too
+        self.assertEqual(self.cli("setup", "--undo", "--write")[0], 0)
+        before = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        code, out = self.cli("setup", "--write", "--refresh")
+        self.assertEqual((code, "nothing to write again" in out), (0, True), out)
+        self.assertEqual({p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}, before)
+
     def test_files_come_back_byte_for_byte(self):
         compact = b'{"mcpServers":{"api":{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer ${K}"}}}}'
         crlf = b'{\r\n    "permissions": {"allow": ["Bash(npm test)"]}\r\n}\r\n'

@@ -135,10 +135,11 @@ def command(how: str) -> tuple[list[str], dict] | None:
 
 def refresh_command() -> list[str] | None:
     """0.80.0: what writes the hooks again after an update. The hook command holds the SHA-256 of the files it checks
-    first (agents.anchors), so the new copy's files would otherwise be refused until `verfy setup --write` ran."""
+    first (agents.anchors), so the new copy's files would otherwise be refused until `verfy setup --write` ran.
+    0.84.0: only where the hook is now. An update never puts it back into an agent a person took it out of."""
     if getattr(sys, "frozen", False):
         return None  # the standalone build's hook names the program itself, with no files to pin
-    return [sys.executable, "-m", "verfy", "setup", "--write"]
+    return [sys.executable, "-m", "verfy", "setup", "--write", "--refresh"]
 
 
 def run(how: str) -> int:
