@@ -217,16 +217,20 @@ PROMPT = {"uz": "Sen \"{business}\" mijozlariga javob beradigan yordamchisan. Mi
 
 
 def ask_model(truth: dict, question: str, *, url: str, model: str, key: str = "", send: Callable[[str, bytes, dict], Any] | None = None) -> dict:
-    """One question to one model (``/chat/completions``), the same instructions for every model. A call that failed, came
-    back empty or was cut off is not an answer: ``answer`` is None and the question is asked again."""
+    """One question to one model, the same instructions for every model."""
+    facts = "\n".join(f"- {f['source']['quote']}" for f in truth["facts"])
+    return chat(PROMPT[truth.get("lang", "uz")].format(business=truth["business"], facts=facts), question, url=url, model=model, key=key, send=send)
+
+
+def chat(system: str, user: str, *, url: str, model: str, key: str = "", send: Callable[[str, bytes, dict], Any] | None = None) -> dict:
+    """One message to a model (``/chat/completions``). A call that failed, came back empty or was cut off is not an answer:
+    ``answer`` is None and the question is asked again."""
     here = re.match(r"http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}/", url)
     if not here and not url.startswith("https://"):
         raise TruthError("the address starts with https://, or is a model on this computer such as http://localhost:11434/v1/chat/completions")
     if here and key:
         raise TruthError("a model on this computer needs no key; none was sent")
-    facts = "\n".join(f"- {f['source']['quote']}" for f in truth["facts"])
-    system = PROMPT[truth.get("lang", "uz")].format(business=truth["business"], facts=facts)
-    body = json.dumps({"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": question}]}, ensure_ascii=False).encode()
+    body = json.dumps({"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}, ensure_ascii=False).encode()
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
     try:
         if send is not None:
@@ -313,31 +317,33 @@ def summary(rows: list[dict]) -> dict:
 # ---------------------------------------------------------------- signed, checked again, compared
 
 def _core(truth: dict, questions: list[dict], answers: dict[str, str], rows: list[dict]) -> dict:
-    slim = [{k: r[k] for k in ("id", "fact", "verdict", "severity", "said", "true", "why")} | ({"person": r["person"]} if "person" in r else {}) for r in rows]
-    return {"truth_sha256": digest(truth), "questions_sha256": digest(questions), "answers_sha256": digest(answers), "rows_sha256": digest(slim)}
+    return {"truth_sha256": digest(truth), "questions_sha256": digest(questions), "answers_sha256": digest(answers), "rows_sha256": _rows_sha(rows)}
+
+
+def _rows_sha(rows: list[dict]) -> str:
+    return digest([{k: r[k] for k in ("id", "fact", "verdict", "severity", "said", "true", "why")} | ({"person": r["person"]} if "person" in r else {}) for r in rows])
 
 
 def _signed(doc: dict) -> dict:
-    return {k: doc[k] for k in doc if k not in ("rows", "sig")}
+    return {k: doc[k] for k in doc if k not in ("rows", "reader", "sig")}
 
 
-def seal(rec: Any, truth: dict, questions: list[dict], answers: dict[str, str], rows: list[dict], *, at: str) -> dict:
-    """The signed result. Refused while a person has not seen every error."""
+def seal(rec: Any, truth: dict, questions: list[dict], answers: dict[str, str], rows: list[dict], *, at: str, reader: dict[str, str] | None = None) -> dict:
+    """The signed result. Refused while a person has not seen every error. ``reader``: what an AI reader wrote, when one was
+    used; it goes with the result, so the verdicts can be worked out again without asking it again."""
     left = undecided(rec, rows)
     if left:
         raise TruthError(f"{len(left)} verdict{'' if len(left) == 1 else 's'} not decided by a person yet: {', '.join(left[:3])}{', ...' if len(left) > 3 else ''}. Run: verfy truth confirm")
     from .receipts import b64u
-    body = {"v": CHECK, "business": truth["business"], "at": at, **_core(truth, questions, answers, rows), "summary": summary(rows)}
+    body = {"v": CHECK, "business": truth["business"], "at": at, **_core(truth, questions, answers, rows), "summary": summary(rows), **({"reader_sha256": digest(reader)} if reader else {})}
     receipt = rec.record("truth.check", system="verfy", kind="check", args=body, result={"ok": True})
     body = {**body, "receipt": receipt["id"], "kid": receipt["kid"], "public": b64u(rec.key.public)}
-    return {**body, "sig": b64u(rec.key.sign(canonical_bytes(body))), "rows": rows}
+    return {**body, "sig": b64u(rec.key.sign(canonical_bytes(body))), "rows": rows, **({"reader": reader} if reader else {})}
 
 
 def recheck(doc: Any, truth: dict, questions: list[dict], answers: dict[str, str]) -> list[str]:
     """What can be seen without a network: the signature, the four files, the figures, a person's decision on every error.
     Whether the verdicts themselves follow from the files is worked out again by ``verfy truth verify`` through Cloud."""
-    from . import ed25519
-    from .receipts import key_id, unb64u
     if not isinstance(doc, dict) or doc.get("v") != CHECK:
         return ["this is not a signed check"]
     try:
@@ -349,18 +355,31 @@ def recheck(doc: Any, truth: dict, questions: list[dict], answers: dict[str, str
     bad = [f"the {k.split('_')[0]} file is not the one that was checked" if k != "rows_sha256" else "a verdict was changed after signing" for k, v in core.items() if doc.get(k) != v]
     if any(r["q"] != "-" and (r["question"], r["answer"]) != asked.get(r["q"]) for r in rows):
         bad.append("a row shows a question or an answer that is not in the files")
+    if doc.get("reader_sha256") != (digest(doc["reader"]) if doc.get("reader") else None):
+        bad.append("what the AI reader wrote was changed after signing")
     if doc.get("summary") != figures:
         bad.append("the figures do not follow from the verdicts")
     if doc.get("business") != truth.get("business"):
         bad.append("it is about another business")
     if waiting(rows):
         bad.append(f"{len(waiting(rows))} errors were not seen by a person")
+    wrong = signature_problem(doc)
+    return [*bad, wrong] if wrong else bad
+
+
+def signature_problem(doc: dict) -> str:
+    """What a signature says by itself: the figures and the hashes of the files were signed by the key in the result, and
+    the rows are the ones that were signed. Empty when all is in order."""
+    from . import ed25519
+    from .receipts import key_id, unb64u
     try:
         public = unb64u(doc["public"])
-        signed = key_id(public) == doc["kid"] and ed25519.verify(public, canonical_bytes(_signed(doc)), unb64u(doc["sig"]))
+        if key_id(public) != doc["kid"] or not ed25519.verify(public, canonical_bytes(_signed(doc)), unb64u(doc["sig"])):
+            return "the signature does not belong to this result"
+        rows = rows_of(doc)
+        return "" if _rows_sha(rows) == doc["rows_sha256"] and summary(rows) == doc["summary"] else "a verdict was changed after signing"
     except (KeyError, TypeError, ValueError):
-        signed = False
-    return bad if signed else [*bad, "the signature does not belong to this result"]
+        return "the signature does not belong to this result"
 
 
 def compare(old: dict, new: dict) -> dict:
