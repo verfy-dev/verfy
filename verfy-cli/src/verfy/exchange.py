@@ -23,7 +23,7 @@ from . import passport
 DEFAULT_URL = "https://verfy.dev"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$")
 CAP = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$")
-MAX_BYTES = 4 * 1024 * 1024
+MAX_BYTES = 6 * 1024 * 1024
 
 
 def _get(url: str, timeout: float = 15.0) -> Any:
@@ -33,7 +33,7 @@ def _get(url: str, timeout: float = 15.0) -> Any:
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - scheme checked above
         raw = resp.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
-        raise ValueError("the answer is larger than 4 MB")
+        raise ValueError("the answer is larger than 6 MB")
     return json.loads(raw.decode("utf-8"))
 
 
@@ -59,6 +59,13 @@ def show(slug: str, base: str = DEFAULT_URL, check_domain: bool = False) -> dict
     if not isinstance(l, dict):
         raise ValueError("no such listing")
     res = {**l, "check": passport.check(l.get("passport"))}
+    if l.get("work_record") is not None:
+        from . import workrecord
+        w = workrecord.check(l["work_record"])
+        if w["subject"] != res["check"]["subject"] or w["issuer"] != res["check"]["issuer"]:
+            w["problems"].append("it is the record of another agent")
+            w["ok"] = False
+        res["work_check"] = w
     if check_domain:
         res["domain_check"] = passport.check_domain(l.get("passport") or {})
     return res

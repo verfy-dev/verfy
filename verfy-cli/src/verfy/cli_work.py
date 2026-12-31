@@ -99,6 +99,20 @@ def _before(args, deal: dict, month: str) -> list[dict]:
     return out
 
 
+def finished(deal_file: str) -> tuple[dict, list[dict]]:
+    """A deal and its months for a work record. The newest months may still wait for a signature; the record says until
+    when they may."""
+    from . import timesheet
+    deal = timesheet.read_deal(_json(deal_file))
+    out, m, folder = [], deal["terms"]["from"], Path(deal_file).resolve().parent
+    while (path := folder / f"timesheet-{m}.json").exists():
+        out.append(_load(path, deal))
+        m = timesheet.next_month(m)
+    while out and len(timesheet.signed_by(out[-1])[0]) < 2:
+        out.pop()
+    return deal, out
+
+
 def _columns(args, what: str) -> dict[str, str]:
     out = {}
     for x in args.columns or []:
@@ -276,7 +290,8 @@ def _terms_text(t: dict) -> str:
         f"  agent       {show(t['agent'])}", f"  one work    {show(t['work'])}", f"  its price   {t['price']['amount']} {t['price']['currency']}",
         f"  counts when the evidence ({show(t['evidence'])}) says: {show(', '.join(s['done']))}" + (f"; and the sum is the same, in {t['sum']}" if t["sum"] else "; no sum is compared"),
         f"  not when    {show(', '.join(s.get('returned', [])) or 'nothing is named as returned')}" + (f"; waits on: {show(', '.join(s['waiting']))}" if s.get("waiting") else ""),
-        f"  waits       {t['wait_days']} day(s) for the money to go back", f"  from        {t['from']}, days by the clock of {t['zone']}"))
+        f"  waits       {t['wait_days']} day(s) for the money to go back", f"  from        {t['from']}, days by the clock of {t['zone']}",
+        *(["  record      each month's counts may be shown to others in the agent's work record: no names, orders or prices"] if t.get("agent_did") else [])))
 
 
 def cmd_accept(args) -> int:

@@ -396,6 +396,11 @@ def publish_passport_revocations(home: Path, revocations: dict, transport: Trans
     return _client(home, transport).call("POST", "/api/v1/passports/revocations", {"list": revocations})
 
 
+def publish_record(home: Path, body: dict, transport: Transport | None = None) -> dict:
+    """Show an agent's work record on its Verfy Exchange page (``{"record": ...}``), or take it off (``{"withdraw": did}``)."""
+    return _client(home, transport).call("POST", "/api/v1/passports/records", body)
+
+
 def passport_revocations(url: str, issuer: str, transport: Transport | None = None) -> dict | None:
     """The newest list of passports ``issuer`` withdrew, as published in Verfy Cloud at ``url`` (no account needed)."""
     import urllib.parse

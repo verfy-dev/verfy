@@ -59,6 +59,38 @@ def table(name, *rows):
     Path(name).write_text("\n".join(";".join(r) for r in rows) + "\n", "utf-8")
 
 
+def record(vc):
+    """The agent's work record: every deal and month, on Verfy Exchange too; one taken out is not taken back."""
+    shutil.copy("deal.json", HOME / "deal1.json")
+    second = HOME / "second"
+    second.mkdir()
+    main_folder = os.getcwd()
+    os.chdir(second)
+    run("seller", "timesheet", "deal", "--passport", vc, "--agent", "Savdo boti", "--customer", "Boshqa do'kon", "--work", "savdo", "--price", "9 USD", "--no-sum", "--evidence-from", "CRM", "--done", "sold", "--wait-days", "0", "--first", M3)
+    run("buyer", "timesheet", "accept")
+    table("w.csv", ("order", "day"), ("1", M3 + "-01"), ("2", M3 + "-02"))
+    table("e.csv", ("order", "day", "status"), ("1", M3 + "-01", "sold"))
+    files = ("--month", M3, "--claims", "w.csv", "--evidence", "e.csv")
+    run("seller", "timesheet", *files, "--last")
+    run("seller", "timesheet", "sign", *files)
+    os.chdir(main_folder)
+    both = ("passport", "record", "savdo-boti", "--deal", "deal.json", "--deal", str(second / "deal.json"))
+    # the second deal's month has one signature: it is left for later, and an unsigned one is no record at all
+    need("no signed month yet" in run("seller", *both, want=2), "a month one side signed is in a record")
+    os.chdir(second)
+    run("buyer", "timesheet", "sign", *files)
+    os.chdir(main_folder)
+    said = run("seller", *both, "--publish")
+    need("5 of 13 claimed works confirmed, from 4 signed monthly sheet(s); the money of 2 of them went back later" in said and "Published" in said, "the record's numbers are not the months'")
+    need("that was shown before is not in this record" in run("seller", *both[:5], "--publish", want=3), "a deal could be hidden")
+    run("seller", "passport", "record", "savdo-boti", "--withdraw")
+    need("that was shown before is not in this record" in run("seller", *both[:5], "--publish", want=3), "a deal could be hidden after taking the record off")
+    run("seller", *both, "--publish")
+    out = run("buyer", "passport", "verify", str(HOME / "seller" / "passports" / "savdo-boti.record.json"))
+    need("VALID" in out and "cannot be seen from here" in out, "the record does not say what it cannot show")
+    need("VALID" in run("seller", "passport", "show", "savdo-boti", "--record"), "the record is not shown")
+
+
 def main():
     for p in (mock.patch("verfy.cli029._person", lambda _w: True), mock.patch("builtins.input", lambda *_: "ha")):
         p.start()
@@ -68,9 +100,12 @@ def main():
         run(side, "init")
         run(side, "team", "enroll", "--url", URL, "--code", code)
 
-    run("seller", "timesheet", "deal", "--agent", "Savdo boti", "--customer", "Namuna do'koni", "--work", "Payme orqali to'langan savdo", "--price", "15 000 UZS", "--evidence-from", "Payme kabineti",
+    run("seller", "agent", "create", "savdo-boti")
+    run("seller", "passport", "issue", "savdo-boti")
+    vc = str(HOME / "seller" / "passports" / "savdo-boti.json")
+    run("seller", "timesheet", "deal", "--passport", vc, "--agent", "Savdo boti", "--customer", "Namuna do'koni", "--work", "Payme orqali to'langan savdo", "--price", "15 000 UZS", "--evidence-from", "Payme kabineti",
         "--done", "To'langan", "--returned", "Bekor qilingan", "--waiting", "Kutilmoqda", "--wait-days", "3", "--first", M1)
-    run("buyer", "timesheet", "accept")
+    need("may be shown to others" in run("buyer", "timesheet", "accept"), "the customer is not told about the work record")
     need(json.loads(Path("deal.json").read_text("utf-8")).get("accept"), "the customer's signature is not in the deal")
 
     # the first month: what is unpaid, refunded, written twice or of another sum does not count
@@ -121,21 +156,25 @@ def main():
     run("buyer", "timesheet", "sign", *month(M2, 2))  # either side can be first
     run("seller", "timesheet", "sign", *month(M2, 2))
 
+    need(f"{M3} closed more than 31 days ago" in run("seller", "passport", "record", "savdo-boti", "--deal", "deal.json", want=2), "a record without its last month")
+
     # the third month: more went back than was done, so the rest waits for the next one
     table("ish3.csv", head, ("C-1", f"{M3}-04", "100 000", *ali))
     pays[-2] = ("B-1", f"{M2}-02 09:00", "Bekor qilingan", "100000", f"{M3}-10")
     table("tolov3.csv", *pays)
-    said = run("seller", "timesheet", *month(M3, 3))
+    said = run("seller", "timesheet", *month(M3, 3), "--last")
     need("0 of 1 works confirmed" in said and "TO PAY           0 UZS" in said and "next month       -15 000 UZS" in said, "what is owed is not carried over")
     run("seller", "timesheet", "sign", *month(M3, 3))
     need("one side only" in run("buyer", "timesheet", "verify", "--month", M3, want=1), "one signature was enough")
     run("buyer", "timesheet", "sign", *month(M3, 3))
     run("buyer", "timesheet", "verify", *month(M3, 3))
 
+    record(vc)
+
     # the same files, the same file, on any day and on any computer
     kept = {m: Path(f"timesheet-{m}.json").read_bytes() for m in (M1, M2, M3)}
     for m, n in ((M1, 1), (M2, 2), (M3, 3)):
-        run("buyer", "timesheet", *month(m, n), "--out", "again.json")
+        run("buyer", "timesheet", *month(m, n), "--out", "again.json", *(["--last"] if m == M3 else []))
         need(json.loads(Path("again.json").read_bytes())["core"] == json.loads(kept[m])["core"], f"{m} came out differently")
     # a page with names and numbers in it, though none of them was ever sent
     for lang, words in (("uz", "Tabel"), ("ru", "Табель"), ("en", "Timesheet")):

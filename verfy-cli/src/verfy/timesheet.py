@@ -403,13 +403,13 @@ def build(deal: dict, got: dict, sheets: list[dict], inputs: dict[str, str], dec
         d = (decisions or {}).get(r["order"] or "")
         rows.append({**r, "decision": {"by": d["by"], "note": d["note"]}} if d and (r.get("decided") or r.get("disputed")) else r)
     details = {"terms": deal["terms"], "as_of": got["as_of"], "rows": rows, "taken_back": got["taken_back"], "watch": got["watch"], "other_month": got["other_month"], "bill": got["bill"], "inputs": inputs}
-    core = {"v": SHEET, "deal_sha256": deal["sha256"], "agent": deal["terms"]["agent"], "month": got["month"], "closes": got["closes"], "seller": deal["seller"], "buyer": deal["buyer"],
+    core = {"v": SHEET, "deal_sha256": deal["sha256"], "agent": deal["terms"]["agent"], "agent_did": deal["terms"].get("agent_did"), "month": got["month"], "closes": got["closes"], "seller": deal["seller"], "buyer": deal["buyer"],
             "claimed": got["claimed"], "counts": got["counts"], "disputed": got["disputed"], "taken_back": len(got["taken_back"]), "last": last,
             "previous": digest(sheets[-1]["core"]) if sheets else None, "details_sha256": digest({"salt": deal["salt"], "details": details})}
     return {"v": FILE, "final": got["final"], "core": core, "details": details, "signed": None}
 
 
-_CORE = {"v", "deal_sha256", "agent", "month", "closes", "seller", "buyer", "claimed", "counts", "disputed", "taken_back", "last", "previous", "details_sha256"}
+_CORE = {"v", "deal_sha256", "agent", "agent_did", "month", "closes", "seller", "buyer", "claimed", "counts", "disputed", "taken_back", "last", "previous", "details_sha256"}
 
 
 def core_problems(c: Any) -> list[str]:
@@ -418,7 +418,7 @@ def core_problems(c: Any) -> list[str]:
     if not isinstance(c, dict) or c.get("v") != SHEET or set(c) != _CORE:
         return [f"not a {SHEET}"]
     if not isinstance(c["month"], str) or not MONTH.fullmatch(c["month"]) or not isinstance(c["counts"], dict) or set(c["counts"]) != set(RESULTS) \
-            or not all(count(v) for v in (*c["counts"].values(), c["claimed"], c["disputed"], c["taken_back"])) or not isinstance(c["last"], bool) or not _line(c["agent"]) \
+            or not all(count(v) for v in (*c["counts"].values(), c["claimed"], c["disputed"], c["taken_back"])) or not isinstance(c["last"], bool) or not _line(c["agent"]) or not (c["agent_did"] is None or isinstance(c["agent_did"], str)) \
             or not all(isinstance(c[k], str) for k in ("deal_sha256", "closes", "seller", "buyer", "details_sha256")) or not (c["previous"] is None or isinstance(c["previous"], str)):
         return ["the figures are not whole"]
     out = []
@@ -458,7 +458,7 @@ def problems(sheet: Any, deal: dict) -> list[str]:
     out = core_problems(c)
     if out:
         return out
-    if c["deal_sha256"] != deal["sha256"] or (c["seller"], c["buyer"], c["agent"]) != (deal["seller"], deal["buyer"], deal["terms"]["agent"]) or d.get("terms") != deal["terms"]:
+    if c["deal_sha256"] != deal["sha256"] or (c["seller"], c["buyer"], c["agent"], c["agent_did"]) != (deal["seller"], deal["buyer"], deal["terms"]["agent"], deal["terms"].get("agent_did")) or d.get("terms") != deal["terms"]:
         out.append("it belongs to another deal")
     if c["details_sha256"] != digest({"salt": deal["salt"], "details": d}):
         out.append("the rows were changed after the month was counted")
