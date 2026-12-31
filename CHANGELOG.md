@@ -2,6 +2,56 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.84.0 (2027-01-01)
+
+Until now Verfy looked at what an agent may do. This release looks at whether it was right: the money it paid, the things
+it bought, the work it billed and the answers it gave.
+
+**What changes for you when you update**
+
+- **A limit on a payment has to name its currency.** `{"kind": "payment", "amount": "amount", "over": 500}` let 499
+  Kuwaiti dinars through and stopped 4999 cents. Now it is `"over": {"amount": 50000, "currency": "USD"}`, in the smallest
+  unit. A payment in another currency, or in none, is denied. In `Recorder(rules=[...])` the old form is an error that says
+  what to write; a rule read from a policy file denies every payment it covers until you add the currency. Limits on
+  actions that are not payments stay as they were. ([rules.md](docs/spec/rules.md#limits-on-money-name-their-currency))
+- **`verfy update` leaves out the agents you took Verfy out of.** It wrote its hook into every agent again; now it renews
+  the hook only where it is.
+
+**New**
+
+- **Refunds with a receipt before and after** (`Recorder.pay`, `verfy.providers.Stripe` and `Shopify`). The first receipt is
+  written before the money moves, and its id is the payment's idempotency key, so a crash in between is finished later and
+  never paid twice. No receipt, no payment.
+- **What was paid next to what was due** (`verfy reconcile`, `history`, `loss`, `replay`), against your own refund policy as a
+  file. The error rate comes with its upper bound. Supplier invoices, purchases and payouts can be measured, too.
+- **A promise with numbers behind it** (`verfy guarantee`, `verfy cover`): a company signs what it pays back when its agent
+  refunds wrongly, each payment gets a certificate that says covered or not, and ten open rules decide each claim. Two
+  implementations (Python, JavaScript) agree on 75 shared cases. Verfy holds no money, pays no claims and is not an
+  insurer, and nobody offers such a promise through it yet.
+- **`verfy refund`: take back what an agent bought wrong.** What you allowed, what was bought and the shop's return rule,
+  next to each other; a letter that you send; a warning when the last day has passed; a page and a signed file for the bank
+  when the shop says no. It says the money is back only when the payment system or your statement shows it.
+  `Recorder.record_purchase` keeps what is needed on the day of the purchase.
+- **`verfy timesheet`: one number for an agent's month.** The seller's list compared with the business's own records, by
+  rules, signed by both sides. `verfy passport record` turns the signed months into a work record that cannot leave a bad
+  month out, on the agent's page on Verfy Exchange if you publish it.
+- **`verfy truth`: is what a bot says true?** Its answers compared with the business's price list, in Uzbek, Russian and
+  English: by rules, not by another AI. A doubt goes to a person, and no error stands in a report before a person at a
+  terminal confirmed it. Two one-file connectors (`connectors/`) check an answer before the customer sees it.
+- **`verfy outcome payme` and `click`**: did the customer's money really go back, asked of the payment system, reading only.
+- **`verfy scitt export --document`** puts a guarantee, a certificate or a loss record in a SCITT signed statement (RFC 9943).
+- The guard reads more forms of unpacking an archive and more of the files that hold Verfy's own state, and refuses an
+  agent the answers that belong to a person: accepting facts, confirming an error, saying that a letter was sent.
+
+`truth`, `timesheet`, `refund start` and the judging part of `reconcile` ask Verfy Cloud, where the rules run. It is free now;
+like every service there it can become part of a plan, and organizations hear of it at least 30 days before. Names, order
+numbers and texts stay on your computer except a bot's answers while they are checked. They are not kept, unless you
+share a result or connect a bot. Everything the
+CLI did before works without an account, as before.
+
+**Not tried yet**: a real shop's refunds, a real Payme cash register, and a real bank's dispute. The tests use the payment
+systems' documented answers and made-up shops. Invoices for real money (`timesheet pay`) are switched off.
+
 ## 0.83.0 (2026-12-22)
 
 What was left open after 0.82.0: a hook client that is not Python, and the agents Verfy did not cover yet.

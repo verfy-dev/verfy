@@ -340,19 +340,20 @@ Give the recorder rules and it checks them before a tracked call runs. A rule co
 
 ```python
 rec = verfy.Recorder(agent="refund-bot", on_ask="team", rules=[
-    {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "then": "ask"},
-    {"id": "refund-day", "kind": "payment", "amount": "amount", "daily": 2000, "then": "deny"},
+    {"id": "big-refund", "kind": "payment", "amount": "amount_minor", "over": {"amount": 50000, "currency": "USD"}, "then": "ask"},
+    {"id": "refund-day", "kind": "payment", "amount": "amount_minor", "daily": {"amount": 200000, "currency": "USD"}, "then": "deny"},
     {"id": "no-drop", "action": "drop_*", "then": "deny"},
 ])
 
 @rec.track("refund", system="stripe", kind="payment")
-def refund(order, amount): ...      # over 500: waits for a person in Verfy Cloud; over the day's 2000: never runs
+def refund(order, amount_minor, currency): ...   # over $500: waits for a person in Verfy Cloud; over the day's $2000: never runs
 
-decision = rec.guard("refund", kind="payment", args={"amount": 900})   # or check by hand; raises verfy.ActionDenied
+decision = rec.guard("refund", kind="payment", args={"amount_minor": 90000, "currency": "USD"})   # or by hand; raises verfy.ActionDenied
 ```
 
 - `on_ask` is `"deny"` (default), `"team"` (Verfy Cloud's approval queue: the person sees the action, the rule and its message, never the arguments) or a function that returns who approved, or nothing to decline.
 - A stopped action is recorded at once with status `blocked` or `declined` and never runs. One that goes ahead names the rules and who approved it in its receipt.
+- **A limit on money names its currency** (0.84.0), in its smallest unit: 50000 is 500 dollars. A payment in another currency, or in none, is denied. `"over": 500` without a currency is still a limit for actions that are not payments; on a payment it is an error in `Recorder(rules=...)`, and a rule read from a file denies every payment it covers until the currency is added.
 - It fails closed: a limit whose number is missing counts as over, and an approver that cannot be reached declines. Daily totals are kept per agent on this machine, under a lock, so two processes cannot both spend the last of a limit.
 - Rules also come from `~/.verfy/policy.json` and the team policy (`"actions": [...]`). The format: [docs/spec/rules.md](../docs/spec/rules.md).
 
@@ -431,6 +432,79 @@ VERFY_VERIFIER_KEY=vk_… verfy deal verify deal.json --online   # and when each
 ```
 
 The terms, amount and payee are never in a receipt, only hashes and the deal id, so these receipts upload without `--allow-args`. Verfy moves no money and does not check the mandate itself. The format: [docs/spec/deal.md](../docs/spec/deal.md).
+
+### Refunds with a receipt before and after
+
+```python
+from verfy import Money, Recorder
+from verfy.providers import Stripe
+
+rec = Recorder("refund-bot", on_error="raise")
+rec.pay(Stripe(key_env="STRIPE_KEY"), order="A-1042", charge="ch_...", amount=Money(4999, "usd"))
+```
+
+The first receipt is written before the money moves, and its id is the payment's idempotency key. A process that dies in between leaves an open receipt: calling `pay` again finishes the same refund and never makes a second one. No receipt, no payment. `Shopify` works the same way; both use your own key, which goes to that company and nowhere else.
+
+What the agent paid is then compared with what was due:
+
+```bash
+verfy guarantee policy --new refund-policy.json   # your refund rules, as a file
+verfy reconcile shopify --shop my-shop --since 60d --policy refund-policy.json   # each refund that was more than due
+verfy history                                     # how often the agent is wrong, with the upper bound of the error rate
+verfy loss confirm re_... --by "your name"        # a mistake a person confirmed, signed
+```
+
+A company can put its own signed promise on top (`verfy guarantee new`, `verfy cover ask`), and anyone checks it offline in Python or JavaScript. Verfy measures and applies the open rules; it holds no money, pays no claims and is not an insurer. No real shop has used these commands yet: [REFUND-AUDIT.md](../docs/REFUND-AUDIT.md) is a free 60-day look at your own refunds. The formats: [refund-policy.md](../docs/spec/refund-policy.md), [guarantee.md](../docs/spec/guarantee.md), [coverage.md](../docs/spec/coverage.md), [loss.md](../docs/spec/loss.md).
+
+### Take back what an agent bought wrong
+
+```python
+rec.record_purchase(shop="shop.example", order="A-1042", items=[("Running shoes, size 42", 1, "64.00")], total="69.00", currency="USD",
+                    mandate=mandate, returns={"days": 14, "from": "delivery", "quote": "Returns within 14 days.",
+                                              "source": "https://shop.example/returns", "read": "2027-01-05"})
+```
+
+```bash
+verfy refund start --of rcpt_... --delivered 2027-01-07   # allowed, bought and the shop's rule, next to each other, and a letter
+verfy refund sent rcpt_...                                # you sent it: Verfy sends nothing to a shop
+verfy refund check rcpt_... --statement bank.csv          # is the money back? --payme and --stripe ask the payment system
+verfy refund refused rcpt_... --why "what the shop said"  # a page to print for the bank, and a signed file
+verfy refund list                                         # every purchase, its last day and where it stands
+```
+
+A limit you signed (`verfy mandate issue`) needs no more words; anything else a person confirms at the terminal, because an agent cannot say what it was allowed. The rule of the shop is taken only with its own words, its address and the day it was read. A return whose last day has passed is said first. The money is back only when the payment system, or a row of your statement that you point at, shows it. Comparing needs Verfy Cloud, which gets sums, days and hashed names and keeps nothing.
+
+### Count an agent's work the same way on both sides
+
+You pay an agent for each sale it closes. Who counts? `verfy timesheet` compares the seller's list with the business's own records, by rules, and both sides sign one number.
+
+```bash
+verfy timesheet deal --agent sales-bot --customer "Shop" --work "a paid sale" --price "15000 UZS" --evidence-from "Payme cabinet" \
+    --done paid --returned returned --waiting waiting --wait-days 3 --first 2026-12
+verfy timesheet accept deal.json                                              # the customer reads and signs
+verfy timesheet sign --month 2026-12 --claims works.csv --evidence payments.csv   # each side, on its own computer
+verfy timesheet page --month 2026-12 --claims works.csv                       # one page: counted, not counted and why
+verfy timesheet verify --month 2026-12                                        # the rows, the months before, both signatures
+verfy passport record sales-bot --deal deal.json                              # the signed months as the agent's work record
+```
+
+Repeated, unpaid, refunded and different works do not count, and one whose money goes back later is taken off the next month. A work record holds every month or none: a bad month cannot be left out. `verfy timesheet pay --test` makes an invoice for exactly the signed sum in Payme's or Stripe's test mode; invoices for real money are not switched on.
+
+### Is what your AI bot says true?
+
+A shop's bot quotes prices, opening hours and return rules. `verfy truth` compares its answers with the shop's own list.
+
+```bash
+verfy truth draft prices.txt --business "Shop" --where shop.example/prices   # from a price list to facts, line by line
+verfy truth accept draft.json --by "your name"                               # a person read it next to the list
+verfy truth questions                                                        # 50 questions as customers write them
+verfy truth import telegram result.json                                      # the bot's answers, from your own chat with it
+verfy truth check                                                            # each price, time and promise compared
+verfy truth confirm --by "your name"                                         # a person decides on each error
+verfy truth seal && verfy truth report                                       # signed, and one page to hand over
+```
+
+The verdicts come from rules, not from another AI, so the same files give the same result; a doubt goes to a person. It reads Uzbek, Russian and English. Every fact needs its source, its words there and the day it was read. [`connectors/`](connectors/README.md) holds two one-file libraries (Python and Node) that compare an answer before the customer sees it. Checking needs Verfy Cloud, which keeps none of the files. No check finds every mistake.
 
 ### Incident packs
 
@@ -1065,9 +1139,9 @@ VERFY_WEBHOOK_SECRET=... verfy export --format webhook --to https://soar.example
 from verfy import Recorder
 boss = Recorder("planner")
 handover = boss.delegate(to_public=helper_public_key, to_agent="buyer", tools=["buy_*"], minutes=30,
-                         rules=[{"kind": "payment", "amount": "amount", "over": 50, "then": "deny"}])
+                         rules=[{"kind": "payment", "amount": "amount_minor", "over": {"amount": 5000, "currency": "USD"}, "then": "deny"}])
 helper = Recorder("buyer", key="~/.verfy/agents/buyer/key.json", delegation=handover)
-helper.guard("buy_book", kind="payment", args={"amount": 20})   # inside the hand-over: allowed, and its receipt names it
+helper.guard("buy_book", kind="payment", args={"amount_minor": 2000, "currency": "USD"})   # inside the hand-over: allowed, and its receipt names it
 ```
 
 ## What is on here
@@ -1113,7 +1187,7 @@ JSON merged over `src/verfy/data/default_policy.json`. Precedence: `--policy FIL
 
 `network.endpoints` (0.36.0) narrows a host to the methods and paths it lists: `"METHOD /path"`, `*` for any method, `*` in a path for anything. Every entry whose host matches must allow the request; otherwise its `then` applies (VFY-NET-002). The method comes from a fetch tool's `method` argument (GET when there is none) and from curl and wget flags (`-X`, `--request`, `-d`, `--json`, `-T`, `-I`, `--method`, `--post-data`); a command whose method Verfy cannot tell matches only `*`.
 
-`agents` (0.35.0) adds limits for some agents only, by the name the hook, gateway, SDK or ACS Guardian signs as (`claude-code`, `cursor`, `codex`, `acs:<id>`, a recorder's name), or a `*` pattern: `tools` lists tool names, `kinds` what Verfy reads a call as (`shell`, `sql`, `payment`, `file_read`, `file_write`, `file_delete`, `network`, `message`, `other`). They only add limits, also to a trusted tool, and a cloned `verfy.policy.json` may add them too. SDK rules take `"agent"` the same way: `{"agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "then": "ask"}`.
+`agents` (0.35.0) adds limits for some agents only, by the name the hook, gateway, SDK or ACS Guardian signs as (`claude-code`, `cursor`, `codex`, `acs:<id>`, a recorder's name), or a `*` pattern: `tools` lists tool names, `kinds` what Verfy reads a call as (`shell`, `sql`, `payment`, `file_read`, `file_write`, `file_delete`, `network`, `message`, `other`). They only add limits, also to a trusted tool, and a cloned `verfy.policy.json` may add them too. SDK rules take `"agent"` the same way: `{"agent": "intern-*", "kind": "payment", "amount": "amount_minor", "over": {"amount": 5000, "currency": "USD"}, "then": "ask"}`.
 
 `models` (0.41.0) governs AI providers and models. With `providers` set (host names, `*.` for subdomains), a call to an AI provider's API that is not on the list asks first, or is refused with `"unlisted": "deny"` (VFY-NET-005). The hosts Verfy knows are those of OpenAI, Anthropic, Google Gemini and Vertex AI, Azure OpenAI and Azure AI, Amazon Bedrock, Mistral, Cohere, Groq, Together, DeepSeek, xAI, OpenRouter, Perplexity, Fireworks, Hugging Face, Replicate, Moonshot, Alibaba DashScope and Cerebras; a provider reached through another host (an LLM gateway, a proxy, your own deployment) is not recognized. `allow` lists the model names or `*` patterns `verfy models` accepts. A cloned `verfy.policy.json` may narrow `providers` and set `"unlisted": "deny"`, never widen them. `lifecycle` (0.41.0) has one setting, `require_approved`, which a cloned policy may turn on but not off.
 
@@ -1135,9 +1209,10 @@ One JSON object per line in `~/.verfy/ledger.jsonl`: `v, id, seq, prev, issued_a
 ```bash
 verfy scitt export --out statements/ [--issuer URL]     # one COSE_Sign1 per receipt
 verfy scitt verify statements/*.cose --pub signer.json  # COSE signature, CWT subject and the receipt's own signature
+verfy scitt export --document guarantee.json --out guarantee.cose   # the same around a guarantee, a certificate or a loss record (0.84.0)
 ```
 
-Each statement is a COSE_Sign1 (RFC 9052) with alg EdDSA, content type `application/json`, the key id and CWT claims (`iss`, `sub` = the receipt hash) in the protected header, and the canonical receipt as payload: the signed-statement envelope of the IETF SCITT architecture draft. Verfy does not issue SCITT receipts; its own public log (`verfy log`, above) is an RFC 6962 Merkle tree of receipt hashes.
+Each statement is a COSE_Sign1 (RFC 9052) with alg EdDSA, content type `application/json`, the key id and CWT claims (`iss`, `sub` = the receipt hash) in the protected header, and the canonical receipt as payload: the signed-statement envelope of the IETF SCITT architecture ([RFC 9943](https://www.rfc-editor.org/rfc/rfc9943)). Verfy does not issue SCITT receipts; its own public log (`verfy log`, above) is an RFC 6962 Merkle tree of receipt hashes.
 
 ## Tests
 
