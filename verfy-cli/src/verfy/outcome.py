@@ -231,9 +231,9 @@ def stripe_row(payment: str, *, auth_env: str = "STRIPE_KEY", transport: Any = N
 
 def check_click(payment: str, service: str, auth_env: str = "CLICK_AUTH", returned: int | None = None, now: float | None = None,
                 opener: Callable[..., Any] | None = None) -> dict:
-    """A payment's status, asked of Click itself. Click's list of status codes is not public in a form that can be read
-    and checked, so the number is shown and a person decides, unless ``returned`` names the code that means "went back"
-    in your own Click documents. Click's answer holds no amount."""
+    """A payment's status, asked of Click itself. Click's documents (docs.click.uz/en/merchant-api) name 0, 1, 2 and the
+    errors below 0; they do not say what a payment that went back shows, so a person decides, unless ``returned`` names
+    that code. Click's answer holds no amount."""
     from . import safehttp
     if not re.fullmatch(r"[0-9]{1,20}", payment or "") or not re.fullmatch(r"[0-9]{1,12}", service or ""):
         raise ValueError("--payment-id and --service-id are numbers, as Click's cabinet shows them")
@@ -255,7 +255,8 @@ def check_click(payment: str, service: str, auth_env: str = "CLICK_AUTH", return
         return _refund("click", ref, "unclear", "info", "", "Click answered about another payment")
     saw = f"payment_status {state}"
     if returned is None:
-        return _refund("click", ref, "unclear", "info", saw, "a person looks this code up in Click's documents; then name the one that means the money went back with --returned-status", state=state)
+        means = {0: "created", 1: "being processed", 2: "a successful payment"}.get(state, "an error" if state < 0 else "a code its documents do not name")
+        return _refund("click", ref, "unclear", "info", saw, f"for Click this is {means}, and its documents do not say what a payment that went back shows. A person looks in Click's cabinet; when you know the code, name it with --returned-status", state=state)
     if state != returned:
         return _refund("click", ref, "wrong", "critical", saw, f"the money did not go back: that would be status {returned}", state=state, returned_status=returned)
     return _refund("click", ref, "match", "info", saw, "", state=state, returned_status=returned, note="Click's answer holds no amount; the sum was not compared")

@@ -2304,6 +2304,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "timesheet deal": "`verfy timesheet deal` signs what an agent's work costs. A person has to run it.",
     "timesheet accept": "`verfy timesheet accept` signs a deal about an agent's work. A person has to run it.",
     "timesheet decide": "`verfy timesheet decide` is a person's decision about a work that is paid for. A person has to run it.",
+    "timesheet pay": "`verfy timesheet pay` sends a customer an invoice. A person has to run it.",
     "timesheet sign": "`verfy timesheet sign` signs how many works are paid for. A person has to run it.",
     "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
     "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it.",

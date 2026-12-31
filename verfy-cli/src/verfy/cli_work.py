@@ -5,6 +5,7 @@
     verfy timesheet                          the month counted from both lists
     verfy timesheet decide                   a person's answer where the rules have none
     verfy timesheet sign | verify | page     one number both sides sign, checked again, and a page to read
+    verfy timesheet pay                      an invoice for exactly that number, from the seller's own cash register
 
 The tables stay on this computer. Verfy Cloud gets hashed order numbers, days and sums, answers with the count and keeps
 nothing of it.
@@ -434,6 +435,129 @@ def cmd_evidence(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- an invoice for exactly that sum
+
+NO_CLICK = ("Click does not say whether an invoice's amount is in so'm or in tiyin, and has no test cash register to find out in, so Verfy does not make invoices there. "
+            "Make this one by hand in Click's cabinet, from the signed page")
+
+
+def _stores() -> dict:
+    from .invoice import PaymeInvoices, StripeInvoices
+    return {"payme": PaymeInvoices, "stripe": StripeInvoices}
+
+
+def cmd_pay(args) -> int:
+    """The seller's own cash register asks the customer for the sheet's sum. Verfy holds no money and sees no card."""
+    from . import invoice, timesheet
+    from .canonical import digest
+    from .money import Money
+    from .payments import ProviderRefused, ProviderUnknown
+    if args.provider == "click":
+        raise Stop(NO_CLICK, 1)
+    deal, month = _deal(args), _month(args)
+    sheet = _load(_sheet_file(args, month), deal)
+    if len(timesheet.signed_by(sheet)[0]) < 2:
+        raise Stop(f"{month} is not signed by both sides yet; an invoice is made only for a number both agreed on", 1)
+    bad = timesheet.chain_problems([s["core"] for s in [*_before(args, deal, month), sheet]], deal["terms"]["from"])
+    if bad:
+        raise Stop(f"the months do not follow each other: {bad[0]}", 1)
+    bill = sheet["details"]["bill"]
+    due = Money(bill["due_minor"], bill["currency"])
+    if args.sum:
+        m = re.fullmatch(r"(.+?)\s*([A-Za-z]{3})?", args.sum.strip())
+        asked = Money(timesheet.minor_of(m[1], (m[2] or due.currency).lower()), (m[2] or due.currency).lower())
+        if asked != due:
+            more = asked.currency == due.currency and asked > due
+            raise Stop(f"{asked} is {'more than' if more else 'not'} what the timesheet says: {due}. An invoice is for the sheet's sum and nothing else", 1)
+    if not due.minor:
+        print(f"{month}: nothing to pay" + (f"; {_sum(bill['carried_out_minor'], due.currency)} goes to the next month" if bill["carried_out_minor"] else "") + ".")
+        return 0
+    if args.provider == "payme" and due.currency != "uzs":
+        raise Stop("Payme takes so'm, and this deal's price is in " + due.currency.upper(), 1)
+    env = args.auth_env or ("PAYME_AUTH" if args.provider == "payme" else "STRIPE_KEY")
+    more = {"account": args.account} if args.provider == "payme" else {"customer": args.customer, "days": args.days}
+    client = _stores()[args.provider](auth_env=env, test=args.test, **more)
+    sha = digest(sheet["core"])
+    ref = invoice.reference(sha, month)
+    path = Path(args.deal).resolve().parent / f"timesheet-{month}.invoice{'-test' if args.test else ''}.json"
+    note = _json(path) if path.exists() else None
+    if note is not None and (not isinstance(note, dict) or note.get("v") != "verfy.timesheet-invoice/1" or note.get("sheet_sha256") != sha or note.get("provider") != args.provider):
+        raise Stop(f"{path} is about another invoice; a person looks before a second one is made", 1)
+    where = {"payme": "Payme", "stripe": "Stripe"}[args.provider] + (" (test)" if args.test else "")
+    rec = _recorder()
+    facts = {"month": month, "sheet_sha256": sha, "reference": ref, "amount_minor": due.minor, "currency": due.currency, "test": args.test}
+    try:
+        if args.check:
+            if not note or not note.get("invoice"):
+                raise Stop(f"no invoice was made for {month}", 1)
+            got = invoice.paid(client, env, note["invoice"], due)
+            r = rec.record("timesheet-paid", system=args.provider, kind="read", args={**facts, "invoice": note["invoice"]}, result=got, status="ok" if got["paid"] else "error", include_args=True)
+            print(f"{'PAID' if got['paid'] else 'NOT PAID'}  {month}, {due}, {where}: {got['said']}. Receipt {r['id']}.")
+            return 0 if got["paid"] else 1
+        if rec.kid != deal["seller"]:
+            raise Stop("the invoice is made by the seller, on the seller's computer", 1)
+        if note and note.get("sent") is True:
+            print(f"The invoice for {month} was sent already ({note['invoice']}, {where}). Nothing was done. Has the money come: verfy timesheet pay --check")
+            return 0
+        if note and note.get("sent") == "asked" and not args.send_again:
+            raise Stop(f"the invoice {note['invoice']} may have been sent already: the answer never came. Look in {where}; if it was not, --send-again sends that same one", 1)
+        if note and not note.get("invoice") and invoice.fresh(note["started"]):
+            raise Stop("an attempt a moment ago got no answer, and may still be on its way. Try again in two minutes: it is looked for first", 1)
+        if not args.test:
+            _cloud("pay", {"provider": args.provider, "sheet_sha256": sha})
+        _person("timesheet pay")
+        print(f"{show(sheet['core']['agent'])}, {month}: {sheet['core']['counts']['confirmed']} works, {due}, as both sides signed.\n{where} sends the customer an invoice from your own cash register. Verfy holds no money and sees no card.")
+        to = None
+        if args.provider == "payme":
+            to = re.sub(r"[\s()+-]", "", input("The customer's phone (only Payme gets it): "))
+            if not re.fullmatch(r"998\d{9}", to):
+                raise Stop("a phone number is 998 and nine digits")
+        if input(f"Send an invoice for {due}? Write yes: ").strip().lower() not in ("yes", "ha", "да"):
+            print("Nothing was made.")
+            return 1
+        if not note:
+            note = {"v": "verfy.timesheet-invoice/1", "month": month, "sheet_sha256": sha, "provider": args.provider, "test": args.test, "reference": ref, "amount_minor": due.minor, "currency": due.currency,
+                    "started": datetime.now(timezone.utc).isoformat(timespec="seconds"), "invoice": None, "url": None, "sent": False}
+            try:
+                with open(path, "x", encoding="utf-8"):
+                    pass
+            except FileExistsError:
+                raise Stop("another run is making this invoice right now", 1) from None
+        note["started"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        _write(path, note)
+        if not note["invoice"]:
+            rec.record("timesheet-invoice", system=args.provider, args=facts, include_args=True)  # written before anything is sent
+            text = f"{sheet['core']['agent']}, {month}: {sheet['core']['counts']['confirmed']} x {_sum(bill['price_minor'], due.currency)}"
+            made = client.find(ref, due, sheet["core"]["closes"]) or client.make(ref, due, text)
+            note |= {"invoice": made["id"], "url": made["url"]}
+            _write(path, note)
+            if made["paid"]:
+                print(f"This invoice was made before and is paid already: {made['id']}. Nothing was sent.")
+                note["sent"] = True
+                _write(path, note)
+                return 0
+        note["sent"] = "asked"
+        _write(path, note)
+        try:
+            client.send(note["invoice"], to)
+        except ProviderRefused:  # a definite no: it was not sent
+            note["sent"] = False
+            _write(path, note)
+            raise
+        note["sent"] = True
+        _write(path, note)
+        r = rec.record("timesheet-invoice-sent", system=args.provider, args={**facts, "invoice": note["invoice"]}, include_args=True)
+    except ProviderRefused as e:
+        raise Stop(str(e), 1) from None
+    except ProviderUnknown as e:
+        raise Stop(f"{e}. The invoice may exist: run this again, it is looked for first and never made twice", 3) from None
+    print(f"Sent: {note['invoice']}, {due}, {where}. Receipt {r['id']}.")
+    if note["url"]:
+        print(f"The customer can also open it here: {note['url']}")
+    print("Has the money come: verfy timesheet pay --check with the same options")
+    return 0
+
+
 # ---------------------------------------------------------------- the parser
 
 ABOUT = """One number for the seller of an agent and for its customer:
@@ -539,6 +663,17 @@ def register(sub) -> None:
     x = add("verify", cmd_verify, "check a month: the rows, the months before, both signatures, and the count itself when the files are given (exit 1)")
     files(x)
     x.add_argument("--unsigned", action="store_true", help="exit 0 also when a signature is missing")
+    x = add("pay", cmd_pay, "send the customer an invoice for exactly the signed sum, from your own cash register")
+    files(x, tables=False)
+    x.add_argument("--provider", required=True, choices=("payme", "stripe", "click"))
+    x.add_argument("--auth-env", metavar="NAME", help="the environment variable with your own key (PAYME_AUTH as ID:KEY, or STRIPE_KEY)")
+    x.add_argument("--test", action="store_true", help="the payment system's test mode; the only one until real invoices are switched on in Verfy Cloud")
+    x.add_argument("--sum", metavar="SUM", help="the sum you expect; anything but the sheet's sum is refused")
+    x.add_argument("--customer", metavar="cus_...", help="stripe: who pays")
+    x.add_argument("--days", type=int, default=7, metavar="N", help="stripe: days to pay (default: 7)")
+    x.add_argument("--account", default="order_id", metavar="FIELD", help="payme: the account field of your cash register (default: order_id)")
+    x.add_argument("--check", action="store_true", help="ask the payment system whether the money has come (exit 1 when not)")
+    x.add_argument("--send-again", action="store_true", help="send the same invoice again when it is not known whether it went out")
     x = add("page", cmd_page, "one page to read and print, in Uzbek, Russian or English")
     files(x)
     x.add_argument("--lang", choices=("uz", "ru", "en"), default="uz")

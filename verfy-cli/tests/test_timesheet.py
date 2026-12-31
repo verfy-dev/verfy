@@ -166,6 +166,11 @@ class Deal(unittest.TestCase):
         broken(lambda t: t["core"]["counts"].update(confirmed=True), "not whole")
         broken(lambda t: t["core"].update(buyer=self.other.kid), "another deal")
 
+        def other(t):  # a Cloud that answers in another currency, or with another price, is not believed either
+            t["details"]["bill"].update(currency="usd")
+            t["core"]["details_sha256"] = ts.digest({"salt": SALT, "details": t["details"]})
+        broken(other, "do not add up")
+
         def cooked(t):  # someone rewrites the rows, the bill and every hash, but cannot sign for the other side
             t["details"]["rows"].append({**t["details"]["rows"][0], "line": 3, "order": "o_" + "0" * 32})
             t["details"]["bill"].update(confirmed_minor=4500000, due_minor=4500000)
@@ -216,11 +221,13 @@ def fake_cloud(op, body):
     n, own = counts["confirmed"] * body["terms"]["price_minor"], len(rows) * body["terms"]["price_minor"]
     closes = ts.closes(body["month"], body["terms"]["wait_days"])
     return {"month": body["month"], "closes": closes, "as_of": closes, "final": body["today"] > closes, "claimed": len(rows), "counts": counts, "disputed": sum("disputed" in r for r in rows), "rows": rows, "taken_back": [], "watch": [],
-            "other_month": 0, "unused_decisions": [], "bill": {"price_minor": body["terms"]["price_minor"], "currency": "uzs", "confirmed_minor": n, "taken_back_minor": 0, "carried_in_minor": 0, "due_minor": n, "carried_out_minor": 0,
+            "other_month": 0, "unused_decisions": [], "bill": {"price_minor": body["terms"]["price_minor"], "currency": body["terms"]["currency"], "confirmed_minor": n, "taken_back_minor": 0, "carried_in_minor": 0, "due_minor": n, "carried_out_minor": 0,
                                                               "sellers_own_minor": own, "difference_minor": own - n}}
 
 
-class Commands(unittest.TestCase):
+class Desk(unittest.TestCase):
+    """Two people at two terminals, with Verfy Cloud played by ``fake_cloud``."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
@@ -251,6 +258,8 @@ class Commands(unittest.TestCase):
         self.assertIn("customer has not signed", self.run_as("seller", "--month", "2026-10", *self.FILES, want=1))
         self.run_as("buyer", "accept", "deal.json")
 
+
+class Commands(Desk):
     def test_from_a_deal_to_a_page_both_sides_signed(self):
         self.make_deal()
         said = self.run_as("seller", "--month", "2026-10", *self.FILES)

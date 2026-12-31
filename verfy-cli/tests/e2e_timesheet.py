@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
+from test_invoice import KEY, Payme
 from verfy import cli
 from verfy.timesheet import closes, next_month
 
@@ -94,6 +95,20 @@ def main():
     run("seller", "timesheet", "sign", *month(M1, 1))
     need("both signatures" in run("buyer", "timesheet", "sign", *month(M1, 1)), "the first month is not signed by both")
     need("the files give the same count" in run("buyer", "timesheet", "verify", *month(M1, 1)), "the first month does not verify")
+
+    # an invoice for exactly that sum: real money is switched off in Verfy Cloud, a test cash register gets it once
+    till = Payme()
+    os.environ["PAYME_AUTH"] = "kassa1:" + KEY
+    pay = ("timesheet", "pay", "--month", M1, "--provider", "payme")
+    need("not switched on yet" in run("seller", *pay, want=3), "an invoice for real money was not refused")
+    with mock.patch("verfy.safehttp.request", till), mock.patch("builtins.input", lambda q: "998901112233" if "phone" in q else "ha"):
+        need("more than what the timesheet says" in run("seller", *pay, "--test", "--sum", "105 000 UZS", want=1), "the seller's own count was taken for the sheet's")
+        run("seller", *pay, "--test")
+        need("was sent already" in run("seller", *pay, "--test"), "sent twice")
+        run("seller", *pay, "--test", "--check", want=1)
+        till.receipts["r1"].update(state=4, pay_time=1794000500000)
+        need("PAID" in run("seller", *pay, "--test", "--check"), "a paid invoice is not seen")
+    need([r["amount"] for r in till.receipts.values()] == [4500000] and len(till.phones) == 1, "the cash register was not asked for 45 000 so'm once")
 
     # the second month: money of a work counted before went back, and an old order is claimed again
     table("ish2.csv", head, ("B-1", f"{M2}-02", "100 000", *ali), ("A-1", f"{M2}-03", "450 000", *ali), ("B-2", f"{M2}-04", "100 000", *ali), ("Z-9", f"{M3}-04", "100 000", *ali))

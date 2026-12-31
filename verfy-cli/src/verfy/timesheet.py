@@ -466,13 +466,15 @@ def problems(sheet: Any, deal: dict) -> list[str]:
     if c["closes"] != closes(c["month"], deal["terms"]["wait_days"]):
         out.append("the closing day is not the deal's")
     try:
-        rows, b, price = d["rows"], d["bill"], Money.major(deal["terms"]["price"]["amount"], deal["terms"]["price"]["currency"]).minor
+        rows, b, one = d["rows"], d["bill"], Money.major(deal["terms"]["price"]["amount"], deal["terms"]["price"]["currency"])
+        price, own = one.minor, one.minor * c["claimed"]
         counts = {r: sum(x["result"] == r for x in rows) for r in RESULTS}
         done, back = counts["confirmed"] * price, len(d["taken_back"]) * price
         total = done - back + b["carried_in_minor"]
         keys = [r["order"] for r in rows if r["result"] == "confirmed"]
         if counts != c["counts"] or len(d["taken_back"]) != c["taken_back"] or sum(r["line"] is not None for r in rows) != c["claimed"] or len(set(keys)) != len(keys) \
-                or (b["price_minor"], b["confirmed_minor"], b["taken_back_minor"], b["due_minor"], b["carried_out_minor"]) != (price, done, back, max(0, total), min(0, total)):
+                or (b["currency"], b["price_minor"], b["confirmed_minor"], b["taken_back_minor"], b["due_minor"], b["carried_out_minor"], b["sellers_own_minor"], b["difference_minor"]) \
+                != (one.currency, price, done, back, max(0, total), min(0, total), own, own - done):
             out.append("the figures do not add up")
     except (KeyError, TypeError):
         out.append("the rows are not whole")
