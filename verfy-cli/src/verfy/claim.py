@@ -78,6 +78,14 @@ def _papers_check(target: dict, outcomes: Any, losses: Any, coverage: Any, terms
     return out
 
 
+def _refund_check(target: dict, case: Any, public: bytes) -> list[str]:
+    """A purchase that went wrong (``verfy refund``): what was allowed and bought, and each step, next to its receipt."""
+    from . import refund
+    if not isinstance(case, dict) or case.get("of") != target.get("id"):
+        return ["refund: it is about another purchase"]
+    return ["refund: " + p for p in refund.case_problems(case, case.get("receipts") if isinstance(case.get("receipts"), list) else [], public)]
+
+
 def _by_the_rules(target: dict, losses: list, coverage: Any, terms: Any, at: Any) -> dict | None:
     """What the guarantee says about the newest loss record, when all three papers are there."""
     if not losses or coverage is None or terms is None:
@@ -86,7 +94,7 @@ def _by_the_rules(target: dict, losses: list, coverage: Any, terms: Any, at: Any
 
 
 def build(doc: dict, receipts: list[dict], key: Key, *, verdict: dict | None = None, lock: dict | None = None, losses: list[dict] | None = None,
-          coverage: dict | None = None, guarantee: dict | None = None) -> dict:
+          coverage: dict | None = None, guarantee: dict | None = None, refund: dict | None = None) -> dict:
     check = dispute.verify_dispute(doc, key.public)
     if not check["ok"]:
         raise ValueError("the dispute record does not check out: " + "; ".join(check["problems"]))
@@ -98,7 +106,7 @@ def build(doc: dict, receipts: list[dict], key: Key, *, verdict: dict | None = N
     ledger = verify_ledger(receipts, key.public) if receipts else {"ok": None, "count": 0, "head": None}
     in_ledger = any(isinstance(r, dict) and receipt_hash(r) == doc.get("receipt_sha256") for r in receipts)
     later, losses = _later(target, receipts, key.public), list(losses or [])
-    bad = _papers_check(target, later, losses, coverage, guarantee, key.public)
+    bad = _papers_check(target, later, losses, coverage, guarantee, key.public) + ([] if refund is None else _refund_check(target, refund, key.public))
     if bad:
         raise ValueError("; ".join(bad))
     created = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -122,6 +130,7 @@ def build(doc: dict, receipts: list[dict], key: Key, *, verdict: dict | None = N
         "coverage": coverage,
         "guarantee": guarantee,
         "decision": by_rules,
+        **({"refund": refund} if refund is not None else {}),
         "note": "Evidence for people who decide. Verfy did not judge, and nothing was sent to an insurer or arbitrator.",
         "kid": key.kid,
         "public": b64u(key.public),
@@ -160,6 +169,8 @@ def verify(claim: Any) -> dict:
         problems += papers
         if not papers and claim.get("decision") != _by_the_rules(target, claim["losses"], claim.get("coverage"), terms, claim.get("created_at")):
             problems.append("the guarantee's rules say something else than the claim does")
+    if "refund" in claim:
+        problems += _refund_check(doc.get("receipt") or {}, claim["refund"], pub)
     want = attribution.decide(doc.get("finding", ""), passkey_ok=(pk["checked"] > 0 and not pk["errors"]), tool_changed=(claim.get("tool") or {}).get("changed"))
     got = claim.get("attribution") or claim.get("liability") or {}  # "liability": a claim from 0.33.0
     if (got.get("rule"), got.get("party")) != (want["rule"], want["party"]):

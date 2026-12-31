@@ -764,6 +764,36 @@ class Recorder:
             args["mandate_type"] = _text("mandate_type", mandate_type, required=True, limit=100)
         return self._write_reference(action, system=system, kind="payment", args=args, session=session, decision=decision, status=status)
 
+    def record_purchase(self, *, shop: str, order: str, items: list, total: str, currency: str, paid: str | None = None, payment: tuple[str, str] | None = None,
+                        allowed: dict | None = None, mandate: dict | None = None, returns: dict | None = None, session: str | None = None, decision: dict | None = None) -> dict:
+        """Record something the agent bought, with the paper that lets it be returned (0.84.0, refund.py): what was allowed,
+        what was bought, its price and the shop's return rule. The paper stays in this home; the receipt has its hash::
+
+            rec.record_purchase(shop="shop.uz", order="A-1042", items=[("Running shoes, size 42", 1, "650000")],
+                                total="650000", currency="UZS", mandate=mandate, returns={"days": 14, "from": "delivery",
+                                "quote": "...", "source": "https://shop.uz/returns", "read": "2027-01-05"})
+
+        ``mandate`` is the signed one from ``verfy mandate issue`` (default: the one this agent works under); without it, ``allowed`` holds ``task``, ``items``, ``max``,
+        ``currency``, ``shops`` and ``until``, and a person confirms them when the money is asked back."""
+        from datetime import date
+
+        from . import refund
+        names = {"task": None, "items": [], "max": None, "currency": None, "shops": [], "until": None}
+        if set(allowed or {}) - set(names):
+            raise RecordError(f"allowed holds {', '.join(names)}")
+        if mandate is None and allowed is None and isinstance((self.delegation or {}).get("mandate"), dict):
+            mandate = self.delegation
+        limits = refund.mandate_terms(mandate) if mandate is not None else {**names, **(allowed or {})}
+        doc = refund.new_purchase(limits, {"shop": shop, "order": order, "items": [[i, 1, None] if isinstance(i, str) else [i[0], i[1], i[2] if len(i) > 2 else None] for i in items], "total": total, "currency": currency,
+                                           "paid": paid or date.today().isoformat(), "payment": {"system": payment[0], "id": payment[1]} if payment else None}, returns, mandate)
+        bad = refund.purchase_problems(doc)
+        if bad:  # before the receipt: a purchase that cannot be returned later is said now
+            raise RecordError("; ".join(bad))
+        r = self.record_payment(total, currency, payee=shop, mandate=mandate, action="purchase", session=session, decision=decision)
+        refund.keep(self, r["id"], doc)
+        self.last = r
+        return r
+
     def pay(self, provider: Any, **payment: Any) -> Any:
         """Refund through ``provider`` (``verfy.providers.Stripe`` or ``Shopify``) with a signed receipt before the money
         moves and another after it (0.84.0, payments.py)::

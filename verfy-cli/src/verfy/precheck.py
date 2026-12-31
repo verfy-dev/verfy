@@ -1267,8 +1267,8 @@ def _verfy_command(s: dict) -> dict | None:
             return _f("VFY-SELF-003", "deny", "`verfy team auto-sync off` stops this device's receipts from reaching your team. A person has to run it.")
         person = PERSON_ONLY.get(" ".join(words_[:2])) or PERSON_ONLY.get(" ".join(words_[:1]))
         # `verfy timesheet --month 2026-12 sign`: its own options can stand before the second word
-        if not person and words_[:1] == ["timesheet"]:
-            person = next((PERSON_ONLY["timesheet " + x] for x in words_[1:] if "timesheet " + x in PERSON_ONLY), None)
+        if not person and words_[:1] in (["timesheet"], ["refund"]):
+            person = next((PERSON_ONLY[f"{words_[0]} {x}"] for x in words_[1:] if f"{words_[0]} {x}" in PERSON_ONLY), None)
         if person:
             return _f("VFY-SELF-003", "deny", person)
         return None
@@ -1333,6 +1333,9 @@ PERSON_ONLY = {
     "timesheet decide": "`verfy timesheet decide` is a person's decision about a work that is paid for. A person has to run it.",
     "timesheet pay": "`verfy timesheet pay` sends a customer an invoice. A person has to run it.",
     "timesheet sign": "`verfy timesheet sign` signs how many works are paid for. A person has to run it.",
+    "refund sent": "`verfy refund sent` says that a person wrote to a shop. A person has to run it.",
+    "refund refused": "`verfy refund refused` writes down a shop's answer. A person has to run it.",
+    "refund close": "`verfy refund close` ends the watch over money that is not back. A person has to run it.",
     "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
     "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it.",
     "passport issue": "`verfy passport issue` signs, with your key, who an agent is and what it may do. A person has to run it.",

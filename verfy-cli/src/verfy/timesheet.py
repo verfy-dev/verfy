@@ -226,9 +226,8 @@ _NAMES = {word(re.sub(r"[_.]+", " ", n)): k for k, v in NAMES.items() for n in v
 NEED = {"claims": ("order", "at"), "evidence": ("order", "at", "status")}
 
 
-def read_table(data: bytes, what: str, need_sum: bool, columns: dict[str, str] | None = None) -> tuple[list[dict[str, str]], list[str]]:
-    """The rows of a CSV as ``{field: text}``, and the names of the columns that were not read (they stay unread: a
-    customer's name or phone is not needed to count works)."""
+def table_rows(data: bytes) -> list[list[str]]:
+    """A CSV as rows of cells, the first one being the names of the columns."""
     if data[:4] == b"PK\x03\x04" or data[:4] == b"\xd0\xcf\x11\xe0":
         raise TimesheetError("this is an Excel file; in Excel choose Save As > CSV UTF-8")
     for enc in ("utf-8-sig", "cp1251"):
@@ -246,6 +245,13 @@ def read_table(data: bytes, what: str, need_sum: bool, columns: dict[str, str] |
         raise TimesheetError(f"not a table: {e}") from None
     if not rows:
         raise TimesheetError("the table is empty")
+    return rows
+
+
+def read_table(data: bytes, what: str, need_sum: bool, columns: dict[str, str] | None = None) -> tuple[list[dict[str, str]], list[str]]:
+    """The rows of a CSV as ``{field: text}``, and the names of the columns that were not read (they stay unread: a
+    customer's name or phone is not needed to count works)."""
+    rows = table_rows(data)
     head = [c.strip() for c in rows[0]]
     chosen = {word(v): k for k, v in (columns or {}).items()}
     for name in columns or {}:

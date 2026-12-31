@@ -2306,6 +2306,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "timesheet decide": "`verfy timesheet decide` is a person's decision about a work that is paid for. A person has to run it.",
     "timesheet pay": "`verfy timesheet pay` sends a customer an invoice. A person has to run it.",
     "timesheet sign": "`verfy timesheet sign` signs how many works are paid for. A person has to run it.",
+    "refund sent": "`verfy refund sent` says that a person wrote to a shop. A person has to run it.",
+    "refund refused": "`verfy refund refused` writes down a shop's answer. A person has to run it.",
+    "refund close": "`verfy refund close` ends the watch over money that is not back. A person has to run it.",
     "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
     "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it.",
     "passport issue": "`verfy passport issue` signs, with your key, who an agent is and what it may do. A person has to run it.",
@@ -2342,7 +2345,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       if (w[0] === "team" && w[1] === "auto-sync" && w[2] === "off") return F("VFY-SELF-003", "deny", "`verfy team auto-sync off` stops this device's receipts from reaching your team. A person has to run it.");
       var person = PERSON_ONLY[w.slice(0, 2).join(" ")] || PERSON_ONLY[w.slice(0, 1).join(" ")];
       // `verfy timesheet --month 2026-12 sign`: its own options can stand before the second word
-      if (!person && w[0] === "timesheet") w.slice(1).forEach(function (x) { person = person || PERSON_ONLY["timesheet " + x]; });
+      if (!person && (w[0] === "timesheet" || w[0] === "refund")) w.slice(1).forEach(function (x) { person = person || PERSON_ONLY[w[0] + " " + x]; });
       if (person) return F("VFY-SELF-003", "deny", person);
       return null;
     }
