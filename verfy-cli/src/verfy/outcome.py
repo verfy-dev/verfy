@@ -158,6 +158,77 @@ def check_payme(receipt: str, amount: str, auth_env: str = "PAYME_AUTH", test: b
     return _refund("payme", receipt, "unclear", "info", saw, "a person looks at this state in Payme's cabinet", **more)
 
 
+def _iso(ms: Any) -> str:
+    from datetime import datetime, timezone
+    whole = isinstance(ms, int) and not isinstance(ms, bool)
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="seconds") if whole and 0 < ms < 4_000_000_000_000 else ""
+
+
+def payme_row(receipt: str, *, auth_env: str = "PAYME_AUTH", test: bool = False, opener: Callable[..., Any] | None = None) -> dict:
+    """One payment as Payme shows it, for a timesheet's evidence: ``status`` paid, returned or waiting, the day, the sum.
+    What Payme does not say is ``problem``, never a guess; ``stop`` when asking further makes no sense."""
+    from . import safehttp
+    from .money import Money
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", receipt or ""):
+        return {"problem": "this is not the id of a Payme receipt"}
+    cash, key = _pair(auth_env, "CASH-REGISTER-ID:KEY, as Payme's cabinet shows them")
+    body = json.dumps({"id": 1, "method": "receipts.get", "params": {"id": receipt}}).encode()
+    try:
+        _status, _headers, raw = safehttp.request("POST", PAYME[test], headers={"X-Auth": f"{cash}:{key}", "Content-Type": "application/json"}, body=body, secret=key, timeout=TIMEOUT, opener=opener)
+        got = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        return {"problem": f"Payme gave no answer that can be read ({type(e).__name__})", "stop": True}
+    if isinstance(got, dict) and isinstance(got.get("error"), dict):
+        code = got["error"].get("code")
+        return {"problem": f"Payme refused the question (code {code if isinstance(code, int) else '?'}): check the id and the key"}
+    r = _json_path(got, "result.receipt")
+    whole = lambda x: isinstance(x, int) and not isinstance(x, bool)  # noqa: E731
+    if not isinstance(r, dict) or not whole(r.get("state")) or not whole(r.get("amount")) or r["amount"] <= 0 or r.get("_id") not in (None, receipt):
+        return {"problem": "Payme's answer holds no state and amount of this receipt"}
+    row = {"at": _iso(r.get("pay_time")) or _iso(r.get("create_time")), "amount": Money(r["amount"], "uzs").to_major(), "currency": "UZS"}
+    if r["state"] == 4:
+        return {**row, "status": "paid"}
+    if r["state"] == 50:  # a receipt cancelled before it was paid never held money
+        return {**row, "status": "returned", "returned_at": _iso(r.get("cancel_time"))} if _iso(r.get("pay_time")) else {"problem": "it was cancelled before it was paid", "unknown": True}
+    if r["state"] in (0, 1, 2, 3, 5, 6, 30):
+        return {**row, "status": "waiting"}
+    return {**row, "status": f"state {r['state']}", "problem": f"state {r['state']}: a person looks at it in Payme's cabinet"}
+
+
+def stripe_row(payment: str, *, auth_env: str = "STRIPE_KEY", transport: Any = None) -> dict:
+    """One payment as Stripe shows it (``ch_...`` or ``pi_...``), for a timesheet's evidence. Reads only."""
+    from .money import Money, MoneyError
+    from .payments import ProviderRefused, ProviderUnknown
+    from .providers import Stripe
+    if not re.fullmatch(r"(?:ch|py|pi)_[A-Za-z0-9]{1,200}", payment or ""):
+        return {"problem": "this is not a Stripe payment (ch_... or pi_...)"}
+    client = Stripe(key_env=auth_env, transport=transport)
+    try:
+        if payment.startswith("pi_"):
+            c = client._call("GET", f"/v1/payment_intents/{payment}", {"expand[]": "latest_charge"})[0].get("latest_charge")
+            if c is None:
+                return {"problem": "nothing was paid", "unknown": True}
+        else:
+            c = client._call("GET", f"/v1/charges/{payment}")[0]
+        if c["status"] == "failed":
+            return {"problem": "the payment failed", "unknown": True}
+        row = {"at": _iso(c["created"] * 1000), "amount": Money.stripe(c["amount"], c["currency"]).to_major(), "currency": c["currency"].upper()}
+        if c.get("disputed"):
+            return {**row, "status": "disputed at the bank", "problem": "the customer disputes it at the bank: a person looks"}
+        if c["status"] != "succeeded" or not c.get("captured"):
+            return {**row, "status": "waiting"}
+        if not c.get("amount_refunded"):
+            return {**row, "status": "paid"}
+        back = [r["created"] for r, _raw in client._refunds({"charge": c["id"]}) if r.get("status") == "succeeded"]
+        return {**row, "status": "returned" if c["amount_refunded"] >= c["amount"] else "paid", "returned": Money.stripe(c["amount_refunded"], c["currency"]).to_major(), "returned_at": _iso(max(back) * 1000) if back else ""}
+    except ProviderRefused as e:
+        return {"problem": str(e), **({"unknown": True} if "answered 404" in str(e) else {"stop": True})}
+    except ProviderUnknown as e:
+        return {"problem": str(e), "stop": True}
+    except (KeyError, TypeError, AttributeError, MoneyError):
+        return {"problem": "Stripe's answer could not be read"}
+
+
 def check_click(payment: str, service: str, auth_env: str = "CLICK_AUTH", returned: int | None = None, now: float | None = None,
                 opener: Callable[..., Any] | None = None) -> dict:
     """A payment's status, asked of Click itself. Click's list of status codes is not public in a form that can be read

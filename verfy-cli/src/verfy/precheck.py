@@ -1266,6 +1266,9 @@ def _verfy_command(s: dict) -> dict | None:
         if words_[:3] == ["team", "auto-sync", "off"]:
             return _f("VFY-SELF-003", "deny", "`verfy team auto-sync off` stops this device's receipts from reaching your team. A person has to run it.")
         person = PERSON_ONLY.get(" ".join(words_[:2])) or PERSON_ONLY.get(" ".join(words_[:1]))
+        # `verfy timesheet --month 2026-12 sign`: its own options can stand before the second word
+        if not person and words_[:1] == ["timesheet"]:
+            person = next((PERSON_ONLY["timesheet " + x] for x in words_[1:] if "timesheet " + x in PERSON_ONLY), None)
         if person:
             return _f("VFY-SELF-003", "deny", person)
         return None
@@ -1325,6 +1328,10 @@ PERSON_ONLY = {
     "truth accept": "`verfy truth accept` says that a person read a list of prices and rules. A person has to run it.",
     "truth confirm": "`verfy truth confirm` is a person's decision about an AI's error. A person has to run it.",
     "truth share": "`verfy truth share` shows a business's result to others. A person has to run it.",
+    "timesheet deal": "`verfy timesheet deal` signs what an agent's work costs. A person has to run it.",
+    "timesheet accept": "`verfy timesheet accept` signs a deal about an agent's work. A person has to run it.",
+    "timesheet decide": "`verfy timesheet decide` is a person's decision about a work that is paid for. A person has to run it.",
+    "timesheet sign": "`verfy timesheet sign` signs how many works are paid for. A person has to run it.",
     "session clear": "`verfy session clear` forgets that a session read instructions from outside. A person has to run it.",
     "adaptive forget": "`verfy adaptive forget` resets what Verfy learned, a session's escalation and its breaker. A person has to run it.",
     "passport issue": "`verfy passport issue` signs, with your key, who an agent is and what it may do. A person has to run it.",
