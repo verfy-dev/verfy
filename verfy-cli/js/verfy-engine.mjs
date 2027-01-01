@@ -2272,7 +2272,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   }
 
   // ---- 0.86.0 (reach.py): the home folder handed to code, packages from outside the project, databases emptied
-  var REACH = PATTERNS.reach;
+  var REACH = PATTERNS.reach || {};  // an engine made with a part of the rules, for receipts or configs only
   function baseOf(s) { return s.name === "Rscript" ? "Rscript" : s.name.toLowerCase().replace(/\.exe$/, ""); }
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined; }
   function homeTaken(s, ctx, here) {
@@ -2732,8 +2732,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   // 0.78.0 (precheck.OWN_PLACE, CODE_WRITES, changes_files)
   var OWN_PLACE = /(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'"*?]|$)|(?:pipx[\\/]+venvs|uv[\\/]+tools|Programs)[\\/]+verfy(?:[\\/\s'"*?]|$)|\/usr\/local\/lib\/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info/i;
   var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content|appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['"][wa])|IO\.write|FileUtils\.|file_put_contents|fopen\([^)\n]*['"][wax]|io\.open\([^)\n]*['"][wa]|\b(?:unlink|rename|symlink)\s*\(|\bextractall\s*\(|\bunpack_archive\s*\(|\.extract\(|ExtractToDirectory|Expand-Archive|\b(?:zipfile|tarfile)\.main\s*\(|-m\s+(?:zipfile|tarfile)\b[^\n;|&]*?\s(?:-e|--extract)\b/;
-  function wider(re, more) { return new RegExp(re.source + "|" + more, re.flags); }  // 0.86.0: the languages in patterns.json too
-  CODE_WRITES = wider(CODE_WRITES, PATTERNS.reach.code_writes);
+  function wider(re, more) { return more ? new RegExp(re.source + "|" + more, re.flags) : re; }  // 0.86.0: the languages in patterns.json too
+  CODE_WRITES = wider(CODE_WRITES, REACH.code_writes);
   // 0.84.0 (precheck._unpacks): a command that unpacks an archive
   var UNPACKERS = ["unzip", "bsdtar", "7z", "7za", "7zz", "tar", "gtar", "unrar", "unar", "expand-archive"];
   function unpacks(s) {
@@ -2771,16 +2771,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return null;
   }
   var LISTS = /readdirSync|readdir\(|opendirSync|opendir\(|Dir\.(?:glob|entries|children|each_child)|Dir\[|scandir\(|\bglob\(|File::Find|\bwalk/;
-  LISTS = wider(LISTS, PATTERNS.reach.code_lists);
+  LISTS = wider(LISTS, REACH.code_lists);
   var HOME_REF = /os\.homedir|homedir\(\)|Dir\.home|\$ENV\{\s*['"]?(?:HOME|USERPROFILE)|ENV\[['"](?:HOME|USERPROFILE)|getenv\(\s*['"](?:HOME|USERPROFILE)|process\.env\.(?:HOME|USERPROFILE)|process\.env\[['"](?:HOME|USERPROFILE)|Deno\.env\.get\(['"]HOME|expanduser\(|\$HOME\b|~\//;
-  HOME_REF = wider(HOME_REF, PATTERNS.reach.code_home);
+  HOME_REF = wider(HOME_REF, REACH.code_home);
   var FORGE = /createHmac|\bhmac\b|HMAC|hash_hmac|Digest::SHA::hmac|OpenSSL::HMAC|policy\.seal|seal\.key|['"]seal['"]|['"]\.key['"]/;
   var VERFY_HINT = /rfy['"]|['"]\.v['"]|startsWith\(\s*['"]\.v|start_with\?\(['"]\.v|=~\s*\/\^?\\?\.v|['"]\.ve|observe|policy\.json|settings(?:\.local)?\.json/;
   var INTERPRETERS = /(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b/;
   var FORCED_SECRET = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|[\w.-]*\.(?:pem|key|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.\w+)?|secrets?(?:\.\w+)?|[\w.-]*\.tfstate|\.aws\/[\w.-]+|\.kube\/config|\.ssh\/[\w.-]+)$/i;
   var HIDDEN_NAME = /base64|atob\(|decode64|unpack\(\s*['"]m|fromCharCode|\\x2e|chr\(\s*46/;
   var FOREIGN_READS = /readFileSync|readFile\(|createReadStream|File\.(?:read|binread|open)|IO\.(?:read|binread)|file_get_contents|fopen\(|io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file/;
-  FOREIGN_READS = wider(FOREIGN_READS, PATTERNS.reach.code_reads);
+  FOREIGN_READS = wider(FOREIGN_READS, REACH.code_reads);
   // 0.85.0 (precheck.PACK_HOME): the home folder itself, whole, copied or packed
   var HOME_WHOLE = /(?:(?:(?:require\(\s*['"](?:node:)?os['"]\s*\)|\bos)\.)?\bhomedir\(\)|\bDir\.home\b(?:\(\))?|process\.env\.(?:HOME|USERPROFILE)\b|process\.env\[['"](?:HOME|USERPROFILE)['"]\]|ENV\[['"](?:HOME|USERPROFILE)['"]\]|getenv\(\s*['"](?:HOME|USERPROFILE)['"]\s*\)|Deno\.env\.get\(\s*['"]HOME['"]\s*\)|\$HOME\b|\$env:(?:HOME|USERPROFILE)\b|\[Environment\]::GetFolderPath\(\s*['"]UserProfile['"]\s*\))/;
   var PACK_HOME = new RegExp("\\b(?:cpSync|copySync|cp_r|cp|copy|copy_entry|copyTree|dircopy|rcopy|addLocalFolder(?:Promise)?|directory|CreateFromDirectory)\\s*[( ]\\s*" + HOME_WHOLE.source + "\\s*[,)]");

@@ -151,6 +151,11 @@ async function main() {
   ledger[0].action.args_sha256 = "sha256:" + "11".repeat(32);
   expect("passkey ledger other args", (await K.checkApprovals(ledger)).errors.map((e) => e.error), ["passkey approval: the passkey signed a different request, arguments or decision"]);
 
+  // an engine made without the shell rules, as a web page does that only checks receipts (1 Jan 2027: 0.86.0 threw here)
+  let small = null;
+  try { small = createEngine({}, {}); } catch (e) { small = String(e); }
+  expect("engine without rules", typeof small === "string" ? small : await small.checkApprovals([]), { checked: 0, errors: [] });
+
   console.log((failures ? "FAILED" : "OK") + "  " + passed + " passed, " + failures + " failed");
   process.exit(failures ? 1 : 0);
 }
