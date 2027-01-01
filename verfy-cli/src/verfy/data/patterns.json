@@ -440,6 +440,13 @@
    "Names the program or the code that a package manager starts on each of its commands."
   ],
   [
+   "VFY-SH-059",
+   "ask",
+   "\\brclone\\s+(?:-\\S+\\s+)*(?:purge|delete|deletefile|rmdirs)\\b(?![^\\n;|&]*--dry-run)|\\brestic\\b[^\\n;|&]*\\s(?:forget|prune)\\b(?![^\\n;|&]*--dry-run)|\\bborg\\s+(?:-\\S+\\s+)*(?:delete|prune)\\b(?![^\\n;|&]*--dry-run)|\\bkopia\\s+(?:snapshot\\s+(?:delete|expire)|repository\\s+delete)\\b|\\bduplicity\\s+remove-",
+   "",
+   "Deletes backups or files kept in another place."
+  ],
+  [
    "VFY-SH-026",
    "ask",
    "(?:^|[\\s;&|(/])security\\s+(?:-[pqv]\\s+\\S*\\s*)*-i\\b",

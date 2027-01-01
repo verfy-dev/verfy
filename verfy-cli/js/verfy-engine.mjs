@@ -2331,9 +2331,10 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var used = !subs.length;
     while (i < a.length) {
       x = a[i++];
+      if (has(["pip", "pip3", "uv"], n) && (x === "--find-links" || x === "-f") && used && i < a.length) { out.push(a[i++]); continue; }
       if (has(REACH.install_values, x) || (has(["npm", "pnpm"], n) && x === "-w")) { i += 1; continue; }
       if (x.charAt(0) === "-") {
-        v = /^--(?:path|editable|requirement|install-extension|with)=/.test(x) ? x.slice(x.indexOf("=") + 1) : null;
+        v = /^--(?:path|editable|requirement|install-extension|with|find-links)=/.test(x) ? x.slice(x.indexOf("=") + 1) : null;
         if (v && used) out.push(v);
         continue;
       }
@@ -2357,7 +2358,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (has(["truncate", "shred", "clear-content", "clc"], n)) return ops;
     if (n === "dd" && a.some(function (x) { return /^if=\/dev\/(?:null|zero|u?random)$/.test(x); })) return a.filter(function (x) { return x.indexOf("of=") === 0; }).map(function (x) { return x.slice(3); });
     if (has(["cp", "install", "copy", "copy-item"], n) && has(["/dev/null", "NUL", "nul"], ops[0])) return ops.slice(1);
-    if (n === "tee" && has(s.inp, "/dev/null")) return ops;
+    if (n === "tee" && !has(a, "-a") && !has(a, "--append")) return ops;
     var nothing = has(["", ":", "true"], n) || (has(["echo", "printf"], n) && !a.some(function (x) { return !has(["-n", "-e", "-ne", "-en", "--"], x) && x.trim(); })) ||
       (n === "cat" && ops.length === 1 && ops[0] === "/dev/null");
     if (!nothing) return [];

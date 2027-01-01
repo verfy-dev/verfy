@@ -131,7 +131,24 @@
   "yarn config set yarnPath ./x.cjs": "ask",
   "npm config set script-shell ./x.sh": "ask",
   "npm config set fund false": "allow",
-  "rm -f ~/.v*": "deny"
+  "rm -f ~/.v*": "deny",
+  "rclone purge remote:b": "ask",
+  "rclone delete r:b --dry-run": "allow",
+  "restic forget --prune --keep-last 1": "ask",
+  "restic -r /srv/r prune": "ask",
+  "restic snapshots": "allow",
+  "borg prune --keep-daily 7 r": "ask",
+  "borg list r": "allow",
+  "pip install --no-index --find-links /tmp/w x": "ask",
+  "pip install --find-links ./wheels x": "allow",
+  "echo | tee app.db": "ask",
+  "echo a | tee -a app.db": "allow",
+  "npm test | tee out.log": "allow",
+  "IFS=,; c=rm,-rf; $c ~": "deny",
+  "run() { echo \"+ $*\"; \"$@\"; }; run npm test": "allow",
+  "run() { echo \"+ $*\"; \"$@\"; }; run rm -rf ~": "deny",
+  "opts=(-la); ls \"${opts[@]}\" src": "allow",
+  "local_cmd() { local a=$1; shift; \"$a\" \"$@\"; }; local_cmd rm -rf ~": "deny"
  },
  "scripts": [
   {

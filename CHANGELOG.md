@@ -22,7 +22,8 @@ more rule for each trick.
   `fetch(..., JSON.stringify(process.env))` and the same in Ruby, PHP, Perl and Go. Found while closing the above. Not one of 7,274
   files of well-known Node and Python libraries is taken for it.
 - **A package from outside the project is asked about** (`pip install /tmp/x.whl`, `npm i ../other`, `cargo install --path /tmp/x`, a `.vsix`;
-  VFY-SH-060), and so is **a database that is emptied** (`truncate -s 0 *.db`, `: > app.db`; VFY-SH-059).
+  VFY-SH-060), and so are **a database that is emptied** (`truncate -s 0 *.db`, `: > app.db`) and **backups that are deleted**
+  (`restic forget --prune`, `rclone purge`, `borg prune`; VFY-SH-059).
 - **Build files:** a Vagrantfile's triggers, `yarnPath` and yarn plugins from elsewhere, npm's `script-shell` and `node-options`, and a Java
   agent in `gradle.properties` or `.mvn/jvm.config` are read when they are written.
 - **Fewer needless questions.** `npm publish --dry-run` and `cargo publish --dry-run` pass. `python - <<'EOF'` is read line by line, as a

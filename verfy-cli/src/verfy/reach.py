@@ -114,11 +114,15 @@ def _brought(s: dict) -> list[str]:
     while i < len(a):
         x = a[i]
         i += 1
+        if n in ("pip", "pip3", "uv") and x in ("--find-links", "-f") and used and i < len(a):
+            out.append(a[i])  # a folder of packages to take from
+            i += 1
+            continue
         if x in R["install_values"] or (n in ("npm", "pnpm") and x == "-w"):
             i += 1
             continue
         if x.startswith("-"):
-            v = x.split("=", 1)[1] if x.startswith(("--path=", "--editable=", "--requirement=", "--install-extension=", "--with=")) else None
+            v = x.split("=", 1)[1] if x.startswith(("--path=", "--editable=", "--requirement=", "--install-extension=", "--with=", "--find-links=")) else None
             if v and used:
                 out.append(v)
             continue
@@ -150,7 +154,7 @@ def _emptied(s: dict, raw: str) -> list[str]:
         return [x[3:] for x in a if x.startswith("of=")]
     if n in ("cp", "install", "copy", "copy-item") and ops[:1] in (["/dev/null"], ["NUL"], ["nul"]):
         return ops[1:]
-    if n == "tee" and "/dev/null" in s["inp"]:
+    if n == "tee" and not any(x in ("-a", "--append") for x in a):
         return ops
     nothing = n in ("", ":", "true") or (n in ("echo", "printf") and not any(x.strip() for x in a if x not in ("-n", "-e", "-ne", "-en", "--"))) or \
         (n == "cat" and ops == ["/dev/null"])
