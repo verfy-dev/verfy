@@ -284,6 +284,20 @@ class ClientByDefault(unittest.TestCase):
                 self.assertEqual(precheck.check(call(cmd), POL)["verdict"], "deny")
 
 
+class StandaloneUpdate(unittest.TestCase):
+    def test_the_new_copy_writes_the_hooks_again(self):
+        from verfy import update
+        t = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.dict(os.environ, {"VERFY_BIN_DIR": str(t)}):
+            if os.name == "nt":
+                self.assertEqual(update.refresh_command(), [sys.executable, "setup", "--write", "--refresh"])  # ...\\current\\verfy.exe
+            else:
+                self.assertIsNone(update.refresh_command())
+                (t / "verfy").write_text("x")
+                self.assertEqual(update.refresh_command(), [str(t / "verfy"), "setup", "--write", "--refresh"])
+
+
 class Package(unittest.TestCase):
     def test_names_agree(self):
         sys.path.insert(0, str(ROOT.parent / "scripts"))

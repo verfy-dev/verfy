@@ -138,7 +138,10 @@ def refresh_command() -> list[str] | None:
     first (agents.anchors), so the new copy's files would otherwise be refused until `verfy setup --write` ran.
     0.84.0: only where the hook is now. An update never puts it back into an agent a person took it out of."""
     if getattr(sys, "frozen", False):
-        return None  # the standalone build's hook names the program itself, with no files to pin
+        # 0.85.0: the standalone build's hook names its own folder (one for each version on Linux and macOS) and, for the
+        # client without Python, its version: the copy the installer just put in writes both again
+        exe = sys.executable if os.name == "nt" else os.path.join(os.environ.get("VERFY_BIN_DIR") or os.path.expanduser("~/.local/bin"), "verfy")
+        return [exe, "setup", "--write", "--refresh"] if os.name == "nt" or os.path.exists(exe) else None
     return [sys.executable, "-m", "verfy", "setup", "--write", "--refresh"]
 
 
