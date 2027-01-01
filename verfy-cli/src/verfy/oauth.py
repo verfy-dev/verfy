@@ -9,8 +9,9 @@ client, with no dependency:
 3. a client registered on the fly (RFC 7591) when the server allows it, or ``--client-id`` when it does not;
 4. the authorization code flow with PKCE (S256) and the ``resource`` parameter (RFC 8707), in the person's own browser,
    answered on a loopback address only this computer can reach (RFC 8252); the ``state`` is checked;
-5. the token kept in ``~/.verfy/oauth``: on Windows encrypted with DPAPI for this user, elsewhere readable by its owner
-   only (0600). It is refreshed when it runs out, and never put on a command line or in a config.
+5. the token kept for this user only: on Windows in ``~/.verfy/oauth`` encrypted with DPAPI; on macOS in the Keychain and
+   on Linux in the Secret Service (GNOME Keyring, KWallet) when one answers (0.86.0), with only the server's address in
+   ``~/.verfy/oauth``; without one, in a file there only its owner can read (0600). It is refreshed when it runs out, and never put on a command line or in a config.
 
 ``verfy oauth login URL`` signs in once; ``verfy proxy --url URL --oauth`` (``verfy setup --write`` adds it for a
 server signed in to) then sends the token on every request and refreshes it. Only https endpoints are used, except a
@@ -80,13 +81,102 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
         ctypes.windll.kernel32.LocalFree(dst.pbData)
 
 
+SERVICE = "verfy-oauth"
+PART = 2000  # `security -i` reads lines of at most 4096 characters
+KEYRING_TIMEOUT = 8.0  # a locked keyring asks in a window; a hook or a server on its own has nobody to answer
+
+
+def _run(argv: list[str], text: str = "") -> tuple[int, str]:
+    import subprocess
+    try:
+        p = subprocess.run(argv, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KEYRING_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return p.returncode, p.stdout
+
+
+def _keyring(home: Path) -> str | None:
+    """'keychain' (macOS) or 'secret-service' (Linux) when this is the account's own Verfy folder and the system's own
+    program for it is there; a folder elsewhere (a container, a test) keeps its tokens beside it."""
+    if sys.platform == "win32":
+        return None
+    try:
+        import pwd
+        own = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".verfy"
+        if os.path.realpath(home) != os.path.realpath(own):
+            return None
+    except (ImportError, KeyError, OSError):
+        return None
+    if sys.platform == "darwin":
+        return "keychain" if os.access("/usr/bin/security", os.X_OK) else None
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and os.access("/usr/bin/secret-tool", os.X_OK):
+        return "secret-service"
+    return None
+
+
+def _keyring_put(kind: str, key: str, raw: bytes) -> int | None:
+    """Put ``raw`` in the system's store, never on a command line; the number of parts, or None when it did not take it."""
+    text = base64.b64encode(raw).decode("ascii")
+    parts = [text[i:i + PART] for i in range(0, len(text), PART)]
+    for i, part in enumerate(parts):
+        if kind == "keychain":
+            code, _ = _run(["/usr/bin/security", "-i"], f"add-generic-password -U -a {key}.{i} -s {SERVICE} -w {part}\n")
+        else:
+            code, _ = _run(["/usr/bin/secret-tool", "store", f"--label=Verfy: sign-in to an MCP server ({i + 1} of {len(parts)})",
+                            "service", SERVICE, "account", f"{key}.{i}"], part)
+        if code:
+            return None
+    return len(parts) if _keyring_get(kind, key, len(parts)) == raw else None
+
+
+def _keyring_get(kind: str, key: str, parts: int) -> bytes | None:
+    out = []
+    for i in range(min(parts, 64)):
+        if kind == "keychain":
+            code, text = _run(["/usr/bin/security", "find-generic-password", "-a", f"{key}.{i}", "-s", SERVICE, "-w"])
+        else:
+            code, text = _run(["/usr/bin/secret-tool", "lookup", "service", SERVICE, "account", f"{key}.{i}"])
+        if code or not text.strip():
+            return None
+        out.append(text.strip())
+    try:
+        return base64.b64decode("".join(out), validate=True)
+    except ValueError:
+        return None
+
+
+def _keyring_drop(kind: str, key: str, parts: int, start: int = 0) -> None:
+    for i in range(start, min(parts, 64)):
+        if kind == "keychain":
+            _run(["/usr/bin/security", "delete-generic-password", "-a", f"{key}.{i}", "-s", SERVICE])
+        else:
+            _run(["/usr/bin/secret-tool", "clear", "service", SERVICE, "account", f"{key}.{i}"])
+
+
+def _kept(path: Path) -> dict:
+    """What the file of a server holds now: {} when there is none."""
+    try:
+        body = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def save(home: Path, record: dict) -> Path:
     from .fileio import atomic_write
     raw = json.dumps(record).encode("utf-8")
+    key = _key(record["url"])
+    kind = _keyring(home)
+    had = _kept(_dir(home) / f"{key}.json")
+    parts = _keyring_put(kind, key, raw) if kind else None
     if sys.platform == "win32":
-        body = {"v": 1, "dpapi": base64.b64encode(_dpapi(raw, True)).decode("ascii")}
+        body: dict = {"v": 1, "dpapi": base64.b64encode(_dpapi(raw, True)).decode("ascii")}
+    elif kind and parts:
+        body = {"v": 2, "keyring": kind, "key": key, "parts": parts, "url": record["url"]}
     else:
         body = {"v": 1, "plain": record}
+    if had.get("keyring") and isinstance(had.get("parts"), int):  # a longer or older one leaves nothing behind
+        _keyring_drop(had["keyring"], key, had["parts"], parts or 0)
     path = _dir(home) / f"{_key(record['url'])}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -102,6 +192,12 @@ def _decode(body: dict) -> dict | None:
         if sys.platform != "win32":
             return None
         rec = json.loads(_dpapi(base64.b64decode(body["dpapi"]), False).decode("utf-8"))
+    elif body.get("keyring") in ("keychain", "secret-service"):
+        key, parts = body.get("key"), body.get("parts")
+        if not (isinstance(key, str) and key.isalnum() and isinstance(parts, int)):
+            return None
+        raw = _keyring_get(body["keyring"], key, parts)
+        rec = json.loads(raw.decode("utf-8")) if raw else None
     else:
         rec = body.get("plain")
     return rec if isinstance(rec, dict) else None
@@ -117,6 +213,9 @@ def load(home: Path, url: str) -> dict | None:
 def logout(home: Path, url: str) -> bool:
     path = _dir(home) / f"{_key(url)}.json"
     if path.exists():
+        had = _kept(path)
+        if had.get("keyring") and isinstance(had.get("parts"), int):
+            _keyring_drop(had["keyring"], _key(url), had["parts"])
         path.unlink()
         return True
     return False

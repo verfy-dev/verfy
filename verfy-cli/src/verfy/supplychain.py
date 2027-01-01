@@ -78,7 +78,33 @@ CI_PATHS = ("*/.github/workflows/*.yml", "*/.github/workflows/*.yaml", "*/.githu
             "*/.github/actions/*/action.yaml", "*/.circleci/config.yml", "*/.buildkite/*.yml", "*/.gitea/workflows/*.yml",
             "*/.forgejo/workflows/*.yml")
 INDEX_FILES = re.compile(r"^(?:requirements[\w.-]*\.(?:txt|in)|constraints[\w.-]*\.txt|pip\.conf|pip\.ini|\.npmrc|\.yarnrc(?:\.yml)?|"
-                         r"\.pypirc|uv\.toml|pyproject\.toml|poetry\.toml|pipfile)$", re.I)
+                         r"\.pypirc|uv\.toml|pyproject\.toml|poetry\.toml|pipfile|gradle\.properties)$", re.I)
+# 0.86.0 (an outside test of 0.85.0): settings that name a program or a file of code a tool starts on every command
+SHELLS = r"(?:(?:/usr)?/bin/|/usr/local/bin/|C:\\+Program Files\\+Git\\+(?:usr\\+)?bin\\+)?(?:bash|sh|zsh|dash|pwsh|powershell|cmd)(?:\.exe)?"
+
+
+def _runs_this(base: str, added: str) -> list[str]:
+    """What a package manager's or build tool's settings make it run each time: `yarnPath`, a yarn plugin from elsewhere,
+    npm's `script-shell` and `node-options`, a Java agent."""
+    out = []
+    val = r"\s*[:=\s]\s*[\"']?([^\"'\n#]+?)[\"']?\s*(?:#.*)?$"
+    for m in re.finditer(r"^\s*(?:yarnPath|yarn-path|\"yarn-path\")" + val, added, re.M):
+        if not re.match(r"^(?:\./)?\.yarn/releases/yarn-[\w.-]+\.[cm]?js$", m.group(1)):
+            out.append(f"makes every `yarn` command run {m.group(1)[:120]}")
+    if base.startswith(".yarnrc"):
+        for m in re.finditer(r"^\s*-?\s*path\s*:\s*[\"']?([^\"'\n#]+?)[\"']?\s*$", added, re.M):
+            if not re.match(r"^(?:\./)?\.yarn/plugins/[\w@./-]+\.[cm]?js$", m.group(1)) or ".." in m.group(1):
+                out.append(f"loads the code in {m.group(1)[:120]} into every `yarn` command")
+    for m in re.finditer(r"^\s*(script-shell|shell|git|onload-script)" + val, added, re.M):
+        if base == ".npmrc" and not re.fullmatch(SHELLS if "shell" in m.group(1) else r"git(?:\.exe)?|(?:/usr)?/bin/git", m.group(2), re.I):
+            out.append(f"makes npm run {m.group(2)[:120]} ({m.group(1)})")
+    for m in re.finditer(r"^\s*node-options" + val, added, re.M):
+        if re.search(r"(?:^|\s)(?:-r|--require|--import|--loader|--experimental-loader)\b", m.group(1)):
+            out.append(f"loads code into every program npm starts (node-options {m.group(1)[:120]})")
+    m = re.search(r"-(?:javaagent|agentpath):([^\s\"',]+)", added)
+    if m and base in ("gradle.properties", "jvm.config", "maven.config"):
+        out.append(f"loads the Java agent {m.group(1)[:120]} into every build")
+    return out
 
 NET = re.compile(r"\b(?:curl|wget|nc|ncat|socat|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|rsync|ftp)\b|"
                  r"urllib|requests\.|http\.client|httpx|\bfetch\s*\(|axios|https?\.(?:request|get)\s*\(|socket\.|/dev/tcp/", re.I)
@@ -119,7 +145,7 @@ def kind_of(path: str) -> str | None:
     for pat in CI_PATHS:
         if fnmatch.fnmatchcase(low, pat) or fnmatch.fnmatchcase(low, pat.replace("*/", "*", 1)):
             return "GitHub Actions" if "/.github/" in low else "CI"
-    if INDEX_FILES.match(base):
+    if INDEX_FILES.match(base) or low.endswith(("/.mvn/jvm.config", "/.mvn/maven.config")):
         return "index"
     from .buildfiles import kind_of as build_kind  # 0.85.0: Meson, Bazel, Ninja, MSBuild, go generate and some sixty more
     return build_kind(p.rsplit("/", 1)[-1], low)
@@ -277,6 +303,17 @@ def _lifecycle(new: str | None, added: str, before: str | None) -> list[str]:
     return sorted(k for k, v in now.items() if old.get(k) != v and not HARMLESS.match(v.strip()))
 
 
+def _as_code(path: str, added: str, show: str, scan_factory, here: str) -> list[dict]:
+    """Code written now and run later by the agent: only what Verfy would block when it runs."""
+    from .scripts import lang_of
+    lang = lang_of(path, added)
+    if not lang or not added.strip():
+        return []
+    scan = scan_factory()
+    scan.code(added, lang, f"{show} (as written now)", True, 1, here)
+    return [_f("VFY-SCRIPT-007", "deny", f"Writes code that Verfy would block when it runs. {f['message']}") for f in scan.out if f["verdict"] == "deny"][:4]
+
+
 def check_write(path: str, added: str, whole: str | None, before: str | None, scan_factory, here: str) -> list[dict]:
     """Findings for writing ``added`` into ``path`` (``whole``: the file afterwards, when known)."""
     kind = kind_of(path)
@@ -287,18 +324,12 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
         return [_f("VFY-SELF-014", "deny", f"Writes disableAllHooks into {show}: it turns off every hook, Verfy's too. "
                                           "Make this change yourself if you meant it.")]
     if kind is None:
-        # written now, run later by the agent: only what Verfy would block when it runs
-        from .scripts import lang_of
-        lang = lang_of(path, added)
-        if lang and added.strip():
-            scan = scan_factory()
-            scan.code(added, lang, f"{show} (as written now)", True, 1, here)
-            for f in scan.out:
-                if f["verdict"] == "deny":
-                    out.append(_f("VFY-SCRIPT-007", "deny", f"Writes code that Verfy would block when it runs. {f['message']}"))
-            return out[:4]
-        return out
+        return _as_code(path, added, show, scan_factory, here)
+    if kind == "go generate":  # a program of its own too, which the agent may run
+        out += _as_code(path, added, show, scan_factory, here)
     if kind == "index":
+        for what in _runs_this(show.rsplit("/", 1)[-1].lower(), added):
+            out.append(_f("VFY-SUPPLY-005", "ask", f"Writes a setting into {show} that {what}: it runs on this computer and on every one that uses the project."))
         if show.lower().endswith("pyproject.toml"):
             for url in _build_requires(whole or added):
                 out.append(_f("VFY-SUPPLY-004", "deny", f"Puts {url} in the build requirements of {show}: `pip install .` "
@@ -311,7 +342,7 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
             out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}: {why[1]}."))
         return out
     if kind not in READ_HERE:
-        return _build_file(kind, show, added, whole, before, scan_factory, here)
+        return (out + _build_file(kind, show, added, whole, before, scan_factory, here))[:4]
     why = risky(added)
     if why:
         out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}, which {kind} runs later without being asked: {why[1]}."))

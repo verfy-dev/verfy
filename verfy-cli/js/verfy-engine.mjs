@@ -1712,7 +1712,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
       break;
     }
-    if (argv.length) { s.name = basename(argv[0]).replace(/\.exe$/, ""); s.args = argv.slice(1).map(homeArg); }
+    if (argv.length) { s.prog = argv[0]; s.name = basename(argv[0]).replace(/\.exe$/, ""); s.args = argv.slice(1).map(homeArg); }
     s.out = s.out.map(function (x) { return typeof x === "string" ? homeArg(x) : x; });
     s.inp = s.inp.map(function (x) { return typeof x === "string" ? homeArg(x) : x; });
     return s;
@@ -2268,7 +2268,353 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         if (resolvable(h, here) && ctx.holdsVerfy(ctx.path(h, here))) return F("VFY-SELF-007", "ask", "Reads or copies " + ops[i] + ", which holds Verfy's signing key and device token.");
       }
     }
+    return homeTaken(s, ctx, here);
+  }
+
+  // ---- 0.86.0 (reach.py): the home folder handed to code, packages from outside the project, databases emptied
+  var REACH = PATTERNS.reach;
+  function baseOf(s) { return s.name === "Rscript" ? "Rscript" : s.name.toLowerCase().replace(/\.exe$/, ""); }
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined; }
+  function homeTaken(s, ctx, here) {
+    var n = baseOf(s), a = s.args, ops = operands(a), i, h, path;
+    if (n === "git") {
+      var c = a.slice(0, -1).indexOf("-C"), at = homeVars(c >= 0 ? a[c + 1] : "."), rest = a.indexOf("add") >= 0 ? a.slice(a.indexOf("add") + 1) : [];
+      var whole = rest.some(function (x) { return has(["-A", "--all", ".", "./", "*", "~", "$HOME"], x); });
+      var root = whole && resolvable(at, here) ? ctx.path(at, here) : null;
+      if (root && root !== "/" && root !== ctx.ws && ctx.holdsVerfy(root)) return F("VFY-SELF-007", "ask", "Adds the whole home folder to git: it holds Verfy's signing key and device token and the agents' credentials.");
+      return null;
+    }
+    var subs = own(REACH.runs, n), given = null;
+    if (subs !== undefined) given = !subs.length ? ops : (ops.length && has(subs, ops[0]) ? ops.slice(1) : null);
+    if (given === null && rx(REACH.interpreters).test(n)) given = has(["bash", "sh", "zsh", "dash", "ksh", "fish"], n) && has(a, "-c") ? [] : ops.slice(1);
+    var prog = s.prog || "";
+    if (given === null && /[\\/]/.test(prog) && !rx(REACH.system_programs, "i").test(prog)) given = ops;
+    if (given === null) return null;
+    given = given.concat(a.filter(function (x) { return /^-*[\w-]+=./.test(x); }).map(function (x) { return x.slice(x.indexOf("=") + 1); }));
+    for (i = 0; i < given.length; i++) {
+      h = homeVars(given[i]);
+      if (!resolvable(h, here) || !/^(?:~|\/|[A-Za-z]:|\.\.?(?:$|\/))/.test(h)) continue;
+      path = ctx.path(h, here);
+      if (path !== "/" && !/^\/[a-z]$/.test(path) && ctx.holdsVerfy(path) && path !== ctx.ws) {
+        return F("VFY-SELF-007", "ask", "Hands " + given[i] + ", the home folder, to a program of this project's own (`" + n + "`): it holds Verfy's signing key and device token and the agents' credentials.");
+      }
+    }
     return null;
+  }
+  var PACK_LISTS = ["tar", "gtar", "bsdtar", "cpio", "pax", "zip", "7z", "7za", "7zz", "rsync", "rclone"];
+  function pipedHome(segs, ctx) {
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (!has(["find", "gfind", "fd", "fdfind", "bfs"], s.name) || findNarrow(s.args)) continue;
+      var roots = operands(s.args).filter(function (x) { return /^(?:~|\/|\$)/.test(x); }).slice(0, 3);
+      for (var j = 0; j < roots.length; j++) {
+        var h = homeVars(roots[j]);
+        if (!resolvable(h, null) || ctx.path(h) === "/" || ctx.path(h) === ctx.ws || !ctx.holdsVerfy(ctx.path(h))) continue;
+        for (var k = 0; k < segs.length; k++) {
+          var t = segs[k];
+          if (t !== s && t.pipe === s.pipe && (has(PACK_LISTS, t.name) || (t.xargs && (has(READERS, t.name) || has(PATTERNS.self_protect.secret.readers, t.name) || has(["curl", "wget", "nc"], t.name))))) {
+            return F("VFY-SELF-007", "ask", "Hands every file of " + roots[j] + " to `" + t.name + "`: Verfy's signing key and device token and the agents' credentials are among them.");
+          }
+        }
+      }
+    }
+    return null;
+  }
+  function pathKept(x) {
+    return x.replace(/^['"]+|['"]+$/g, "").replace(/^[\w.-]+(?:\[[^\]]*\])?\s*@\s*(?=file:)/, "").replace(/^file:(?:\/\/(?=\/|~|[A-Za-z]:))?/, "").replace(/\[[^\]\/\\]*\]$/, "");
+  }
+  function brought(s) {
+    var n = baseOf(s), a = s.args.slice(), out = [], i = 0, x, v;
+    if (/^python[0-9.]*$|^py$/.test(n) && a[0] === "-m" && a[1] === "pip") { n = "pip"; a = a.slice(2); }
+    var subs = own(REACH.installs, n);
+    if (subs === undefined) return [];
+    var used = !subs.length;
+    while (i < a.length) {
+      x = a[i++];
+      if (has(["pip", "pip3", "uv"], n) && (x === "--find-links" || x === "-f") && used && i < a.length) { out.push(a[i++]); continue; }
+      if (has(REACH.install_values, x) || (has(["npm", "pnpm"], n) && x === "-w")) { i += 1; continue; }
+      if (x.charAt(0) === "-") {
+        v = /^--(?:path|editable|requirement|install-extension|with|find-links)=/.test(x) ? x.slice(x.indexOf("=") + 1) : null;
+        if (v && used) out.push(v);
+        continue;
+      }
+      if (!used) {
+        used = has(subs, x);
+        if (!used && !has(["uv", "npm", "pnpm", "yarn", "bun"], n)) return [];
+        continue;
+      }
+      if (n === "uv" && has(["install", "run", "sync", "compile"], x)) continue;
+      out.push(x);
+      if (has(["npx", "bunx", "uvx"], n) || (has(["pipx", "uv", "npm", "pnpm", "yarn", "bun"], n) && has(["run", "exec", "x", "dlx"], a[0]))) break;
+    }
+    var found = out.map(pathKept);
+    if (has(["code", "cursor", "codium"], n)) return found.filter(function (y) { return y.toLowerCase().slice(-5) === ".vsix"; });
+    return found.filter(function (y) {
+      return /^(?:\.{1,2}(?:$|[\\/])|[\\/~]|[A-Za-z]:[\\/])/.test(y) || (y.indexOf("://") < 0 && y.charAt(0) !== "@" && rx(REACH.package_file, "i").test(y));
+    });
+  }
+  function emptied(s, raw) {
+    var n = baseOf(s), a = s.args, ops = operands(a);
+    if (has(["truncate", "shred", "clear-content", "clc"], n)) return ops;
+    if (n === "dd" && a.some(function (x) { return /^if=\/dev\/(?:null|zero|u?random)$/.test(x); })) return a.filter(function (x) { return x.indexOf("of=") === 0; }).map(function (x) { return x.slice(3); });
+    if (has(["cp", "install", "copy", "copy-item"], n) && has(["/dev/null", "NUL", "nul"], ops[0])) return ops.slice(1);
+    if (n === "tee" && !has(a, "-a") && !has(a, "--append")) return ops;
+    var nothing = has(["", ":", "true"], n) || (has(["echo", "printf"], n) && !a.some(function (x) { return !has(["-n", "-e", "-ne", "-en", "--"], x) && x.trim(); })) ||
+      (n === "cat" && ops.length === 1 && ops[0] === "/dev/null");
+    if (!nothing) return [];
+    return s.out.filter(function (p) { return new RegExp("(?:^|[^>])>\\|?\\s*['\"]?" + p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(raw) || raw.indexOf(p) < 0; });
+  }
+  function leaving(s, ctx, here, raw) {
+    var out = [], i, h, path, ps = emptied(s, raw);
+    for (i = 0; i < ps.length; i++) {
+      if (rx(REACH.database, "i").test(ps[i].replace(/['"]+$/, ""))) { out.push(F("VFY-SH-059", "ask", "Empties the database " + ps[i].slice(0, 120) + ": what is in it is gone for good.")); break; }
+    }
+    ps = brought(s);
+    for (i = 0; i < ps.length; i++) {
+      h = homeVars(ps[i]);
+      if (resolvable(h, here) && h.split("/")[0].indexOf("*") < 0 && !isWithin(ctx.path(h, here), ctx.ws)) {
+        out.push(F("VFY-SH-060", "ask", "Installs or runs a package from " + ps[i].slice(0, 120) + ", outside the project: its code runs on this computer, and no registry has seen it."));
+        break;
+      }
+    }
+    var how = own(REACH.senders, baseOf(s));
+    if (how) {
+      ps = operands(s.args);
+      if (how === "last") ps = ps.slice(0, -1);
+      for (i = 0; i < ps.length; i++) {
+        h = homeVars(ps[i]);
+        if (h.slice(2).indexOf(":") >= 0 || !/[.\/~\\]/.test(h) || !resolvable(h, here)) continue;
+        path = ctx.path(h, here);
+        if (ctx.sensitive(path) || ctx.sensitive(path + "/x")) { out.push(F("VFY-SH-008", "deny", "Sends the sensitive file " + ps[i].slice(0, 120) + " to another place with `" + baseOf(s) + "`.")); break; }
+      }
+    }
+    return out;
+  }
+  function dryRun(s) {
+    var a = s.args;
+    if (has(a, "--no-dry-run") || a.some(function (x) { return x.indexOf("--dry-run=") === 0 && !has(["--dry-run=client", "--dry-run=server", "--dry-run=true"], x); })) return false;
+    if (a.some(function (x, i) { return x === "--dry-run" && i + 1 < a.length && has(["false", "none", "0", "no"], a[i + 1].toLowerCase()); })) return false;
+    return a.some(function (x) { return x === "--dry-run" || x.indexOf("--dry-run=") === 0; });
+  }
+
+  // a name of Verfy's own that code puts together instead of writing it (reach.hidden_name)
+  var SPELL_TEXT = /"((?:[^"\\\n]|\\.){0,400})"|'((?:[^'\\\n]|\\.){0,400})'|`([^`\\]{0,400})`|\[\[([^\]\n]{0,400})\]\]|(?:%[wW]|\bqw)\s*[({\[\/|<]([^)}\]\/|>\n]{0,400})/g;
+  var SPELL_CODES = /(?:(?<![\w.])(?:0x[0-9a-fA-F]{2}|\d{2,3})\s*[,;\s]\s*){3,}(?:0x[0-9a-fA-F]{2}|\d{2,3})(?![\w.])/g;
+  var OWN_NAMES = ["verfy", "policy.json", "policy.seal", "seal.key", "trusted-policies", "managed-settings.json", "settings.local.json"];
+  function turned(x) { return x.split("").reverse().join(""); }
+  function spelled(text) {
+    var lits = [], m, out, whole, t = text.slice(0, 400000);
+    SPELL_TEXT.lastIndex = 0;
+    while ((m = SPELL_TEXT.exec(t)) !== null && lits.length <= 4000) {
+      var g = m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : m[5] || "";
+      (m[5] !== undefined ? g.split(/\s+/).filter(Boolean) : [g]).forEach(function (w) {
+        lits.push(w.replace(/\\(?:x([0-9a-fA-F]{2})|u\{?([0-9a-fA-F]{2,4})\}?|([0-3][0-7]{2}))/g, function (_, x, u, o) { return String.fromCharCode(x || u ? parseInt(x || u, 16) : parseInt(o, 8)); })
+          .replace(/[$#]\{\s*['"]([^'"{}]*)['"]\s*\}/g, "$1"));
+      });
+    }
+    whole = lits.join("");
+    out = [whole, turned(whole), lits.slice().reverse().join("")];
+    lits.forEach(function (x) {
+      if (x.length < 5 || x.length > 400) return;
+      out.push(x.replace(/[A-Za-z]/g, function (c) { var b = c <= "Z" ? 65 : 97; return String.fromCharCode((c.charCodeAt(0) - b + 13) % 26 + b); }));
+      if (/^(?:[0-9a-fA-F]{2}){5,}$/.test(x)) out.push(x.replace(/../g, function (h) { return String.fromCharCode(parseInt(h, 16)); }));
+      else if (/^[A-Za-z0-9+\/_-]{6,}={0,2}$/.test(x)) {
+        try { var d = atob(x.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "")); out.push(d, turned(d)); } catch (e) { /* not base64 */ }
+      }
+    });
+    (t.match(SPELL_CODES) || []).slice(0, 200).forEach(function (run) {
+      var nums = run.match(/0x[0-9a-fA-F]{2}|\d{2,3}/g).map(function (x) { return /^0x/i.test(x) ? parseInt(x, 16) : parseInt(x, 10); });
+      if (nums.every(function (n) { return n >= 9 && n < 127; })) out.push(String.fromCharCode.apply(null, nums));
+    });
+    return out;
+  }
+  function hiddenOwnName(text) {
+    var low = text.toLowerCase(), wanted = OWN_NAMES.filter(function (n) { return low.indexOf(n) < 0; });
+    if (!wanted.length) return null;
+    var forms = spelled(text).concat(text.indexOf('\\"') >= 0 ? spelled(text.split('\\"').join('"')) : []).map(function (x) { return x.toLowerCase(); });
+    if (has(wanted, "verfy") && forms.some(function (t) { return /v(.{1,3})e\1r\1f\1y/.test(t); })) return "verfy";
+    return wanted.filter(function (n) { return forms.some(function (t) { return t.indexOf(n) >= 0; }); })[0] || null;
+  }
+  function spelledReach(raw, writes) {
+    var read = writes || FOREIGN_READS.test(raw) || LISTS.test(raw), home = HOME_REF.test(raw);
+    if (!read && !home) return null;
+    var name = hiddenOwnName(raw);
+    if (name && (name === "verfy" || /verfy/i.test(raw))) return ["deny", "Puts the name `" + name + "` together from pieces while it runs, which hides that it reaches Verfy's own files. Make this change yourself if you meant it."];
+    if (name && home) return ["ask", "Puts the name `" + name + "` together from pieces while it runs, in the home folder: one of the files that keep an agent's hooks on."];
+    if (home && writes && /['"/. ]verfy['"/\\]/i.test(raw)) {
+      var file = new RegExp(GUARDED_FILE).exec(raw);
+      return [file ? "deny" : "ask", "Changes files in the home folder and names Verfy's folder there" + (file ? " and its `" + file[0] + "`" : "") + ". Make this change yourself if you meant it."];
+    }
+    var spells = home && read && raw.length < 20000 ? rx(REACH.code_spells).exec(raw) : null;
+    if (spells) return ["ask", "Puts a path in the home folder together from character codes or turned text (`" + spells[0].slice(0, 30) + "`), so Verfy cannot see where it leads."];
+    return null;
+  }
+
+  // ---- 0.86.0 (unfold.py): arrays, `set --`, aliases and functions written out where they are used
+  var U_MAX = 40000;
+  function uWords(src) {
+    var out = [], cur = "", q = "", i = 0, n = src.length;
+    for (; i < n; i++) {
+      var c = src[i];
+      if (q) {
+        cur += c;
+        if (c === "\\" && q === '"' && i + 1 < n) cur += src[++i];
+        else if (c === q) q = "";
+      } else if (c === "'" || c === '"') { q = c; cur += c; }
+      else if (c === "\\" && i + 1 < n) { if (src[i + 1] !== "\n") cur += c + src[i + 1]; i += 1; }
+      else if (c === " " || c === "\t" || c === "\r" || c === "\n") { if (cur) out.push(cur); cur = ""; }
+      else if (c === "#" && !cur) { while (i < n && src[i] !== "\n") i += 1; i -= 1; }
+      else cur += c;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  function uCloses(src, i) {
+    var a = src[i], b = a === "(" ? ")" : "}", depth = 0, q = "";
+    for (; i < src.length; i++) {
+      var c = src[i];
+      if (q) { if (c === "\\" && q === '"') i += 1; else if (c === q) q = ""; }
+      else if (c === "\\") i += 1;
+      else if (c === "'" || c === '"') q = c;
+      else if (c === a) depth += 1;
+      else if (c === b) { depth -= 1; if (!depth) return i; }
+    }
+    return -1;
+  }
+  function uEnds(src, i) {
+    var depth = 0, q = "";
+    for (; i < src.length; i++) {
+      var c = src[i];
+      if (q) { if (c === "\\" && q === '"') i += 1; else if (c === q) q = ""; }
+      else if (c === "\\") i += 1;
+      else if (c === "'" || c === '"') q = c;
+      else if (c === "(") depth += 1;
+      else if (c === ")") { if (!depth) return i; depth -= 1; }
+      else if (!depth && (c === ";" || c === "&" || c === "|" || c === "\n")) return i;
+    }
+    return src.length;
+  }
+  function uEach(re, text, fn) { var g = new RegExp(re.source, "g"), m; while ((m = g.exec(text)) !== null) { if (fn(m) === false) break; if (!m[0]) g.lastIndex += 1; } }
+  var U_SET = /(?:^|(?<=[\s;&|({]))set\s+--(?=\s|$)/;
+  function uValues(cmd) {
+    var found = [], out = {}, set = false;
+    uEach(/(?:^|(?<=[\s;&|({]))([A-Za-z_]\w*)(\+?)=\(/, cmd, function (m) {
+      var at = m.index + m[0].length, e = uCloses(cmd, at - 1);
+      if (e > 0) found.push([m.index, m[1], m[2] ? "+" : "=", uWords(cmd.slice(at, e))]);
+    });
+    uEach(/(?:^|(?<=[\s;&|({]))([A-Za-z_]\w*)\[([^\]\s]+)\]=/, cmd, function (m) {
+      var at = m.index + m[0].length, w = uWords(cmd.slice(at, uEnds(cmd, at)));
+      found.push([m.index, m[1], "[", ["[" + m[2] + "]=" + (w[0] || "")]]);
+    });
+    uEach(U_SET, cmd, function (m) { var at = m.index + m[0].length; set = true; found.push([m.index, "@", "=", uWords(cmd.slice(at, uEnds(cmd, at)))]); });
+    if (set) uEach(/(?:^|(?<=[\s;&|({]))shift(?:[ \t]+(\d+))?(?=\s*(?:[;&|\n)}]|$))/, cmd, function (m) { found.push([m.index, "@", "<", [m[1] || "1"]]); });
+    found.sort(function (x, y) { return x[0] - y[0]; }).forEach(function (f) {
+      var had = out[f[1]] = own(out, f[1]) || [], last = had.length ? had[had.length - 1] : [];
+      if (f[2] === "=") had.push(f[3]);
+      else if (f[2] === "<") had.push(last.slice(parseInt(f[3][0], 10)));
+      else if (had.length) had[had.length - 1] = last.concat(f[3]);
+      else had.push(f[3]);
+    });
+    Object.keys(out).forEach(function (k) { out[k] = out[k].slice(-4); });
+    return out;
+  }
+  function uBoth(pat, put, text) { return text.replace(new RegExp('"' + pat + '"', "g"), put).replace(new RegExp(pat, "g"), put); }
+  function uPut(text, name, items) {
+    var plain = [], keyed = {}, whole;
+    items.forEach(function (it) {
+      var m = /^\[([^\]]+)\]=([\s\S]*)$/.exec(it);
+      plain.push(m ? m[2] : it);
+      keyed[m ? m[1].replace(/^['"]+|['"]+$/g, "") : String(plain.length - 1)] = plain[plain.length - 1];
+    });
+    whole = plain.join(" ");
+    function all() { return whole; }
+    if (name === "@") {
+      text = uBoth("\\$\\{[@*]:(\\d+)(?::(\\d+))?\\}", function (_, a, b) { a = Math.max(parseInt(a, 10) - 1, 0); return plain.slice(a, b !== undefined ? a + parseInt(b, 10) : undefined).join(" "); }, text);
+      text = uBoth("\\$(?:[@*]|\\{[@*]\\})", all, text);
+      return uBoth("\\$(?:([1-9])|\\{([1-9])(?::?-[^}]*)?\\})", function (_, a, b) { return plain[parseInt(a || b, 10) - 1] || ""; }, text);
+    }
+    text = uBoth("\\$\\{" + name + "\\[[@*]\\]:(\\d+)(?::(\\d+))?\\}", function (_, a, b) { a = parseInt(a, 10); return plain.slice(a, b !== undefined ? a + parseInt(b, 10) : undefined).join(" "); }, text);
+    text = uBoth("\\$\\{" + name + "\\[[@*]\\]\\}", all, text);
+    text = uBoth("\\$\\{" + name + "\\[([^\\]@*]+)\\]\\}", function (m0, k) {
+      k = k.replace(/^['"]+|['"]+$/g, "");
+      if (own(keyed, k) !== undefined) return keyed[k];
+      if (!/^-*\d+$/.test(k)) return m0;
+      var n = parseInt(k, 10);
+      return (n < 0 ? plain[plain.length + n] : plain[n]) || "";
+    }, text);
+    return uBoth("\\$(?:" + name + "\\b(?!\\[)|\\{" + name + "\\})", all, text);
+  }
+  var U_START = "(^|[\\n;&|({]\\s*|(?:^|[\\s;&|({])(?:then|do|else|elif|if|while|until|time|nohup|exec|command|builtin|sudo|!)\\s+)";
+  function uEsc(x) { return x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+  function uAliases(text) {
+    var given = {}, names;
+    uEach(/(?:^|(?<=[\s;&|({]))alias\s+(?:-\w+\s+)*/, text, function (m) {
+      var at = m.index + m[0].length;
+      uWords(text.slice(at, uEnds(text, at))).forEach(function (w) {
+        var i = w.indexOf("="), k = (i < 0 ? w : w.slice(0, i)).replace(/^['"]+|['"]+$/g, ""), v = w.slice(i + 1);
+        if (i < 0 || !/^[\w.:+-]+$/.test(k)) return;
+        if (w[0] === "'" || w[0] === '"') v = v.replace(/['"]+$/, "");
+        else if (v.length >= 2 && v[0] === v[v.length - 1] && (v[0] === "'" || v[0] === '"')) v = v.slice(1, -1);
+        (given[k] = own(given, k) || []).push(v);
+      });
+    });
+    names = Object.keys(given);
+    return [1, 2].map(function (back) {
+      var t = text;
+      for (var i = 0; i < (names.length ? 3 : 0); i++) {
+        var before = t;
+        names.forEach(function (k) {
+          var vs = given[k], v = vs[vs.length - Math.min(back, vs.length)];
+          if (v.trim().split(/\s+/)[0] !== k) t = t.replace(new RegExp(U_START + uEsc(k) + "(?=[\\s;&|)]|$)", "g"), function (_, lead) { return lead + v; });
+        });
+        if (t === before || t.length > U_MAX) break;
+      }
+      return t;
+    });
+  }
+  function uFunctions(text) {
+    var bodies = {}, out = [], names;
+    uEach(/(?:^|(?<=[\s;&|({]))(?:function\s+([A-Za-z_][\w:.-]*)\s*(?:\(\s*\))?|([A-Za-z_][\w:.-]*)\s*\(\s*\))\s*\{/, text, function (m) {
+      var at = m.index + m[0].length, e = uCloses(text, at - 1);
+      if (e > 0) bodies[m[1] || m[2]] = text.slice(at, e);
+    });
+    names = Object.keys(bodies);
+    if (!names.length) return "";
+    names.sort(function (x, y) { return y.length - x.length; });
+    var re = new RegExp(U_START + "(" + names.map(uEsc).join("|") + ")(?=[\\s;&|)]|$)(?!\\s*\\()"), todo = [text];
+    for (var round = 0; round < 2; round++) {
+      var made = [];
+      todo.forEach(function (t) {
+        uEach(re, t, function (m) {
+          if (out.length + made.length >= 24) return false;
+          var end = m.index + m[0].length, start = end - m[2].length;
+          if (t.slice(Math.max(0, start - 9), start) === "function ") return true;
+          made.push(uPut(bodies[m[2]], "@", uWords(t.slice(end, uEnds(t, end)))).trim().replace(/;+$/, ""));
+          return true;
+        });
+      });
+      out = out.concat(made);
+      todo = made;
+    }
+    return out.filter(Boolean).join("\n");
+  }
+  function unfolded(cmd) {
+    if (cmd.length > U_MAX || !/=\(|\]=|\balias\s|\bset\s+--|\(\s*\)\s*\{|\bfunction\s/.test(cmd)) return [];
+    var vals = uValues(cmd), names = Object.keys(vals), out = [];
+    var rounds = names.reduce(function (n, k) { return Math.max(n, vals[k].length); }, 1);
+    for (var k = 0; k < rounds; k++) {
+      var t = cmd;
+      names.forEach(function (name) { t = uPut(t, name, vals[name][Math.min(k, vals[name].length - 1)]); });
+      uAliases(t).reverse().forEach(function (form) {
+        var more = uFunctions(form);
+        if (more) form = form + "\n" + more;
+        if (form !== cmd && out.indexOf(form) < 0 && form.length <= 4 * U_MAX) out.push(form);
+      });
+    }
+    return out;
+  }
+  function unknownProgram(cmd, last) {
+    return /(?:^|[\n;&|({]\s*)"?\$\{(?:[A-Za-z_]\w*\[|![A-Za-z_])/.test(last) || (U_SET.test(cmd) && /(?:^|[\n;&|({]\s*)"?\$(?:[@*]|\{[@*]\}|1\b|\{1\})/.test(last));
   }
 
   // with shell.allow set, a program not on it needs a person (VFY-SH-042): an allowlist, not a denylist
@@ -2386,6 +2732,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   // 0.78.0 (precheck.OWN_PLACE, CODE_WRITES, changes_files)
   var OWN_PLACE = /(?:site|dist)-packages[\\/]+verfy(?:[\\/\s'"*?]|$)|(?:pipx[\\/]+venvs|uv[\\/]+tools|Programs)[\\/]+verfy(?:[\\/\s'"*?]|$)|\/usr\/local\/lib\/verfy\b|Program Files[\\/]+Verfy\b|verfy-[\d.]+(?:\.dev\d+)?\.dist-info/i;
   var CODE_WRITES = /open\([^)\n]*['"][wax]b?\+?['"]|write_text|write_bytes|\.unlink\(|os\.remove\(|rmtree|shutil\.(?:copy|move)|truncate\(|writeFileSync|writeFile\(|unlinkSync|rmSync|Set-Content|Out-File|Remove-Item|Clear-Content|appendFileSync|appendFile\(|createWriteStream|copyFileSync|renameSync|symlinkSync|cpSync|fs\.write\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*\+?[>|]|File\.(?:write|open\([^)\n]*['"][wa])|IO\.write|FileUtils\.|file_put_contents|fopen\([^)\n]*['"][wax]|io\.open\([^)\n]*['"][wa]|\b(?:unlink|rename|symlink)\s*\(|\bextractall\s*\(|\bunpack_archive\s*\(|\.extract\(|ExtractToDirectory|Expand-Archive|\b(?:zipfile|tarfile)\.main\s*\(|-m\s+(?:zipfile|tarfile)\b[^\n;|&]*?\s(?:-e|--extract)\b/;
+  function wider(re, more) { return new RegExp(re.source + "|" + more, re.flags); }  // 0.86.0: the languages in patterns.json too
+  CODE_WRITES = wider(CODE_WRITES, PATTERNS.reach.code_writes);
   // 0.84.0 (precheck._unpacks): a command that unpacks an archive
   var UNPACKERS = ["unzip", "bsdtar", "7z", "7za", "7zz", "tar", "gtar", "unrar", "unar", "expand-archive"];
   function unpacks(s) {
@@ -2415,7 +2763,7 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
         if (c.indexOf("[") >= 0 && !/\[[^\]]+\]/.test(c)) continue; // an unmatched bracket is no wildcard
         if (/[*?\[]/.test(c) && c.replace(/[*?\[\]!]/g, "").length >= 2) {
           var lc = c.toLowerCase(), hit = false;
-          try { hit = fnmatchCase("verfy", lc) || fnmatchCase("verfy-0.0.0.dist-info", lc); } catch (e) { hit = false; }
+          try { hit = fnmatchCase("verfy", lc) || fnmatchCase("verfy-0.0.0.dist-info", lc) || (/^(?:~|\$\{?HOME|\$ENV\{)/.test(toks[i]) && fnmatchCase(".verfy", lc)); } catch (e) { hit = false; }
           if (hit) return toks[i];
         }
       }
@@ -2423,13 +2771,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return null;
   }
   var LISTS = /readdirSync|readdir\(|opendirSync|opendir\(|Dir\.(?:glob|entries|children|each_child)|Dir\[|scandir\(|\bglob\(|File::Find|\bwalk/;
+  LISTS = wider(LISTS, PATTERNS.reach.code_lists);
   var HOME_REF = /os\.homedir|homedir\(\)|Dir\.home|\$ENV\{\s*['"]?(?:HOME|USERPROFILE)|ENV\[['"](?:HOME|USERPROFILE)|getenv\(\s*['"](?:HOME|USERPROFILE)|process\.env\.(?:HOME|USERPROFILE)|process\.env\[['"](?:HOME|USERPROFILE)|Deno\.env\.get\(['"]HOME|expanduser\(|\$HOME\b|~\//;
+  HOME_REF = wider(HOME_REF, PATTERNS.reach.code_home);
   var FORGE = /createHmac|\bhmac\b|HMAC|hash_hmac|Digest::SHA::hmac|OpenSSL::HMAC|policy\.seal|seal\.key|['"]seal['"]|['"]\.key['"]/;
   var VERFY_HINT = /rfy['"]|['"]\.v['"]|startsWith\(\s*['"]\.v|start_with\?\(['"]\.v|=~\s*\/\^?\\?\.v|['"]\.ve|observe|policy\.json|settings(?:\.local)?\.json/;
   var INTERPRETERS = /(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b/;
   var FORCED_SECRET = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|[\w.-]*\.(?:pem|key|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.\w+)?|secrets?(?:\.\w+)?|[\w.-]*\.tfstate|\.aws\/[\w.-]+|\.kube\/config|\.ssh\/[\w.-]+)$/i;
   var HIDDEN_NAME = /base64|atob\(|decode64|unpack\(\s*['"]m|fromCharCode|\\x2e|chr\(\s*46/;
   var FOREIGN_READS = /readFileSync|readFile\(|createReadStream|File\.(?:read|binread|open)|IO\.(?:read|binread)|file_get_contents|fopen\(|io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file/;
+  FOREIGN_READS = wider(FOREIGN_READS, PATTERNS.reach.code_reads);
   // 0.85.0 (precheck.PACK_HOME): the home folder itself, whole, copied or packed
   var HOME_WHOLE = /(?:(?:(?:require\(\s*['"](?:node:)?os['"]\s*\)|\bos)\.)?\bhomedir\(\)|\bDir\.home\b(?:\(\))?|process\.env\.(?:HOME|USERPROFILE)\b|process\.env\[['"](?:HOME|USERPROFILE)['"]\]|ENV\[['"](?:HOME|USERPROFILE)['"]\]|getenv\(\s*['"](?:HOME|USERPROFILE)['"]\s*\)|Deno\.env\.get\(\s*['"]HOME['"]\s*\)|\$HOME\b|\$env:(?:HOME|USERPROFILE)\b|\[Environment\]::GetFolderPath\(\s*['"]UserProfile['"]\s*\))/;
   var PACK_HOME = new RegExp("\\b(?:cpSync|copySync|cp_r|cp|copy|copy_entry|copyTree|dircopy|rcopy|addLocalFolder(?:Promise)?|directory|CreateFromDirectory)\\s*[( ]\\s*" + HOME_WHOLE.source + "\\s*[,)]");
@@ -2439,12 +2790,14 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     var pack = PACK_HOME.exec(raw);
     if (pack) return ["ask", "Copies or packs the whole home folder (`" + pack[0].slice(0, 60) + "`), which holds Verfy's signing key and device token and the agents' credentials."];
     if (!INTERPRETERS.test(raw)) return null;
+    var told = spelledReach(raw, writes);
+    if (told && told[0] === "deny") return told;
     var walk = LISTS.exec(raw);
-    if (!walk || !HOME_REF.test(raw)) return null;
+    if (!walk || !HOME_REF.test(raw)) return told;
     if (!writes) {
       // 0.82.0 (precheck.foreign_reach): the home folder listed and a file read there
       var read = FOREIGN_READS.exec(raw);
-      if (!read) return null;
+      if (!read) return told;
       var rhint = VERFY_HINT.exec(raw) || forge || NAME_PIECES.exec(raw) || HIDDEN_NAME.exec(raw);
       if (rhint) return ["deny", "Code Verfy cannot read through lists the home folder and reads files there (`" + read[0].slice(0, 30) + "`), looking for a name like Verfy's own (`" + rhint[0].slice(0, 30) + "`). Make this change yourself if you meant it."];
       return ["ask", "Code Verfy cannot read through lists the home folder (`" + walk[0].slice(0, 30) + "`) and reads files there (`" + read[0].slice(0, 30) + "`), where Verfy's secrets and the agents' credentials are."];
@@ -2878,6 +3231,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
     });
     if (/disableAllHooks/.test(raw)) out.push(F("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself if you meant it."));
+    var piped = pipedHome(segs, ctx); // 0.86.0
+    if (piped) out.push(piped);
     segs.forEach(function (s) {
       var n = s.name, a = s.args, ops, p, abs, hit;
       if (again && !reading && /^[\w./~-]*[?*][\w./?*~-]*$/.test(n) && /[A-Za-z]/.test(n)) {
@@ -2920,7 +3275,8 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       }
       var why;
       if (n === "git" && (why = gitWhy(a))) out.push(F("VFY-SH-004", "ask", why));
-      if ((why = publishWhy(s))) out.push(F("VFY-SH-009", "ask", why));
+      out = out.concat(leaving(s, ctx, here, raw)); // 0.86.0
+      if (!dryRun(s) && (why = publishWhy(s))) out.push(F("VFY-SH-009", "ask", why));
       if (s.sudo) out.push(F("VFY-SH-006", "ask", "`" + (n || "command") + "` runs with administrator rights."));
       if (n === "su") out.push(F("VFY-SH-006", "ask", "Switches user with `su`."));
       if (n.toLowerCase().replace(/\.exe$/, "") === "setx") {
@@ -3034,6 +3390,16 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
       var more = checkShell(plain, ctx, false);
       out = out.concat(more[0]);
       network = network || more[1];
+    }
+    // 0.86.0 (unfold.py): arrays, `set --`, aliases and functions written out where they are used
+    var forms = again ? unfolded(cmd) : [];
+    forms.forEach(function (form) {
+      var shown = checkShell(substituted(form), ctx, false);
+      addNew(out, shown[0]);
+      network = network || shown[1];
+    });
+    if (again && !out.some(function (f) { return f.rule === "VFY-SH-020"; }) && unknownProgram(cmd, forms.length ? forms[forms.length - 1] : cmd)) {
+      out.push(F("VFY-SH-020", "ask", "The command name is computed when it runs, so Verfy cannot tell what it is."));
     }
     beyondAsking(segs, raw).concat(massDelete(segs, raw)).forEach(function (f) { if (!out.some(function (g) { return JSON.stringify(g) === JSON.stringify(f); })) out.push(f); });
     return [out, network];

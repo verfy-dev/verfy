@@ -323,6 +323,14 @@ def commands(kind: str, text: str) -> tuple[list[str], list[tuple[str, str]]]:
         sh += [_un(a or b) for a, b in re.findall(r"\b(?:system|exec|spawn|sh|prepare_command\s*=)\s*\(?\s*(?:\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)')", text)]
         for body in _heredoc(text, r"prepare_command\s*=\s*"):
             sh += [ln.strip() for ln in body.splitlines()]
+        if kind == "Vagrant":
+            # 0.86.0 (an outside test of 0.85.0): a trigger's `run` is run on this computer, not in the virtual machine
+            run = r"(?<![\w])run\s*(?:=|:|=>)\s*\{[^{}<]*?(?:\binline\s*:|:inline\s*=>|['\"]inline['\"]\s*(?:=>|:))\s*"
+            sh += [ln.strip() for body in _heredoc(text, run) for ln in body.splitlines()]
+            quoted = r"(?:\"((?:[^\"\\]|\\[\s\S])*)\"|'((?:[^'\\]|\\[\s\S])*)')"
+            sh += [_un(a or b) for a, b in re.findall(run + quoted, text)]
+            sh += ["bash " + _un(a or b) for a, b in re.findall(run.replace("inline", "path") + quoted, text)]
+            sh += [_un(a or b) for a, b in re.findall(r"\btrigger\.(?:before|after)\b[^\n]*?\b(?:run|execute)\s*(?::|=>)\s*" + quoted, text)]
     elif kind == "Nix":
         for m in re.finditer(r"\b(?:shellHook|preShellHook|postShellHook|enterShell)\s*=\s*(?:''([\s\S]*?)''(?![$'\\])|\"((?:[^\"\\]|\\[\s\S])*)\")", text):
             code.append((re.sub(r"(?<!'')\$\{[^}]*\}", "out/x", m.group(1) or _un(m.group(2) or "")).replace("''${", "${"), "sh"))

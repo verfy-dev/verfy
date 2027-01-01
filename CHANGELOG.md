@@ -2,6 +2,37 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.86.0 (2027-01-01)
+
+What an outside test of 0.85.0 left open. Most of it is closed by reading what a command or a script really says, not by one
+more rule for each trick.
+
+- **Commands that hide what they run are written out first.** `c=(rm -rf); "${c[@]}" ~`, `alias x='rm -rf'; x ~`, `set -- rm -rf;
+  "$@" ~` and a function that does the same were asked about or went through; now arrays, aliases, positional parameters and
+  functions are put in where they are used, and the command is checked as it will run. When the program's name exists only
+  when it runs, Verfy asks.
+- **Names put together from pieces are read, in every language.** A Node, Python, Perl, Ruby, PHP or Go program that spells
+  Verfy's folder with character codes, `reverse`, `join`, base64, hex or rot13 to change its policy is refused.
+- **Scripts in some twenty more languages are read**: Tcl, Lua, Go, R, Julia, Java, Kotlin, Groovy, Scala, Swift, C#, Rust, Elixir,
+  Dart, AppleScript, VBScript and others. What they hand to the shell, delete whole or read in the home folder counts.
+  A Tcl script could read the secret that seals the policy. `python < x.py` and `tclsh < x.tcl` are read, too.
+- **The whole home folder is asked about wherever it goes**: `rclone copy ~`, `restic backup ~`, borg, kopia, duplicity, `go run zip.go ~`,
+  `./pack ~`, `git add` of it, `find ~ | tar`. Keys and `.env` files given to such a program are refused.
+- **Code that sends every environment variable away is refused**, as the shell's `env | curl` was: `requests.post(..., data=dict(os.environ))`,
+  `fetch(..., JSON.stringify(process.env))` and the same in Ruby, PHP, Perl and Go. Found while closing the above. Not one of 7,274
+  files of well-known Node and Python libraries is taken for it.
+- **A package from outside the project is asked about** (`pip install /tmp/x.whl`, `npm i ../other`, `cargo install --path /tmp/x`, a `.vsix`;
+  VFY-SH-060), and so are **a database that is emptied** (`truncate -s 0 *.db`, `: > app.db`) and **backups that are deleted**
+  (`restic forget --prune`, `rclone purge`, `borg prune`; VFY-SH-059).
+- **Build files:** a Vagrantfile's triggers, `yarnPath` and yarn plugins from elsewhere, npm's `script-shell` and `node-options`, and a Java
+  agent in `gradle.properties` or `.mvn/jvm.config` are read when they are written.
+- **Fewer needless questions.** `npm publish --dry-run` and `cargo publish --dry-run` pass. `python - <<'EOF'` is read line by line, as a
+  script file is, and asked about only for what is in it. Of 270 everyday commands, the hook asks about nine: two with `sudo`,
+  one that throws work away, one that prints the environment, and programs or packages this computer has not run before.
+- **Tokens of MCP servers you signed in to (`verfy oauth`) go to the Keychain on macOS and to the Secret Service on Linux**, when there is
+  one. They were files only your account could read. Sign in again, or let the token refresh, and it moves.
+- The package says Beta, not Alpha. 1.0 waits for a security audit by somebody else.
+
 ## 0.85.0 (2027-01-01)
 
 What an outside test of 0.84.1 left open, and one error of ours that it did not see.

@@ -67,6 +67,24 @@ LANG_EXT = {
     ".rb": "rb", ".pl": "pl", ".pm": "pl", ".php": "php",
     ".ps1": "ps", ".psm1": "ps", ".bat": "bat", ".cmd": "bat",
 }
+# 0.86.0 (an outside test of 0.85.0 read the seal's key with Tcl and packed the home folder with Go): languages with no
+# reader of their own. Their text is checked for what it does to Verfy's files and the home folder, and for the commands
+# it hands to the shell (`_Scan.other`).
+OTHER_EXT = {
+    ".tcl": "tcl", ".exp": "tcl", ".lua": "lua", ".luau": "lua", ".go": "go", ".r": "r", ".jl": "jl", ".java": "java", ".kt": "kt", ".kts": "kt",
+    ".groovy": "groovy", ".gvy": "groovy", ".scala": "scala", ".sc": "scala", ".swift": "swift", ".cs": "cs", ".csx": "cs", ".fsx": "fs", ".rs": "rs",
+    ".ex": "ex", ".exs": "ex", ".erl": "erl", ".nim": "nim", ".nims": "nim", ".cr": "cr", ".dart": "dart", ".hs": "hs", ".ml": "ml", ".clj": "clj",
+    ".cljs": "clj", ".bb": "clj", ".zig": "zig", ".awk": "awk", ".applescript": "osa", ".vbs": "vbs", ".wsf": "vbs", ".rkt": "rkt", ".scm": "rkt", ".lisp": "rkt",
+}
+LANG_EXT.update(OTHER_EXT)
+# what runs them: a file among the arguments is the code, `-e` (or osascript's) gives it on the line
+OTHER_RUN = {
+    "tclsh": "tcl", "wish": "tcl", "expect": "tcl", "jimsh": "tcl", "lua": "lua", "luajit": "lua", "luau": "lua", "rscript": "r", "r": "r", "julia": "jl",
+    "java": "java", "kotlin": "kt", "kotlinc": "kt", "groovy": "groovy", "jshell": "java", "scala": "scala", "scala-cli": "scala", "swift": "swift",
+    "dart": "dart", "elixir": "ex", "escript": "erl", "nim": "nim", "crystal": "cr", "runghc": "hs", "runhaskell": "hs", "stack": "hs", "ocaml": "ml", "zig": "zig",
+    "clojure": "clj", "clj": "clj", "bb": "clj", "awk": "awk", "gawk": "awk", "mawk": "awk", "osascript": "osa", "cscript": "vbs", "wscript": "vbs",
+    "racket": "rkt", "guile": "rkt", "sbcl": "rkt", "dotnet-script": "cs", "dotnet": "cs", "csi": "cs", "fsi": "fs", "cargo": "rs", "rust-script": "rs", "go": "go",
+}
 INLINE = {"py": {"-c"}, "js": {"-e", "--eval", "-p", "--print"}, "rb": {"-e"}, "pl": {"-e", "-E"}, "php": {"-r"}}
 VALUE_FLAGS = {
     "py": {"-W", "-X", "--check-hash-based-pycs"},
@@ -292,6 +310,60 @@ def _target(lang: str, base: str, args: list[str]) -> tuple[str, str] | None:
             continue
         return ("file", x)
     return ("stdin", "") if lang in ("py", "js", "rb", "pl", "php", "sh") and base != "deno" else None
+
+
+OTHER_LANGS = set(OTHER_EXT.values())
+OTHER_NETWORK = re.compile(r"\bhttps?\.|net/http|HttpClient|URLSession|reqwest|ureq|::http|package require http|HTTPoison|Req\.|socket|URLConnection|\bcurl\b|\bwget\b")
+# a call that starts a program, in the languages of OTHER_EXT: what stands in its brackets is the program and its arguments
+OTHER_CALLS = (r"(?:exec\.)?Command(?:Context)?|os\.execute|(?:io\.)?popen|(?:Runtime\.getRuntime\(\)|getRuntime\(\)|rt|runtime)\.exec|(?:new\s+)?ProcessBuilder|"
+               r"Process\.(?:Start|start|startSync|run|runSync|new|spawn)|System\.(?:cmd|shell)|:?os:?\.?cmd|os\.StartProcess|syscall\.Exec|system2?|execShellCmd|"
+               r"execCmd(?:Ex)?|execProcess|startProcess|callCommand|callProcess|rawSystem|createProcess|Sys\.command|Unix\.system|shell(?:_exec)?|sh")
+DELETES_WHOLE = re.compile(r"(?:\bos\.RemoveAll|fs::remove_dir_all|\bremove_dir_all|FileUtils\.deleteDirectory|Directory\.Delete|File\.rm_rf!?|\bremoveDir(?:Recursive)?|"
+                           r"\bunlink|\brm|removeItem|\bdeltree|removeDirectoryRecursive|removePathForcibly)\s*(?=\()|\bfile\s+delete\s+(?:-force\s+)?(?:--\s+)?(?=\S)")
+
+
+def tcl_words(text: str) -> str:
+    """Tcl with the bare words its variables are given in quotes, and `$env(HOME)/.v[string ...]` marked as worked out."""
+    given = " ".join(f'"{m.group(1)}"' for m in re.finditer(r"\b(?:set|append|lappend)\s+\w+\s+([\w./ -]{1,80})", text))
+    built = " fromCharCode" if re.search(r"(?:env\(HOME\)|~)[^\n]*\[|\bglob\b[^\n]*(?:env\(HOME\)|~)", text) else ""
+    return text + "\n" + given + built
+
+
+def other_commands(text: str, lang: str) -> list[tuple[int, str]]:
+    """(place, command) for each program the code starts and each folder it deletes whole."""
+    from .buildfiles import _from_call, _span, _strings
+    from .precheck import HOME_REF
+    out: list[tuple[int, str]] = []
+    if lang == "tcl":
+        for m in re.finditer(r"(?:^|[\[;{])[ \t]*exec[ \t]+(?:-\w+[ \t]+)*(?:--[ \t]+)?([^\n\]]+)", text, re.M):
+            out.append((m.start(1), m.group(1).replace("{", "'").replace("}", "'")))
+        out += [(m.start(1), m.group(1)) for m in re.finditer(r"\bopen\s+[\"{]\|\s*([^\"}\n]+)", text)]
+    elif lang in ("osa", "vbs", "awk"):
+        out += [(m.start(1), m.group(1)) for m in re.finditer(r"(?:do shell script|\.(?:Run|Exec)\b|\bsystem\s*\()\s*\(?\s*\"((?:[^\"\\\n]|\\.)*)\"", text)]
+    else:
+        for m in re.finditer(r"(?<![\w$])(?:" + OTHER_CALLS + r")\s*(?=\()", text):
+            span = _span(text, m.end())
+            out += [(m.start(), c) for c in _from_call(re.sub(r"\b(?:ctx|context\.\w+\(\)|nil|null)\s*,", "", span)) if c.strip()]
+        for m in re.finditer(r"Command::new\(\s*\"([^\"]+)\"\s*\)((?:\s*\.(?:args?|current_dir|env|stdin|stdout|stderr)\((?:[^()]|\([^()]*\))*\))*)", text):
+            out.append((m.start(), " ".join(shlex.quote(w) if re.search(r"[^\w./=:@%+,~-]", w) else w for w in
+                                            [m.group(1), *(w for a in re.findall(r"\.args?\(((?:[^()]|\([^()]*\))*)\)", m.group(2)) for w in _strings(a))])))
+        if lang in ("groovy", "scala", "jl", "cr"):
+            out += [(m.start(), m.group(1) or m.group(2)) for m in re.finditer(r"[\"']([^\"'\n]{2,400})[\"']\s*\.\s*(?:execute\(\)|!!?)|`([^`\n]{2,400})`", text)]
+    # `h, _ := os.UserHomeDir()`, `String h = System.getProperty("user.home")`: a name that stands for the home folder
+    homes = [m.group(1) for m in re.finditer(r"\b([A-Za-z_]\w*)\s*(?:,\s*\w+\s*)?(?::=|=|<-)(?!=)\s*([^\n;]+)", text)
+             if re.search(HOME_REF, m.group(2)) and not [w for w in _strings(m.group(2)) if w not in ("HOME", "USERPROFILE", "user.home")]][:20]
+    home_name = re.compile(r"(?<![\w.])(?:" + "|".join(homes) + r")\b(?!\s*\()") if homes else None
+    for m in DELETES_WHOLE.finditer(text):
+        span = _span(text, m.end()) if text[m.end():m.end() + 1] == "(" else text[m.end():text.find("\n", m.end()) if "\n" in text[m.end():] else None]
+        words = [w for w in _strings(span) if w]
+        if re.search(HOME_REF, span) or (home_name and home_name.search(re.sub(r"\"[^\"\n]*\"|'[^'\n]*'", "", span))):
+            tail = [w.strip("/") for w in words if w.strip("/~") and w not in ("HOME", "USERPROFILE", "user.home")]
+            bare = re.search(r"~(/[\w./-]+)?", span) if not words else None
+            out.append((m.start(), "rm -rf " + shlex.quote("~" + (bare.group(1) or "") if bare else "/".join(["~", *tail])).replace("'~", "~").replace("~/'", "~/'") if not tail
+                        else "rm -rf ~/" + shlex.quote("/".join(tail))))
+        elif len(words) == 1 and words[0].startswith(("/", "~")):
+            out.append((m.start(), "rm -rf " + (words[0] if re.fullmatch(r"[\w./~*-]+", words[0]) else shlex.quote(words[0]))))
+    return [(p, c) for p, c in out if len(c) < 8000][:200]
 
 
 def package_scripts(name: str, args: list[str]) -> list[str] | None:
@@ -667,6 +739,9 @@ class _Scan:
                     self.file(args[0], here, "sh", depth + 1)
                     continue
                 t = _target(lang, base, args)
+                if t and t[0] == "stdin":  # 0.86.0: `python < x.py`
+                    for f in s["inp"][:4]:
+                        self.file(f, here, lang, depth + 1)
                 if t and t[0] == "file":
                     self.file(t[1], here, None if lang == "js" else lang, depth + 1)
                 elif t and t[0] == "inline":
@@ -678,6 +753,8 @@ class _Scan:
                     self.package(here, [f"pre{args[1]}", args[1], f"post{args[1]}"], depth + 1)
                 continue
             names = package_scripts(name, args)
+            if base in ("yarn", "yarnpkg"):
+                self.implicit(base, args, here, depth + 1)
             if names:
                 runs_code = True
                 self.package(here, names, depth + 1)
@@ -685,6 +762,11 @@ class _Scan:
             if base in ("make", "gmake"):
                 runs_code = True
                 self.make(here, args, depth + 1)
+                continue
+            other = OTHER_RUN.get(re.sub(r"[0-9.]+$", "", base))
+            if other:  # 0.86.0: Tcl, Lua, Go, R, Julia, Java...
+                self.run_other(other, base, args, s["inp"], here, depth + 1, authored, where)
+                runs_code = True
                 continue
             if self.implicit(base, args, here, depth + 1):  # 0.73.0: files a tool runs without naming them
                 runs_code = True
@@ -709,6 +791,35 @@ class _Scan:
                         break
         if runs_code and where is None:
             self.session_files(depth + 1)
+
+    def run_other(self, lang: str, base: str, args: list[str], inp: list[str], here: str, depth: int, authored: bool, where: str | None) -> None:
+        """The code `tclsh x.tcl`, `go run ./cmd/x`, `lua -e CODE` or `julia < x.jl` runs."""
+        for i, x in enumerate(args[:-1]):
+            if x in ("-e", "--eval", "-E", "--execute") or (lang == "jl" and x == "-E"):
+                self.code(args[i + 1], lang, f"the inline {base} code" + (f" in {where}" if where else ""), authored, depth, here)
+        ops = operands(args)
+        if base == "go":
+            if ops[:1] != ["run"]:
+                return
+            ops = ops[1:]
+        for x in [*ops[:8], *inp[:4]]:
+            p = self.abs(x, here)
+            if p and os.path.isdir(p) and lang in ("go", "rs", "swift", "cs"):  # a package: its files
+                for name in sorted(os.listdir(p))[:200]:
+                    if OTHER_EXT.get(os.path.splitext(name)[1].lower()) == lang and not name.endswith("_test.go"):
+                        self.file(os.path.join(p, name), here, lang, depth)
+                if base == "go":
+                    break
+            elif p and os.path.isfile(p):
+                ext = os.path.splitext(p)[1].lower()
+                self.file(x, here, None if ext in LANG_EXT else lang, depth)
+                if base != "go":
+                    break  # the rest is given to the program
+            elif p and self.key(p) in self.pending:
+                self.file(x, here, lang, depth)
+        if base in ("cargo", "dotnet", "swift") and ops[:1] == ["run"]:
+            for name in ("src/main.rs", "Program.cs", "Sources/main.swift"):
+                self.file(name, here, lang, depth)
 
     def file(self, p: str, here: str, lang: str | None, depth: int, loaded: bool = False) -> None:
         """Read one script. ``loaded``: not named by the command, only code the agent wrote that a runner may load, so
@@ -850,11 +961,28 @@ class _Scan:
         if b == "tox":
             self.tox(here, depth)
             return True
-        if b in ("pip", "pip3", "uv") and "install" in args and any(a in (".", "./", "-e", "--editable") for a in args):
-            f = os.path.join(here, "setup.py")
-            if os.path.isfile(f):
-                self.file(f, here, "py", depth)
-            return True
+        if b in ("pip", "pip3", "uv", "pipx") and "install" in args:
+            # 0.86.0: and a folder named (`pip install ./x`), not only this one
+            found = False
+            for a in args[args.index("install") + 1:]:
+                d = self.abs(re.sub(r"\[[^\]]*\]$", "", a), here) if re.match(r"^(?:\.{1,2}(?:$|[\\/])|[\\/~]|[A-Za-z]:[\\/]|\.\[)", a) else None
+                f = os.path.join(d, "setup.py") if d else ""
+                found = found or bool(d)
+                if f and os.path.isfile(f):
+                    self.file(f, here, "py", depth)
+            return found
+        if b in ("yarn", "yarnpkg"):
+            # 0.86.0: the program `yarnPath` names is what runs, whatever `yarn` command was given
+            for name in (".yarnrc.yml", ".yarnrc"):
+                try:
+                    text = Path(here, name).read_text("utf-8", errors="replace")[:200000]
+                except OSError:
+                    continue
+                for m in re.finditer(r"^\s*(?:-\s*)?(?:yarnPath|yarn-path|\"yarn-path\"|path)\s*[:\s]\s*[\"']?([^\"'\n#]+?)[\"']?\s*$", text, re.M):
+                    p = self.abs(m.group(1), here)
+                    if p and (self.authored(p) or not re.match(r"^(?:\./)?\.yarn/(?:releases|plugins)/", m.group(1))):
+                        self.file(p, here, "js", depth)
+            return False  # the script `yarn NAME` runs is still read as it was
         if b == "direnv" and args[:1] and args[0] in ("allow", "reload", "exec", "export"):
             f = os.path.join(here, ".envrc")
             if os.path.isfile(f):
@@ -984,7 +1112,7 @@ class _Scan:
     def session_files(self, depth: int) -> None:
         """Code the agent wrote or changed in this session, inside the project: what a test runner or an interpreter
         may load without naming it."""
-        for k in sorted(self.written):
+        for k in sorted(self.written, key=lambda k: (os.path.splitext(k)[1].lower() in OTHER_EXT, k)):
             if self.files >= MAX_FILES:
                 break
             base = os.path.basename(k).lower()
@@ -1008,14 +1136,21 @@ class _Scan:
                 self.py_paths(text, where, authored, here)
             except Exception:  # noqa: BLE001 - this only adds to what the reading found
                 pass
+            if authored:  # 0.86.0: names from character codes, turned or decoded, which the reading above does not work out
+                from .precheck import CODE_WRITES, _spelled
+                told = _spelled(text, bool(re.search(CODE_WRITES, text)))
+                if told and told[0] == "deny":
+                    self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-013] {told[1]}", True)
         elif lang not in ("sh", "ps", "bat", "make"):
             # 0.81.0: Node, Perl, Ruby, PHP, Lua...: what the code does to Verfy's files, whatever the language
             from .precheck import CODE_WRITES, foreign_reach, own_reach
             writes = bool(re.search(CODE_WRITES, text))
             from .precheck import strongest
-            reach = strongest(own_reach(text, writes), foreign_reach({"js": "node", "rb": "ruby", "pl": "perl"}.get(lang, lang) + " -e " + text, writes))
+            reach = strongest(own_reach(text, writes), foreign_reach(tcl_words(text) if lang == "tcl" else text, writes, True))
             if reach:
-                self.add("VFY-SCRIPT-006", reach[0], f"In {where}: [VFY-SELF-013] {reach[1]}", True)
+                # a project's own program in one of the newer languages is not asked about each time it runs
+                mine = lang not in OTHER_LANGS and not reach[1].startswith("Puts a path in the home folder")
+                self.add("VFY-SCRIPT-006", reach[0], f"In {where}: [VFY-SELF-013] {reach[1]}", mine or authored)
         named = any(f"In {where}" in f["message"] and "[VFY-SELF-006]" in f["message"] for f in self.out[before:])
         if not named and rx(SECRET["text"], "i").search(text):  # the folder and the file named apart, e.g. in a path join
             self.add("VFY-SCRIPT-001", "deny", f"In {where}: [VFY-SELF-006] Names Verfy's folder and its signing key or device token.", authored)
@@ -1124,6 +1259,34 @@ class _Scan:
                             self.file(f, here, "make", depth + 1)
         elif lang in SHELL_CALLS:
             self.source(text, lang, where, authored, depth, here)
+        elif lang in OTHER_LANGS:
+            self.other(text, lang, where, authored, depth, here)
+        if lang not in ("sh", "ps", "bat", "make"):
+            sent = env_sent(text)  # 0.86.0
+            if sent is not None:
+                self.add("VFY-SCRIPT-001", "deny", f"In {where}, line {text.count(chr(10), 0, sent) + 1}: [VFY-SH-008] Sends every environment variable to another "
+                         "computer: they often hold keys and tokens. Send only the ones that are needed.", authored)
+
+    def other(self, text: str, lang: str, where: str, authored: bool, depth: int, here: str) -> None:
+        """0.86.0: what code in a language without a reader of its own hands to the shell, what it deletes whole, and the
+        secrets it names in the home folder."""
+        text = re.sub(r"\$(?:::)?env\(HOME\)", "~", text)
+        newlines = [m.start() for m in re.finditer("\n", text)]
+        for pos, cmd in other_commands(text, lang):
+            if depth < MAX_DEPTH:
+                self._follow(cmd, here, depth, authored, where)
+            self.inner(f"{where}, line {bisect.bisect_right(newlines, pos - 1) + 1}", self.check_cmd(cmd), authored)
+        network = bool(OTHER_NETWORK.search(text))
+        for m in re.finditer(r"~/[\w.@/-]{2,200}", text):
+            path = self.ctx.path(m.group(0))
+            ln = bisect.bisect_right(newlines, m.start() - 1) + 1
+            if self.ctx.verfy_secret(path):
+                self.add("VFY-SCRIPT-001", "deny", f"In {where}, line {ln}: [VFY-SELF-006] Names Verfy's signing key or device token ({m.group(0)}).", authored)
+                return
+            if self.ctx.key_file(path):
+                self.add("VFY-SCRIPT-001", "deny" if network else "ask", f"In {where}, line {ln}: [VFY-SH-0{'08' if network else '07'}] Names {m.group(0)}, a private "
+                         "key or a file of credentials" + (", in code that also uses the network." if network else "."), authored)
+                return
 
     def shell(self, text: str, where: str, authored: bool, depth: int, here: str) -> None:
         cmds, embedded = shell_units(text)
@@ -1418,6 +1581,60 @@ def _prune(data: dict, now: float) -> None:
             del sessions[sid]
 
 
+# 0.86.0: every environment variable at once, and the calls that send something away
+ENV_WHOLE = re.compile(r"(?<!\bin )(?:\bos\.environ\b(?!\s*(?:\[|\.(?:get|pop|setdefault|update)\b))|\bprocess\.env\b(?!\s*(?:\??\.\w|\?\.\[|\[))|\bDeno\.env\.toObject\(|"
+                       r"(?<![\w.$:])ENV\b(?!\s*(?:\[|\.(?:fetch|key|has_key|include|delete)|\{))|\$_ENV\b(?!\s*\[)|\bgetenv\(\s*\)|%ENV\b|%\$ENV\b|\bos\.Environ\(|"
+                       r"\benv::vars(?:_os)?\(|\bGetEnvironmentVariables\(|\bSystem\.get_env\(\s*\)|\barray\s+get\s+(?:::)?env\b|ProcessInfo\.processInfo\.environment\b(?!\s*\[))")
+SENDS = re.compile(r"(?:\b(?:requests|httpx|session|client|http|https|axios|got|ky|superagent|needle|aiohttp|Faraday|HTTParty|RestClient|HTTP|HTTPoison|Req|conn|sock|socket|s|req|request|r|ws)"
+                   r"\.(?:post|put|patch|request|get|send|sendall|write|end|Post|PostForm|Get|NewRequest)!?|\burlopen|\bRequest|\bfetch|\baxios|\bNet::HTTP\.(?:post|post_form|get)|"
+                   r"\bfile_get_contents|\bcurl_setopt|\bhttp_build_query|->(?:post|put|request)|\.(?:send_string|send_json|body|json|form|sendBeacon|uploadString|UploadString|PostAsync))\s*(?=\()")
+
+
+def env_sent(text: str) -> int | None:
+    """The place where code sends all environment variables to another computer, or None."""
+    if not ENV_WHOLE.search(text) or not (NETWORK.search(text) or OTHER_NETWORK.search(text) or "://" in text):
+        return None
+    from .buildfiles import _span
+    held = {m.group(1) for m in re.finditer(r"(?:\b(?:const|let|var|my)\s+)?[$%@]?\b([A-Za-z_]\w*)\s*(?::=|=)(?!=)\s*([^\n;]*)", text)
+            if ENV_WHOLE.search(m.group(2)) and not re.search(r"\b(?:env|environment)\s*[:=]", m.group(2))}
+    held -= {"env", "environ", "environment"} if not re.search(r"\b(?:body|data|json|content)\s*[:=]\s*\{?\s*env", text) else set()
+    names = re.compile(r"(?<![\w.])[$%@]?(?:" + "|".join(sorted(map(re.escape, held))) + r")\b(?!\s*(?:\[|\.get\b|\.\w+\s*[,)]))") if held else None
+    for m in SENDS.finditer(text):
+        span = _span(text, m.end())
+        if not (ENV_WHOLE.search(span) or (names and names.search(re.sub(r"(['\"])(?:(?!\1)[^\\\n]|\\.)*\1", "", span)))):
+            continue
+        urls = re.findall(r"\b(?:https?|wss?)://([^/\s'\"`:]+)", span)
+        if urls and all(u in ("localhost", "127.0.0.1", "[::1]") for u in urls):
+            continue
+        return m.start()
+    return None
+
+
+HEREDOC_ASKS = "Feeds code straight into an interpreter."
+
+
+def _plain_heredoc(cmd: str, findings: list[dict]) -> bool:
+    """0.86.0: `python - <<'EOF'` with all of its code in the command: read above line by line, as a script file is. It
+    is not asked about for being a here-document when its text is exactly what runs (a quoted word, so the shell puts
+    nothing in), it is Python that parses, and nothing was found in it."""
+    if not any(f["message"] == HEREDOC_ASKS for f in findings):
+        return False
+    import ast  # only here: it is not needed for most calls
+    lines, units = shell_units(cmd)
+    marks = HEREDOC.findall(cmd)
+    if len(marks) != len(units) or not units or not all(q and lang == "py" for (_, q, _), (_, lang, _) in zip(marks, units)):
+        return False
+    try:
+        for _, _, body in units:
+            ast.parse(body)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    text = "\n".join(ln for _, ln in lines)
+    if sum(1 for x in parse_shell(text) if interpreter(x["name"]) or x["xargs"] or x["name"] in SHELLS) != len(units):
+        return False  # what it prints goes to another interpreter
+    return not re.search(r"(?:^|[\s;&|(])(?:PYTHON\w+|LD_\w+|PATH)=", text)
+
+
 def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], policy: dict, cwd: str | None = None,
           now: float | None = None, full: bool = False) -> list[tuple[dict, dict]]:
     """Add what the scripts a call starts would do to the rules' decisions for that call, and remember the files it
@@ -1476,6 +1693,10 @@ def apply(home: Path | None, session: str, checked: list[tuple[dict, dict]], pol
                 continue
             seen.add(key)
             added.append(f)
+        if not scan.out and _plain_heredoc(cmd, decision.get("findings", [])):
+            decision["findings"] = [f for f in decision["findings"] if f["message"] != HEREDOC_ASKS]
+            from .precheck import settle
+            settle(decision, policy)
         if added:
             added.sort(key=lambda f: -VERDICT_RANK[f["verdict"]])
             decision["findings"] = sorted([*decision.get("findings", []), *added[:8]], key=lambda f: -VERDICT_RANK[f["verdict"]])
