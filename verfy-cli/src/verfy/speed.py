@@ -82,7 +82,7 @@ def hook_process(n: int = 25) -> dict:
         times = []
         for _ in range(n):
             t = time.perf_counter()
-            subprocess.run([sys.executable, "-m", "verfy", "hook", "pre-tool-use"], input=payload, text=True, capture_output=True, env=env, timeout=60)  # noqa: S603
+            subprocess.run([sys.executable, "-m", "verfy", "hook", "pre-tool-use"], input=payload, text=True, errors="replace", capture_output=True, env=env, timeout=60)  # noqa: S603
             times.append((time.perf_counter() - t) * 1000)
         bare = []
         for _ in range(min(n, 10)):
@@ -100,7 +100,7 @@ def hook_daemon(n: int = 40) -> dict:
     from . import __version__
     exe = shutil.which("verfy")
     if exe:  # the installed command only when it is this Verfy, not an older one elsewhere on PATH
-        got = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)  # noqa: S603
+        got = subprocess.run([exe, "--version"], capture_output=True, text=True, errors="replace", timeout=60)  # noqa: S603
         exe = exe if __version__ in (got.stdout + got.stderr) else None
     cmd = [exe] if exe else [sys.executable, "-m", "verfy"]
     with tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +110,7 @@ def hook_daemon(n: int = 40) -> dict:
             times = []
             for _ in range(n):
                 t = time.perf_counter()
-                subprocess.run([*cmd, "hook", "pre-tool-use"], input=payload, text=True, capture_output=True, env=env, timeout=60)  # noqa: S603
+                subprocess.run([*cmd, "hook", "pre-tool-use"], input=payload, text=True, errors="replace", capture_output=True, env=env, timeout=60)  # noqa: S603
                 times.append((time.perf_counter() - t) * 1000)
         finally:
             subprocess.run([*cmd, "hookd", "disable"], capture_output=True, env=env, timeout=60)  # noqa: S603

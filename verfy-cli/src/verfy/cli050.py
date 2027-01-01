@@ -61,6 +61,10 @@ def cmd_passport(args) -> int:
         if args.action == "issuers":
             print(json.dumps(passport.issuers_document(cli.get_key(None)), indent=2))
             return 0
+        if args.action == "record":
+            return _record(args, home, folder)
+        if args.action == "show" and args.record:
+            return _show_record(args, folder)
         if args.action == "show":
             vc = _read(Path(args.name)) if args.name and Path(args.name).is_file() else _read(folder / f"{args.name}.json")
             if vc is None:
@@ -70,6 +74,9 @@ def cmd_passport(args) -> int:
             return 0
         if args.action == "verify":
             vc = passport.load_json(args.name)
+            from . import workrecord
+            if workrecord.is_record(vc):
+                return _show_record(args, folder)
             revocations = passport.load_json(args.revocations) if args.revocations else _read(folder / "revocations.json")
             if args.online:  # 0.53.0: the issuer's own list, as published in Verfy Cloud
                 from . import team as teamlib
@@ -118,6 +125,73 @@ def cmd_passport(args) -> int:
     return 2
 
 
+def _record(args, home: Path, folder: Path) -> int:
+    """``verfy passport record NAME --deal deal.json``: the agent's months, as both sides signed them (0.84.0)."""
+    from . import cli_work, passport, workrecord
+    from .cli029 import _person
+    if not args.name:
+        print("verfy passport record NAME --deal deal.json (every deal the agent works under)", file=sys.stderr)
+        return 2
+    if not _person("verfy passport record"):
+        return 1
+    if args.withdraw:
+        subject = _read(folder / f"{args.name}.json")
+        did = ((subject or {}).get("credentialSubject") or {}).get("id")
+        if not did:
+            raise ValueError(f"no passport {args.name}")
+        return _to_exchange(home, {"withdraw": did}, "Taken off Verfy Exchange. A later record still has to hold every deal and month that was shown.")
+    doc = workrecord.build(_cli().get_key(None), [cli_work.finished(f) for f in args.deal or []])
+    vc = _read(folder / f"{args.name}.json")
+    if vc is not None and (vc.get("credentialSubject") or {}).get("id") != doc["credentialSubject"]["id"]:
+        raise ValueError(f"these deals are not about {args.name}: its passport has another key")
+    if args.publish:  # first: a record the Exchange refuses does not replace the good one here
+        if not passport.check(vc or {})["ok"]:
+            raise ValueError(f"only an agent with a valid passport has a public record: verfy passport issue {args.name}")
+        code = _to_exchange(home, {"record": doc}, "Published: the agent's page on Verfy Exchange shows every month of it.")
+        if code:
+            return code
+    out = Path(args.out) if args.out else folder / f"{args.name}.record.json"
+    _write(out, doc)
+    print(workrecord.table(workrecord.check(doc)))
+    print(f"Work record of {doc['credentialSubject']['name']}, valid until {doc['validUntil'][:10]}:\n  {out}\nAnyone can check it offline: verfy passport verify {out}")
+    return 0
+
+
+def _to_exchange(home: Path, body: dict, done: str) -> int:
+    from . import team as teamlib
+    try:
+        teamlib.publish_record(home, body)
+    except teamlib.TeamError as e:
+        print(f"Verfy Cloud did not take it: {e}", file=sys.stderr)
+        return 3
+    print(done)
+    return 0
+
+
+def _show_record(args, folder: Path) -> int:
+    from . import workrecord
+    doc = _read(Path(args.name)) if args.name and Path(args.name).is_file() else _read(folder / f"{args.name}.record.json")
+    if doc is None:
+        print(f"verfy passport: no work record {args.name}; the owner makes one with `verfy passport record`", file=sys.stderr)
+        return 2
+    res = workrecord.check(doc)
+    if args.issuer and res["issuer"] != args.issuer:
+        res["problems"].append(f"issued by {res['issuer']}, not by {args.issuer}")
+        res["ok"] = False
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res["ok"] else 1
+    from .cli_truth import show
+    print(("VALID" if res["ok"] else "NOT VALID") + f"  work record of {show(res['agent'], 100)}  {show(res['subject'], 100)}")
+    print(f"  issuer {show(res['issuer'], 100)}, until {show(res['valid_until'], 40)}")
+    for p in res["problems"]:
+        print(f"  - {show(p, 300)}")
+    if res["ok"]:  # the figures of a record that does not hold up are not repeated
+        print(workrecord.table(res))
+        print("\n".join(f"Note: {n}." for n in res["notes"]))
+    return 0 if res["ok"] else 1
+
+
 # ---------------------------------------------------------------- verfy exchange (0.51.0)
 
 def _exchange_base(args) -> str:
@@ -164,6 +238,14 @@ def cmd_exchange(args) -> int:
             if args.out:
                 Path(args.out).write_text(json.dumps(l.get("passport"), indent=2, ensure_ascii=False) + "\n", "utf-8")
                 print(f"  passport written to {args.out}")
+            if l.get("work_record"):  # 0.84.0: checked here too, as the passport is
+                from . import workrecord
+                w = l["work_check"]
+                print(("  work record VALID" if w["ok"] else "  work record NOT VALID") + " (checked here)")
+                for p in w["problems"]:
+                    print(f"    - {p}")
+                if w["ok"]:
+                    print("\n".join("  " + x for x in [*workrecord.table(w).splitlines(), *(f"Note: {n}." for n in w["notes"])]))
             return 0 if l["check"]["ok"] and l.get("domain_check", {"ok": True})["ok"] else 1
     except (OSError, ValueError) as e:
         print(f"verfy exchange: {e}", file=sys.stderr)
@@ -334,9 +416,13 @@ def register(sub) -> None:
     p.add_argument("action", choices=["on", "off", "status"])
     p.set_defaults(fn=cmd_shell_watch)
 
-    p = sub.add_parser("passport", help="an agent's identity as a W3C Verifiable Credential: issue, show, verify (offline), revoke")
-    p.add_argument("action", choices=["issue", "show", "verify", "revoke", "issuers"])
+    p = sub.add_parser("passport", help="an agent's identity as a W3C Verifiable Credential: issue, show, verify (offline), revoke; and its work record")
+    p.add_argument("action", choices=["issue", "show", "verify", "revoke", "issuers", "record"])
     p.add_argument("name", nargs="?", help="the agent (issue, show, revoke) or the passport file (verify)")
+    p.add_argument("--record", action="store_true", help="show: the agent's work record, from the months both sides signed (0.84.0)")
+    p.add_argument("--deal", action="append", metavar="FILE", help="record: a deal of `verfy timesheet`, with its signed months next to it (repeat for every deal)")
+    p.add_argument("--publish", action="store_true", help="record: show it on the agent's page on Verfy Exchange")
+    p.add_argument("--withdraw", action="store_true", help="record: take it off Verfy Exchange")
     p.add_argument("--domain", help="issue: the domain your organization controls; publish `verfy passport issuers` at https://DOMAIN/.well-known/verfy-issuers.json")
     p.add_argument("--check-domain", dest="check_domain", action="store_true", help="verify: also check that the domain the passport names lists its issuer")
     p.add_argument("--model", help="issue: the model the agent runs")

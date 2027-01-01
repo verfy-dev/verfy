@@ -1,6 +1,6 @@
 """Receipts as SCITT signed statements: COSE_Sign1 (RFC 9052) with CWT claims in the protected header.
 
-The IETF SCITT architecture (draft-ietf-scitt-architecture) registers *signed
+The IETF SCITT architecture (RFC 9943) registers *signed
 statements* with a transparency service. ``export_statement`` wraps one Verfy
 receipt in that envelope, so a team can hand its receipts to any SCITT
 transparency service or COSE tooling instead of a Verfy-only format:
@@ -16,6 +16,11 @@ transparency service or COSE tooling instead of a Verfy-only format:
 is the receipt's hash, so a statement names exactly one receipt. The receipt
 inside keeps its own signature, which ``verify_statement`` checks as well.
 
+``export_document`` (0.84.0) carries a guarantee, a coverage certificate or a loss
+record the same way; ``sub`` is then the document's hash. The one who makes the
+statement need not be the one who signed the document: a shop can register a
+certificate it was shown. Both signatures are checked, each with its own key.
+
 Verfy does not run a transparency service and does not issue SCITT receipts
 (the countersignature a transparency service returns on registration).
 """
@@ -26,7 +31,7 @@ import json
 from typing import Any
 
 from . import ed25519
-from .canonical import canonical_bytes
+from .canonical import canonical_bytes, digest
 from .receipts import key_id, receipt_hash, verify_receipt
 
 ALG_EDDSA = -8
@@ -139,19 +144,50 @@ def _sig_structure(protected: bytes, payload: bytes) -> bytes:
     return cbor(["Signature1", protected, b"", payload])
 
 
+def _envelope(doc: dict, subject: str, key, issuer: str | None) -> bytes:
+    issuer = key.kid if issuer is None else issuer
+    if not 1 <= len(issuer) <= 8192:
+        raise CoseError("the issuer is 1 to 8192 characters")  # RFC 9943, section 6
+    payload = canonical_bytes(doc)
+    protected = cbor({H_ALG: ALG_EDDSA, H_CTY: CONTENT_TYPE, H_KID: key.kid.encode(), H_CWT: {CWT_ISS: issuer, CWT_SUB: subject}})
+    return cbor(Tag(TAG_SIGN1, [protected, {}, payload, key.sign(_sig_structure(protected, payload))]))
+
+
 def export_statement(receipt: dict, key, issuer: str | None = None) -> bytes:
     """A COSE_Sign1 signed statement for one receipt, signed with the same device key."""
     if not verify_receipt(receipt, key.public):
         raise CoseError(f"receipt {receipt.get('id', '?')} is not signed by key {key.kid}")
-    payload = canonical_bytes(receipt)
-    protected = cbor({H_ALG: ALG_EDDSA, H_CTY: CONTENT_TYPE, H_KID: key.kid.encode(),
-                      H_CWT: {CWT_ISS: issuer or key.kid, CWT_SUB: receipt_hash(receipt)}})
-    sig = key.sign(_sig_structure(protected, payload))
-    return cbor(Tag(TAG_SIGN1, [protected, {}, payload, sig]))
+    return _envelope(receipt, receipt_hash(receipt), key, issuer)
 
 
-def verify_statement(data: bytes, public: bytes) -> dict:
-    """Check the COSE signature, the CWT subject and the receipt's own signature. Returns the receipt."""
+def _document_problem(doc: Any, public: bytes) -> str | None:
+    from .guarantee import COVERAGE, GUARANTEE, LOSS, signed_by
+    if not isinstance(doc, dict) or doc.get("v") not in (GUARANTEE, COVERAGE, LOSS):
+        return f"not one of {GUARANTEE}, {COVERAGE}, {LOSS}"
+    return None if signed_by(doc, public) else "the document inside is not signed with the key given for it"
+
+
+def export_document(doc: dict, key, *, signer: bytes | None = None, issuer: str | None = None) -> bytes:
+    """A signed statement by ``key`` about a guarantee, a certificate or a loss record, which ``signer`` signed
+    (default: the same key)."""
+    bad = _document_problem(doc, signer or key.public)
+    if bad:
+        raise CoseError(bad)
+    return _envelope(doc, digest(doc), key, issuer)
+
+
+def verify_document(data: bytes, public: bytes, *, signer: bytes | None = None) -> dict:
+    """Both signatures and the subject. ``public`` made the statement, ``signer`` signed the document (default: the same)."""
+    doc, issuer, subject = _open(data, public)
+    if subject != digest(doc):
+        raise CoseError("CWT subject does not match the document's hash")
+    bad = _document_problem(doc, signer or public)
+    if bad:
+        raise CoseError(bad)
+    return {"document": doc, "issuer": issuer, "subject": subject}
+
+
+def _open(data: bytes, public: bytes) -> tuple[dict, str, str]:
     item = uncbor(data)
     if not isinstance(item, Tag) or item.tag != TAG_SIGN1 or not isinstance(item.value, list) or len(item.value) != 4:
         raise CoseError("not a tagged COSE_Sign1 structure")
@@ -169,13 +205,19 @@ def verify_statement(data: bytes, public: bytes) -> dict:
     if not ed25519.verify(public, _sig_structure(protected, payload), sig):
         raise CoseError("bad COSE signature")
     try:
-        receipt = json.loads(payload.decode("utf-8"))
+        doc = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise CoseError("payload is not JSON") from None
-    if not isinstance(receipt, dict) or canonical_bytes(receipt) != payload:
-        raise CoseError("payload is not a receipt in canonical JSON")
-    if claims[CWT_SUB] != receipt_hash(receipt):
+    if not isinstance(doc, dict) or canonical_bytes(doc) != payload:
+        raise CoseError("payload is not an object in canonical JSON")
+    return doc, claims[CWT_ISS], claims[CWT_SUB]
+
+
+def verify_statement(data: bytes, public: bytes) -> dict:
+    """Check the COSE signature, the CWT subject and the receipt's own signature. Returns the receipt."""
+    receipt, issuer, subject = _open(data, public)
+    if subject != receipt_hash(receipt):
         raise CoseError("CWT subject does not match the receipt hash")
     if not verify_receipt(receipt, public):
         raise CoseError("the receipt inside has a bad signature")
-    return {"receipt": receipt, "issuer": claims[CWT_ISS], "subject": claims[CWT_SUB]}
+    return {"receipt": receipt, "issuer": issuer, "subject": subject}

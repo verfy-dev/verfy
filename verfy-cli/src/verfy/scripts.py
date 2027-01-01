@@ -1081,6 +1081,12 @@ class _Scan:
                 return
         for u in s.unpacks:
             full = u if os.path.isabs(u) else os.path.join(here, u)
+            if not os.path.isabs(u):  # 0.84.0: os.chdir(...) first, then a folder measured from there
+                full = next((x for x in (os.path.join(here, d, u) for d in s.chdirs) if realpaths.holds_guarded(x) or realpaths.in_own(x)), full)
+            if realpaths.in_own(full):
+                self.add("VFY-SCRIPT-006", "deny", f"In {where}: [VFY-SELF-013] Unpacks or copies into {u[:160]}, where Verfy's code is "
+                                                   "installed on this computer.", authored)
+                return
             if realpaths.holds_guarded(full):
                 self.add("VFY-SCRIPT-006", "ask", f"In {where}: [VFY-SELF-012] Unpacks or copies a folder into {u[:160]}, which "
                                                   "holds Verfy's own files: what it brings cannot be seen before it runs.", authored)

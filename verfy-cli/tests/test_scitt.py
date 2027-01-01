@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from verfy import scitt  # noqa: E402
 from verfy.policy import load_policy  # noqa: E402
 from verfy.precheck import check  # noqa: E402
-from verfy.receipts import Key, Ledger, read_ledger, receipt_hash  # noqa: E402
+from verfy.receipts import Key, Ledger, b64u, read_ledger, receipt_hash  # noqa: E402
 
 from test_lock_hook_team import run_cli  # noqa: E402
 
@@ -94,6 +94,58 @@ class Statements(unittest.TestCase):
         data = Path(files[0]).read_bytes()
         Path(files[0]).write_bytes(data[:-1] + bytes([data[-1] ^ 1]))  # always a different byte
         self.assertEqual(run_cli(self.home, "scitt", "verify", *files, "--pub", key)[0], 1)
+
+
+class Documents(unittest.TestCase):
+    """A guarantee, a certificate and a loss record inside a SCITT statement (0.84.0)."""
+
+    def setUp(self):
+        import json
+        self.agent, self.shop = Key.generate(), Key.generate()
+        from verfy.guarantee import sign
+        self.docs = [sign({"v": v, "id": "x_1", "amount": 5}, self.agent) for v in ("verfy.guarantee/1", "verfy.coverage/1", "verfy.loss/1")]
+        self.json = json
+
+    def test_a_shop_registers_what_it_was_shown(self):
+        for doc in self.docs:
+            data = scitt.export_document(doc, self.shop, signer=self.agent.public, issuer="https://shop.example")
+            got = scitt.verify_document(data, self.shop.public, signer=self.agent.public)
+            self.assertEqual((got["document"], got["issuer"]), (doc, "https://shop.example"))
+            for keys in ((self.agent.public, self.agent.public), (self.shop.public, self.shop.public), (self.shop.public, None)):
+                with self.assertRaises(scitt.CoseError):
+                    scitt.verify_document(data, keys[0], signer=keys[1])
+        self.assertEqual(scitt.verify_document(scitt.export_document(doc, self.agent), self.agent.public)["document"], doc)
+
+    def test_nothing_false_goes_in_or_comes_out(self):
+        doc = self.docs[0]
+        for bad in ({**doc, "amount": 6}, {**doc, "v": "verfy.receipt/1"}, [], None):
+            with self.assertRaises(scitt.CoseError):
+                scitt.export_document(bad, self.agent)
+        with self.assertRaises(scitt.CoseError):
+            scitt.export_document(doc, self.agent, issuer="")
+        data = scitt.export_document(doc, self.agent)
+        for i in range(0, len(data), 7):
+            changed = bytearray(data)
+            changed[i] ^= 1
+            with self.assertRaises(scitt.CoseError):
+                scitt.verify_document(bytes(changed), self.agent.public)
+        with self.assertRaises(scitt.CoseError):  # a receipt's check does not take it for a receipt
+            scitt.verify_statement(data, self.agent.public)
+
+    def test_the_commands(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.agent.save(td / "key.json")
+            self.shop.save(td / "shop.json")
+            (td / "g.json").write_text(self.json.dumps(self.docs[0]), "utf-8")
+            pub = b64u(self.agent.public)
+            code, out = run_cli(td, "scitt", "export", "--document", str(td / "g.json"), "--signer", pub, "--key", str(td / "shop.json"), "--out", str(td / "g.cose"))[:2]
+            self.assertEqual(code, 0, out)
+            code, out = run_cli(td, "scitt", "verify", str(td / "g.cose"), "--document", "--signer", pub, "--key", str(td / "shop.json"))[:2]
+            self.assertEqual(code, 0, out)
+            self.assertIn("verfy.guarantee/1 x_1", out)
+            self.assertEqual(run_cli(td, "scitt", "verify", str(td / "g.cose"), "--document", "--key", str(td / "shop.json"))[0], 1)
+            self.assertEqual(run_cli(td, "scitt", "export", "--document", str(td / "g.json"), "--key", str(td / "shop.json"), "--out", str(td / "h.cose"))[0], 1)
 
 
 if __name__ == "__main__":

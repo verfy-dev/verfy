@@ -72,6 +72,8 @@ KINDS = ("payment", "message", "write", "delete", "read", "exec", "network", "de
 STATUSES = ("ok", "error")
 # a guarded action that never ran: stopped by a rule, or not approved
 _STOPPED = ("blocked", "declined")
+# a payment that is about to be made (payments.py), or that the payment system has not finished
+_OPEN = ("pending",)
 UPLOAD_MODES = ("auto", "now", "off")
 POLL_SECONDS = 2.0
 
@@ -281,10 +283,15 @@ class Recorder:
         if isinstance(approval_timeout, bool) or not isinstance(approval_timeout, int) or not 10 <= approval_timeout <= 900:
             raise RecordError("approval_timeout must be a whole number of seconds from 10 to 900")
         try:
-            self.rules = limitslib.load_rules([*(rules or []), *((delegation or {}).get("rules") or [])]) + (limitslib.rules_from_policies(self.home) if policy_rules else [])
+            # 0.84.0: this program's own limits on payments must name their currency; a hand-over's rules are signed and
+            # cannot be changed here, so one without a currency is kept and denies the payments it covers
+            own = limitslib.load_rules(rules)
+            self.rules = limitslib.load_rules([*own, *((delegation or {}).get("rules") or [])], strict=False) + (limitslib.rules_from_policies(self.home) if policy_rules else [])
         except limitslib.RuleError as e:
             raise RecordError(str(e)) from None
         self.rules_sha = limitslib.rules_digest(self.rules)
+        terms = (delegation or {}).get("mandate")
+        self._mandate_rules = frozenset(f"{terms.get('root')}-{x}" for x in ("budget", "ask")) if isinstance(terms, dict) and terms.get("currency") else frozenset()
         self.policy = self._load_policy(policy)
         self._policy_live = policy is True  # this computer's policy: its grants are read again before each check
         if budget not in ("local", "cloud"):
@@ -306,7 +313,7 @@ class Recorder:
         """What the rules say about an action, without running, recording or counting anything:
         ``{"verdict": "allow" | "ask" | "deny", "findings": [{"rule", "verdict", "message"}]}``."""
         res = limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=jsonable(args if args is not None else {}, strict=False),
-                                 spent=self._totals.current(), agent=self.agent)
+                                 spent=self._totals.current(), agent=self.agent, signed=self._mandate_rules)
         return {"verdict": res["verdict"], "findings": res["findings"]}
 
     def guard(self, action: str, *, system: str = "", kind: str = "other", args: Any = None, session: str | None = None) -> dict:
@@ -329,23 +336,9 @@ class Recorder:
                 policy_findings = [lineage.finding(src), *policy_findings]
 
         def first(totals: dict[str, float]):
-            res = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent),
+            res = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent, signed=self._mandate_rules),
                         policy_findings)
-            why, rule = self._stopped(), "VFY-STOP-001"
-            if not why and self.delegation:  # outside the hand-over this agent works under
-                why, rule = identity.allows(self.delegation, action), "VFY-DLG-001"
-            if not why and self.delegation:  # 0.55.0: outside its scopes (capability and resource)
-                why, rule = identity.in_scope(self.delegation, action, kind, args), "VFY-DLG-005"
-            if not why and self.delegation:  # 0.50.0: a mandate or hand-over the owner withdrew, read before each action
-                terms = self.delegation.get("mandate") or {}
-                owner = terms.get("owner") or self.delegation.get("from_kid")  # only the mandate's owner can withdraw it
-                gone = identity.revoked_ids(_read_json(self.home / "mandates" / "revoked.json"), owner_kid=str(owner or ""))
-                root = terms.get("root")
-                if self.delegation.get("id") in gone or (root and root in gone):
-                    why, rule = f"the mandate {root or self.delegation.get('id')} was revoked by its owner", "VFY-DLG-002"
-            if not why and self.delegation and kind == "payment":  # 0.54.0: the mandate's merchants and currency
-                top = (getattr(self, "_mandate_root", None) or self.delegation).get("mandate") or {}
-                why, rule = identity.outside_mandate(top, args), "VFY-DLG-004"
+            why, rule = self._held_back(action, kind, args)
             if why:  # `verfy stop`, the team's stop, or outside the hand-over: nothing runs
                 res = {**res, "verdict": "deny", "findings": [{"rule": rule, "verdict": "deny", "message": why}, *res["findings"]]}
             return res, (res["amounts"] if res["verdict"] == "allow" else None)
@@ -373,7 +366,7 @@ class Recorder:
 
         def again(totals: dict[str, float]):
             # an approval covers the "ask" rules it was asked about, not a deny that became true while waiting
-            now = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent),
+            now = _with(limitslib.evaluate(self.rules, action=action, system=system, kind=kind, args=args, spent=totals, agent=self.agent, signed=self._mandate_rules),
                         [f for f in policy_findings if f["verdict"] == "deny"])
             return now, (now["amounts"] if now["verdict"] != "deny" else None)
 
@@ -385,6 +378,27 @@ class Recorder:
         if approval:
             out["approval"] = approval  # the team approval and its passkey proofs, for the receipt
         return out
+
+    def _held_back(self, action: str, kind: str, args: Any) -> tuple[str | None, str]:
+        """Why nothing may run now, whatever the limits say: ``verfy stop``, the team's stop, or the hand-over this
+        agent works under (its tools, scopes, merchants and currency, or withdrawn). ``(None, ...)`` when it may."""
+        why, rule = self._stopped(), "VFY-STOP-001"
+        if why or not self.delegation:
+            return why, rule
+        why, rule = identity.allows(self.delegation, action), "VFY-DLG-001"
+        if not why:  # 0.55.0: outside its scopes (capability and resource)
+            why, rule = identity.in_scope(self.delegation, action, kind, args), "VFY-DLG-005"
+        if not why:  # 0.50.0: a mandate or hand-over the owner withdrew, read before each action
+            terms = self.delegation.get("mandate") or {}
+            owner = terms.get("owner") or self.delegation.get("from_kid")  # only the mandate's owner can withdraw it
+            gone = identity.revoked_ids(_read_json(self.home / "mandates" / "revoked.json"), owner_kid=str(owner or ""))
+            root = terms.get("root")
+            if self.delegation.get("id") in gone or (root and root in gone):
+                why, rule = f"the mandate {root or self.delegation.get('id')} was revoked by its owner", "VFY-DLG-002"
+        if not why and kind == "payment":  # 0.54.0: the mandate's merchants and currency
+            top = (getattr(self, "_mandate_root", None) or self.delegation).get("mandate") or {}
+            why, rule = identity.outside_mandate(top, args), "VFY-DLG-004"
+        return why, rule
 
     # -------------------------------------------------- the policy engine (0.47.0)
 
@@ -635,13 +649,13 @@ class Recorder:
 
     def _write(self, action: str, *, system: str, kind: str, args: Any, result: Any, status: str, session: str | None,
                approved_by: str | None, include_args: bool, verdict: str = "allow", rules: list[str] | None = None,
-               policy_sha: str = RECORD_POLICY, approval: dict | None = None) -> dict:
+               policy_sha: str = RECORD_POLICY, approval: dict | None = None, of: str | None = None) -> dict:
         action = _text("action", action, required=True)
         system = _text("system", system)
         if not isinstance(kind, str) or not _KIND.match(kind):
             raise RecordError("kind must be one lowercase word (letters, digits, - or _) of at most 40 characters, "
                               f"such as {', '.join(KINDS[:6])}")
-        if status not in STATUSES + _STOPPED:
+        if status not in STATUSES + _STOPPED + _OPEN:
             raise RecordError(f"status must be one of {', '.join(STATUSES)}")
         if verdict not in ("allow", "ask", "deny"):
             raise RecordError("verdict must be allow, ask or deny")
@@ -657,7 +671,7 @@ class Recorder:
         if include_args and nodes > ARGS_NODES_MAX:
             raise RecordError(f"the arguments hold more than {ARGS_NODES_MAX} values; record them without include_args "
                               "(only their hash), or pass fewer")
-        outcome = {"status": status, "result_sha256": None if result is None else self._ledger.hash(result)}
+        outcome = {"status": status, "result_sha256": None if result is None else self._ledger.hash(result), **({"of": of} if of else {})}
         fields = dict(agent=self.agent, session=session, action={"server": system, "tool": action, "arguments": args},
                       decision=decision, outcome=outcome, policy_sha256=policy_sha, include_args=include_args,
                       fields=self.field_hashes, delegation=(self.delegation or {}).get("id"))
@@ -749,6 +763,48 @@ class Recorder:
         if mandate_type is not None:
             args["mandate_type"] = _text("mandate_type", mandate_type, required=True, limit=100)
         return self._write_reference(action, system=system, kind="payment", args=args, session=session, decision=decision, status=status)
+
+    def record_purchase(self, *, shop: str, order: str, items: list, total: str, currency: str, paid: str | None = None, payment: tuple[str, str] | None = None,
+                        allowed: dict | None = None, mandate: dict | None = None, returns: dict | None = None, session: str | None = None, decision: dict | None = None) -> dict:
+        """Record something the agent bought, with the paper that lets it be returned (0.84.0, refund.py): what was allowed,
+        what was bought, its price and the shop's return rule. The paper stays in this home; the receipt has its hash::
+
+            rec.record_purchase(shop="shop.uz", order="A-1042", items=[("Running shoes, size 42", 1, "650000")],
+                                total="650000", currency="UZS", mandate=mandate, returns={"days": 14, "from": "delivery",
+                                "quote": "...", "source": "https://shop.uz/returns", "read": "2027-01-05"})
+
+        ``mandate`` is the signed one from ``verfy mandate issue`` (default: the one this agent works under); without it, ``allowed`` holds ``task``, ``items``, ``max``,
+        ``currency``, ``shops`` and ``until``, and a person confirms them when the money is asked back."""
+        from datetime import date
+
+        from . import refund
+        names = {"task": None, "items": [], "max": None, "currency": None, "shops": [], "until": None}
+        if set(allowed or {}) - set(names):
+            raise RecordError(f"allowed holds {', '.join(names)}")
+        if mandate is None and allowed is None and isinstance((self.delegation or {}).get("mandate"), dict):
+            mandate = self.delegation
+        limits = refund.mandate_terms(mandate) if mandate is not None else {**names, **(allowed or {})}
+        doc = refund.new_purchase(limits, {"shop": shop, "order": order, "items": [[i, 1, None] if isinstance(i, str) else [i[0], i[1], i[2] if len(i) > 2 else None] for i in items], "total": total, "currency": currency,
+                                           "paid": paid or date.today().isoformat(), "payment": {"system": payment[0], "id": payment[1]} if payment else None}, returns, mandate)
+        bad = refund.purchase_problems(doc)
+        if bad:  # before the receipt: a purchase that cannot be returned later is said now
+            raise RecordError("; ".join(bad))
+        r = self.record_payment(total, currency, payee=shop, mandate=mandate, action="purchase", session=session, decision=decision)
+        refund.keep(self, r["id"], doc)
+        self.last = r
+        return r
+
+    def pay(self, provider: Any, **payment: Any) -> Any:
+        """Refund through ``provider`` (``verfy.providers.Stripe`` or ``Shopify``) with a signed receipt before the money
+        moves and another after it (0.84.0, payments.py)::
+
+            rec = verfy.Recorder("refund-bot", on_error="raise")
+            rec.pay(Stripe(key_env="STRIPE_KEY"), order="A-1042", charge="ch_...", amount=Money(4999, "usd"))
+
+        The first receipt's id is the payment system's idempotency key, so calling it again after a crash finishes the
+        same payment and never pays twice. Nothing is sent when the receipt cannot be written."""
+        from .payments import pay
+        return pay(self, provider, **payment)
 
     def _write_reference(self, action: str, *, system: str, kind: str, args: dict, session: str | None,
                          decision: dict | None, status: str = "ok") -> dict:

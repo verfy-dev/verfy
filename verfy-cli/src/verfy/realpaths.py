@@ -519,7 +519,8 @@ def _extract_plan(s: dict) -> tuple[str, str] | None:
     a = [str(x) for x in s.get("args") or []]
     if name == "unzip":
         ops = [x for i, x in enumerate(a) if not x.startswith("-") and (i == 0 or a[i - 1] not in ("-d", "-x"))]
-        dest = a[a.index("-d") + 1] if "-d" in a and a.index("-d") + 1 < len(a) else "."
+        dest = a[a.index("-d") + 1] if "-d" in a and a.index("-d") + 1 < len(a) else \
+            next((x[2:] for x in a if x.startswith("-d") and len(x) > 2), ".")
         return (ops[0], dest) if ops else None
     if name in ("tar", "bsdtar", "gtar"):
         first = a[0] if a else ""
@@ -550,8 +551,26 @@ def _extract_plan(s: dict) -> tuple[str, str] | None:
         return (ops[0], ops[1]) if len(ops) >= 2 else None
     if name == "jar" and a and "x" in a[0]:
         return (a[1] if len(a) > 1 else "", ".")
-    if name.startswith("python") and len(a) >= 4 and a[0] == "-m" and a[1] in ("zipfile", "tarfile") and a[2] in ("-e", "--extract"):
-        return (a[3], a[4] if len(a) > 4 else ".")
+    if (name.startswith(("python", "pypy")) or name == "py") and "-m" in a:  # 0.84.0: options before -m too (python -I -m zipfile)
+        m = a[a.index("-m") + 1:]
+        if len(m) >= 3 and m[0] in ("zipfile", "tarfile") and any(x in ("-e", "--extract") for x in m):
+            ops = [x for x in m[1:] if not x.startswith("-")]
+            return (ops[0], ops[1] if len(ops) > 1 else ".") if ops else None
+    if name == "expand-archive":  # 0.84.0
+        ops, dest, i = [], None, 0
+        while i < len(a):
+            low = a[i].lower()
+            if low.startswith("-d") and i + 1 < len(a):  # -DestinationPath, or as little of it as PowerShell needs
+                dest, i = a[i + 1], i + 2
+            elif low in ("-path", "-literalpath") and i + 1 < len(a):
+                ops.insert(0, a[i + 1])
+                i += 2
+            else:
+                if not low.startswith("-"):
+                    ops.append(a[i])
+                i += 1
+        if ops:
+            return (ops[0], dest or (ops[1] if len(ops) > 1 else os.path.splitext(os.path.basename(ops[0]))[0]))
     return None
 
 
@@ -588,6 +607,8 @@ def archive_hits(command: str, cwd: str) -> list[tuple[str, str, str]]:
         return []
     vh = verfy_home()
     targets = sorted({os.path.realpath(g) for g in [*_guarded_inodes().values(), str(vh / "policy.json"), str(vh / "key.json")]})
+    # 0.84.0: Verfy's own code as well, wherever it is installed here (an outside test of 0.83.0 put a zip file over it)
+    code = [os.path.realpath(d) for d in own_dirs()]
     out: list[tuple[str, str, str]] = []
     here = cwd
     for s in segs:
@@ -599,13 +620,29 @@ def archive_hits(command: str, cwd: str) -> list[tuple[str, str, str]]:
             arch, dest = plan
             dest_full = os.path.realpath(_full(dest, here))
             under = [g for g in targets if _inside(g, dest_full)]
-            if not under:
+            over = [d for d in code if _inside(d, dest_full)]
+            within = next((d for d in code if os.path.normcase(d) == os.path.normcase(dest_full) or _inside(dest_full, d)), None)
+            if within:
+                out.append(("deny", f"unpacks {arch or 'an archive'} into {dest}, and that is", within))
+                continue
+            if not under and not over:
                 continue
             names = _members(_full(arch, here)) if arch else None
             if names is None:
-                out.append(("ask", f"unpacks {arch or 'an archive'} into {dest}, which holds Verfy's files, and what it holds "
-                                   "cannot be read before it runs", under[0]))
+                # a project with Verfy in its own .venv unpacks a download into itself every day: only a folder of
+                # Python's own (lib, site-packages) is asked about for the code's sake
+                near = next((d for d in over if re.search(r"(?i)[\\/](?:lib(?:64)?|python3[\d.]*|(?:site|dist)-packages)$", dest_full)), None)
+                if under or near:
+                    out.append(("ask", f"unpacks {arch or 'an archive'} into {dest}, which holds Verfy's files, and what it holds "
+                                       "cannot be read before it runs", (under or [near])[0]))
                 continue
+            for d in over:
+                rel = os.path.normcase(os.path.relpath(d, dest_full)).replace("\\", "/")
+                hit = next((m for m in names if os.path.normcase(re.sub(r"^(\./)+", "", m.replace("\\", "/")).lstrip("/")).replace("\\", "/")
+                            .startswith(rel + "/")), None)
+                if hit:
+                    out.append(("deny", f"unpacks {arch} into {dest}, and it holds {hit}, which lands on", d))
+                    break
             for m in names:
                 mm = re.sub(r"^(\./)+", "", m.replace("\\", "/")).lstrip("/")
                 for g in under:
@@ -638,7 +675,7 @@ def archive_hits(command: str, cwd: str) -> list[tuple[str, str, str]]:
 def _archive_decision(action: dict, decision: dict, cwd: str) -> dict:
     args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
     cmd = args.get("command")
-    if not (isinstance(cmd, str) and re.search(r"\b(unzip|tar|bsdtar|gtar|7zz?|7za|ditto|jar|cp|rsync|gcp|zipfile|tarfile)\b", cmd)):
+    if not (isinstance(cmd, str) and re.search(r"\b(unzip|tar|bsdtar|gtar|7zz?|7za|ditto|jar|cp|rsync|gcp|zipfile|tarfile|expand-archive)\b", cmd, re.I)):
         return decision
     try:
         hits = archive_hits(cmd, cwd)

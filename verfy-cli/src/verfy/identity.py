@@ -179,6 +179,8 @@ def mandate(owner: Key, *, to_public: bytes, to_agent: str, task: str, budget: f
     currency = (currency or "").strip().upper()
     if currency and not re.fullmatch(r"[A-Z]{3}", currency):
         raise ValueError("--currency is a three-letter code such as USD or EUR")
+    if not currency and (budget is not None or ask_over is not None):  # 0.84.0: 499 KWD is not under a budget of 500 USD
+        raise ValueError("a budget or an ask-over amount is in a currency: name it with --currency, such as USD")
     shops = list(dict.fromkeys(m.strip() for m in (merchants or []) if m and m.strip()))
     if len(shops) > 50 or any(len(m) > 200 for m in shops):
         raise ValueError("at most 50 merchants, each at most 200 characters")
@@ -223,8 +225,8 @@ def outside_mandate(terms: dict, args: Any) -> str | None:
     """Why a payment is outside the mandate's merchants or currency (0.54.0), or None."""
     merchant, cur = payment_terms(args)
     want = str(terms.get("currency") or "").upper()
-    if want and cur and cur != want:
-        return f"paid in {cur}, but the mandate's budget is in {want}"
+    if want and cur != want:  # 0.84.0: a payment that names no currency is not known to be in the mandate's
+        return f"paid in {cur}, but the mandate's budget is in {want}" if cur else f"the payment names no currency, and the mandate's budget is in {want}"
     shops = [str(m).lower() for m in (terms.get("merchants") or []) if isinstance(m, str)]
     if shops and (not merchant or merchant.lower() not in shops):
         return f"{merchant or 'a payment with no merchant'} is not one of the merchants the mandate names ({', '.join(terms['merchants'][:5])})"

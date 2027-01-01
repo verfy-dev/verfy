@@ -155,21 +155,21 @@ class Mandates(Home):
         m = identity.mandate(self.owner, to_public=a.public, to_agent="buyer", task="Rent one server for the demo", budget=500,
                              currency="USD", ask_over=300, deny_kinds=["file_delete"], minutes=60)
         rec = self.recorder("buyer", m)
-        self.assertEqual(rec.guard("pay", kind="payment", args={"amount": 100})["verdict"], "allow")
+        self.assertEqual(rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 100})["verdict"], "allow")
         with self.assertRaises(ActionDenied) as e:
-            rec.guard("pay", kind="payment", args={"amount": 350})  # over 300: asks, and nobody is there to say yes
+            rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 350})  # over 300: asks, and nobody is there to say yes
         self.assertIn("asks a person", str(e.exception))
-        self.assertEqual(rec.guard("pay", kind="payment", args={"amount": 250})["verdict"], "allow")  # 350 in all
+        self.assertEqual(rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 250})["verdict"], "allow")  # 350 in all
         with self.assertRaises(ActionDenied) as e:
-            rec.guard("pay", kind="payment", args={"amount": 200})  # 550 in all, over the budget
+            rec.guard("pay", kind="payment", args={"currency": "USD", "amount": 200})  # 550 in all, over the budget
         self.assertIn("budget", str(e.exception))
         with self.assertRaises(ActionDenied):
             rec.guard("delete_snapshot", kind="file_delete", args={})
         # a second recorder for the same mandate on this machine spends from the same budget
         rec2 = self.recorder("buyer", m)
         with self.assertRaises(ActionDenied):
-            rec2.guard("pay", kind="payment", args={"amount": 160})
-        self.assertEqual(rec2.guard("pay", kind="payment", args={"amount": 150})["verdict"], "allow")  # exactly 500
+            rec2.guard("pay", kind="payment", args={"currency": "USD", "amount": 160})
+        self.assertEqual(rec2.guard("pay", kind="payment", args={"currency": "USD", "amount": 150})["verdict"], "allow")  # exactly 500
 
     def test_another_agent_cannot_take_it(self):
         from verfy.recorder import RecordError
@@ -196,7 +196,7 @@ class Mandates(Home):
 
     def test_the_chain_only_narrows(self):
         a, b = self.agent("buyer"), self.agent("helper")
-        m = identity.mandate(self.owner, to_public=a.public, to_agent="buyer", task="Rent one server for the demo", budget=500,
+        m = identity.mandate(self.owner, to_public=a.public, to_agent="buyer", task="Rent one server for the demo", budget=500, currency="USD",
                              deny_kinds=["file_delete"], minutes=120)
         child = identity.delegate(a, to_public=b.public, to_agent="helper", minutes=600, parent_delegation=m)
         self.assertEqual(child["mandate"], m["mandate"])
@@ -214,16 +214,16 @@ class Mandates(Home):
 
     def test_limits(self):
         with self.assertRaises(limits.RuleError):
-            limits.normalize({"kind": "payment", "total": 5, "then": "deny"})
-        r = limits.normalize({"id": "b", "kind": "payment", "amount": "amount", "total": 10, "then": "deny"})
+            limits.normalize({"kind": "payment", "total": 5, "currency": "USD", "then": "deny"})
+        r = limits.normalize({"id": "b", "kind": "payment", "amount": "amount", "total": 10, "currency": "USD", "then": "deny"})
         t = limits.Totals(self.home / "limits.json")
-        res = t.decide(lambda tot: (limits.evaluate([r], action="pay", system="", kind="payment", args={"amount": 6}, spent=tot, agent="x"), {"life|b": 6.0}))
+        res = t.decide(lambda tot: (limits.evaluate([r], action="pay", system="", kind="payment", args={"currency": "USD", "amount": 6}, spent=tot, agent="x"), {"life|b": 6.0}))
         self.assertEqual(res["verdict"], "allow")
         data = json.loads((self.home / "limits.json").read_text("utf-8"))
         data["date"] = "2000-01-01"  # another day: daily totals start over, the budget does not
         (self.home / "limits.json").write_text(json.dumps(data), "utf-8")
         self.assertEqual(t.current(), {"life|b": 6.0})
-        self.assertEqual(limits.evaluate([r], action="pay", system="", kind="payment", args={"amount": 5}, spent=t.current(), agent="y")["verdict"], "deny")
+        self.assertEqual(limits.evaluate([r], action="pay", system="", kind="payment", args={"currency": "USD", "amount": 5}, spent=t.current(), agent="y")["verdict"], "deny")
 
     def test_cli(self):
         from verfy.cli import main

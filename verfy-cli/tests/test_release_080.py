@@ -84,7 +84,7 @@ class PinnedHookCommand(unittest.TestCase):
     def test_an_update_writes_the_hooks_again(self):
         if getattr(sys, "frozen", False):
             self.skipTest("the standalone build")
-        self.assertEqual(update.refresh_command()[-2:], ["setup", "--write"])
+        self.assertEqual(update.refresh_command()[-3:], ["setup", "--write", "--refresh"])
 
 
 class PolicySeal(unittest.TestCase):

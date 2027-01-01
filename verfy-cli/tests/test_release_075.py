@@ -249,7 +249,7 @@ class WindowsAdministrator(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["protect", "on"]), 0)
         self.assertIn("Administrator's copy", out.getvalue())
-        acl = subprocess.run(["icacls", str(syslock.folder())], capture_output=True, text=True).stdout
+        acl = subprocess.run(["icacls", str(syslock.folder())], capture_output=True, text=True, errors="replace").stdout
         self.assertIn("Administrators", acl)
         self.assertNotIn("(F)", "".join(l for l in acl.splitlines() if os.environ.get("USERNAME", "?").lower() in l.lower()))
         os.rename(self.h.verfy, self.h.home / ".verfy-old")

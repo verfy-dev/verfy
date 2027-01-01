@@ -236,7 +236,7 @@ class Scopes(unittest.TestCase):
     def test_mandate_merchants_cannot_widen(self):
         from verfy import identity as I
         owner, a, b = Key.generate(), Key.generate(), Key.generate()
-        m = I.mandate(owner, to_public=a.public, to_agent="a", task="Rent one server for the demo", budget=10, merchants=["Hetzner"])
+        m = I.mandate(owner, to_public=a.public, to_agent="a", task="Rent one server for the demo", budget=10, currency="USD", merchants=["Hetzner"])
         child = I.delegate(a, to_public=b.public, to_agent="b", parent_delegation=m)
         forged = I._sign({**{k: v for k, v in child.items() if k != "sig"}, "mandate": {**child["mandate"], "merchants": ["Hetzner", "Evil"]}}, a)
         self.assertIn("merchants", " ".join(I.verify_chain([m, forged], owner_public=owner.public)["problems"]))

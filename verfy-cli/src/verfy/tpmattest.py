@@ -226,11 +226,11 @@ def _ek_cert_checks(cert_der: bytes, ca: Path, ek: dict) -> list[str]:
         if conv.returncode != 0:
             return ["the EK certificate is not a certificate OpenSSL can read"]
         # EK certificates mark their subject alternative name critical, which OpenSSL does not handle: ignored here only
-        v = subprocess.run([_openssl(), "verify", "-ignore_critical", "-CAfile", str(ca), str(pem)], capture_output=True, text=True)  # noqa: S603
+        v = subprocess.run([_openssl(), "verify", "-ignore_critical", "-CAfile", str(ca), str(pem)], capture_output=True, text=True, errors="replace")  # noqa: S603
         if v.returncode != 0 or ": OK" not in v.stdout:
             problems.append("the EK certificate does not lead to the CA given: " + (v.stderr or v.stdout).strip().splitlines()[-1:][0]
                             if (v.stderr or v.stdout).strip() else "the EK certificate does not lead to the CA given")
-        m = subprocess.run([_openssl(), "x509", "-in", str(pem), "-noout", "-modulus"], capture_output=True, text=True)  # noqa: S603
+        m = subprocess.run([_openssl(), "x509", "-in", str(pem), "-noout", "-modulus"], capture_output=True, text=True, errors="replace")  # noqa: S603
         mod = m.stdout.strip().split("=", 1)[-1].lower() if m.returncode == 0 else ""
         if not mod or mod.lstrip("0") != ek.get("modulus", b"").hex().lstrip("0"):
             problems.append("the EK certificate holds another key than the TPM's EK")

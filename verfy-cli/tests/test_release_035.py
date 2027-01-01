@@ -57,13 +57,13 @@ class AgentLimits(unittest.TestCase):
 
     def test_sdk_rules_per_agent(self):
         with tempfile.TemporaryDirectory() as d:
-            rules = [{"id": "intern-pay", "agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "then": "deny"}]
+            rules = [{"id": "intern-pay", "agent": "intern-*", "kind": "payment", "amount": "amount", "over": 50, "currency": "USD", "then": "deny"}]
             intern = Recorder("intern-1", home=Path(d), rules=rules)
             with self.assertRaises(ActionDenied):
-                intern.guard("refund", kind="payment", args={"amount": 80})
+                intern.guard("refund", kind="payment", args={"currency": "USD", "amount": 80})
             senior = Recorder("senior", home=Path(d), rules=rules)
-            self.assertEqual(senior.guard("refund", kind="payment", args={"amount": 80})["verdict"], "allow")
-            self.assertEqual(intern.guard("refund", kind="payment", args={"amount": 20})["verdict"], "allow")
+            self.assertEqual(senior.guard("refund", kind="payment", args={"currency": "USD", "amount": 80})["verdict"], "allow")
+            self.assertEqual(intern.guard("refund", kind="payment", args={"currency": "USD", "amount": 20})["verdict"], "allow")
 
 
 class DidAndTokens(unittest.TestCase):

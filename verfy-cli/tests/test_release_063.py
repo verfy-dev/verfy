@@ -198,7 +198,7 @@ class AppContainer(unittest.TestCase):
             self.assertNotIn("READ\n", r.stdout)
             self.assertTrue((ws / "made.txt").is_file())
             self.assertFalse((base / "escape.txt").exists())
-            acl = subprocess.run(["icacls", str(ws)], capture_output=True, text=True).stdout
+            acl = subprocess.run(["icacls", str(ws)], capture_output=True, text=True, errors="replace").stdout
             self.assertNotIn("S-1-15-2-", acl.split("Successfully")[0].replace("S-1-15-2-1)", ""))  # the grant was taken back
             self.assertEqual(list((state / "sandbox").glob("appcontainer-*.json")), [])
         finally:

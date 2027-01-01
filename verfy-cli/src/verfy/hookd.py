@@ -467,7 +467,7 @@ def native_version(path: str) -> str | None:
     """`verfy-hook --version` when it speaks this daemon's protocol, else None."""
     import subprocess
     try:
-        p = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)  # noqa: S603 - the file the person named
+        p = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace", timeout=10)  # noqa: S603 - the file the person named
     except (OSError, subprocess.SubprocessError):
         return None
     out = p.stdout.strip()

@@ -17,7 +17,8 @@ The guard and the local ledger keep working when the team service is down;
   public key, and the server verifies receipts with it.
 * Receipts are uploaded exactly as signed. By default they carry only hashes
   of arguments and results; a ledger written with ``include_args`` is refused
-  unless ``--allow-args`` is given.
+  unless ``--allow-args`` is given. Two kinds of receipt hold their few facts in the open and are uploaded: deals (hashes
+  and ids) and payments made with ``Recorder.pay`` (order, charge and line ids, quantity, amount, currency; payments.py).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from urllib.parse import urlparse
 from ._util import redact
 from .fileio import atomic_write
 from .deals import is_reference
+from .payments import is_payment_facts
 from .receipts import Key, b64u, read_ledger, receipt_hash
 
 BATCH_MAX = 500
@@ -113,6 +115,8 @@ def http_transport(method: str, url: str, body: dict | None, headers: dict) -> t
 
 
 def _problem(status: int, body: Any) -> TeamError:
+    if status == 402 and isinstance(body, dict):  # 0.84.0: this service is not in the organization's plan
+        return TeamError(" ".join(str(body[k]) for k in ("title", "detail") if body.get(k)) or "not in your organization's plan", status, body.get("code"))
     if isinstance(body, dict):
         msg = body.get("detail") or body.get("title") or json.dumps(body)[:200]
         return TeamError(f"team service answered {status}: {msg}", status, body.get("code"))
@@ -184,7 +188,8 @@ def sync(home: Path, ledger_path: Path, key: Key, *, allow_args: bool = False, t
     if done >= 0 and done < len(receipts) and state.get("head") != receipt_hash(receipts[done]):
         raise TeamError("the local ledger no longer matches what was uploaded (edited or replaced); run `verfy ledger verify`")
     pending = receipts[done + 1:]
-    if not allow_args and any(isinstance(r.get("action"), dict) and "args" in r["action"] and not is_reference(r["action"]["args"]) for r in pending):
+    if not allow_args and any(isinstance(r.get("action"), dict) and "args" in r["action"] and not is_reference(r["action"]["args"])
+                              and not is_payment_facts(r["action"]["args"]) for r in pending):
         raise TeamError("some receipts contain tool arguments (include_args); pass --allow-args to upload them anyway")
     client = TeamClient(team["url"], team["token"], transport=transport)
     accepted = duplicates = 0
@@ -389,6 +394,11 @@ def mandate_status(home: Path, ids: list[str], transport: Transport | None = Non
 def publish_passport_revocations(home: Path, revocations: dict, transport: Transport | None = None) -> dict:
     """Publish an issuer's signed passport revocation list in Verfy Cloud, where anyone can read it."""
     return _client(home, transport).call("POST", "/api/v1/passports/revocations", {"list": revocations})
+
+
+def publish_record(home: Path, body: dict, transport: Transport | None = None) -> dict:
+    """Show an agent's work record on its Verfy Exchange page (``{"record": ...}``), or take it off (``{"withdraw": did}``)."""
+    return _client(home, transport).call("POST", "/api/v1/passports/records", body)
 
 
 def passport_revocations(url: str, issuer: str, transport: Transport | None = None) -> dict | None:

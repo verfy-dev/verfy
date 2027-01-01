@@ -7,7 +7,7 @@ Any program can sign receipts for its own actions too: ``verfy.record()``,
 """
 
 
-__version__ = "0.83.0"
+__version__ = "0.84.0"
 
 import os as _os  # noqa: E402
 import sys as _sys  # noqa: E402
@@ -25,7 +25,8 @@ if not _HOOK:
 # loaded when first used, so the hook (entry.py -> hookenv.py) does not pay for the recorder and the scanner
 _LAZY = {"canonical": "canonical", "digest": "canonical", "DEFAULT_POLICY": "policy", "load_policy": "policy", "policy_digest": "policy",
          "check": "precheck", "classify": "precheck", "ActionDenied": "recorder", "Recorder": "recorder", "RecordError": "recorder",
-         "record": "recorder", "track": "recorder", "scan": "scanner", "tool_pin": "scanner"}
+         "record": "recorder", "track": "recorder", "scan": "scanner", "tool_pin": "scanner",
+         "Money": "money", "MoneyError": "money"}
 
 
 def __getattr__(name: str):
@@ -42,4 +43,4 @@ def __dir__() -> list[str]:
 
 
 __all__ = ["canonical", "digest", "DEFAULT_POLICY", "load_policy", "policy_digest", "check", "classify", "scan", "tool_pin",
-           "Recorder", "RecordError", "ActionDenied", "record", "track", "__version__"]
+           "Recorder", "RecordError", "ActionDenied", "record", "track", "Money", "MoneyError", "__version__"]

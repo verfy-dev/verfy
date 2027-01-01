@@ -84,7 +84,7 @@ def hook_ms(samples: int = 15, env: dict | None = None) -> dict:
     times = []
     for _ in range(samples):
         t = time.perf_counter()
-        subprocess.run([sys.executable, "-m", "verfy", "hook", "pre-tool-use"], input=payload, capture_output=True, text=True, env=env, timeout=60)
+        subprocess.run([sys.executable, "-m", "verfy", "hook", "pre-tool-use"], input=payload, capture_output=True, text=True, errors="replace", env=env, timeout=60)
         times.append((time.perf_counter() - t) * 1000)
     return _ms(times[1:] if len(times) > 2 else times)  # the first start fills caches
 

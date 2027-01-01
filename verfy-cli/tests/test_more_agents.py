@@ -639,7 +639,8 @@ class InstallTests(unittest.TestCase):
         gem = json.loads((self.tmp / files["gemini"]).read_text("utf-8"))["hooks"]["BeforeTool"][0]["hooks"][0]
         self.assertEqual((hook.bare_command(gem["command"]), gem["timeout"]), ("verfy hook gemini", 30000))
         cop = json.loads((self.tmp / files["copilot"]).read_text("utf-8"))
-        self.assertEqual((cop["version"], hook.bare_command(cop["hooks"]["preToolUse"][0]["bash"]), cop["hooks"]["preToolUse"][0]["powershell"]), (1, "verfy hook copilot", "verfy hook copilot"))
+        self.assertEqual((cop["version"], hook.bare_command(cop["hooks"]["preToolUse"][0]["bash"]), hook.bare_command(cop["hooks"]["preToolUse"][0]["powershell"])),
+                         (1, "verfy hook copilot", "verfy hook copilot"))
         ws = json.loads((self.tmp / files["windsurf"]).read_text("utf-8"))["hooks"]
         self.assertEqual(set(ws), set(hook.WINDSURF_EVENTS))
 
@@ -657,7 +658,7 @@ class InstallTests(unittest.TestCase):
         path, changed, text = self.install("windsurf", write=False)
         self.assertTrue(changed)
         self.assertFalse(path.exists())
-        self.assertIn("verfy hook windsurf", text)
+        self.assertEqual({hook.bare_command(h["command"]) for on in json.loads(text)["hooks"].values() for h in on}, {"verfy hook windsurf"})  # 0.84.0: pinned
 
     def test_a_file_it_cannot_understand_is_left_alone(self):
         path = self.tmp / ".codex" / "hooks.json"

@@ -91,7 +91,7 @@ class WindowsNewProgram(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("old ran", r.stdout)
             self.assertIn("new refused", r.stdout)
-            acl = subprocess.run(["icacls", str(ws / "old.exe")], capture_output=True, text=True).stdout
+            acl = subprocess.run(["icacls", str(ws / "old.exe")], capture_output=True, text=True, errors="replace").stdout
             self.assertNotIn("S-1-15-2-", acl.replace("S-1-15-2-1)", ""))  # the grants were taken back
         finally:
             shutil.rmtree(base, ignore_errors=True)

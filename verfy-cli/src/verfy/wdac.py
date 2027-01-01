@@ -105,7 +105,7 @@ def compile_policy(xml_path: Path, out: Path) -> str | None:
     """Make the binary policy with ConvertFrom-CIPolicy; None when it worked, else what went wrong."""
     script = f"ConvertFrom-CIPolicy -XmlFilePath '{xml_path}' -BinaryFilePath '{out}' | Out-Null"
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,  # noqa: S603,S607
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, errors="replace",  # noqa: S603,S607
                            timeout=120, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         return str(e)
@@ -121,7 +121,7 @@ def events(limit: int = 50) -> list[dict] | None:
               "[pscustomobject]@{ id = $_.Id; time = $_.TimeCreated.ToString('o'); text = ($_.Message -split \"`n\")[0] } } | "
               "ConvertTo-Json -Compress")
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,  # noqa: S603,S607
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, errors="replace",  # noqa: S603,S607
                            timeout=60, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None

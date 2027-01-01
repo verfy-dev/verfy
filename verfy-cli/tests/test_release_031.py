@@ -26,7 +26,7 @@ from verfy.receipts import read_ledger  # noqa: E402
 VECTORS = json.loads((ROOT / "tests" / "fixtures" / "passkey_proofs.json").read_text("utf-8"))
 ORIGIN = "https://verfy.example.com"
 USER = "00000000-0000-4000-8000-0000000000a1"
-BIG = {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "then": "ask"}
+BIG = {"id": "big-refund", "kind": "payment", "amount": "amount", "over": 500, "currency": "USD", "then": "ask"}
 
 
 def b64u(b: bytes) -> str:
@@ -132,7 +132,7 @@ class ReceiptCarriesTheProof(unittest.TestCase):
         r = Recorder(agent="bot", home=self.home, upload="off", rules=[BIG], on_ask="team", approval_timeout=10)
         team.enroll(self.home, ORIGIN, "CODE", r.key, transport=cloud)
         r._team_transport = cloud
-        args = {"amount": 900, "order": "A-1042"}
+        args = {"currency": "USD", "amount": 900, "order": "A-1042"}
         d = r.guard("refund", system="stripe", kind="payment", args=args)
         return r.record("refund", system="stripe", kind="payment", args=args, decision=d)
 

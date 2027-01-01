@@ -174,7 +174,7 @@ def delete(name: str) -> None:
 
 
 def _icacls(path: Path, *args: str) -> bool:
-    r = subprocess.run(["icacls", str(path), *args, "/Q"], capture_output=True, text=True, stdin=subprocess.DEVNULL)  # noqa: S603,S607
+    r = subprocess.run(["icacls", str(path), *args, "/Q"], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)  # noqa: S603,S607
     return r.returncode == 0
 
 
@@ -193,7 +193,7 @@ def _there(g: dict) -> bool:
 
 def readable_by_containers(path: Path) -> bool:
     """Windows already lets every container read it (ALL APPLICATION PACKAGES), as for the system's own folders."""
-    r = subprocess.run(["icacls", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)  # noqa: S603,S607
+    r = subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)  # noqa: S603,S607
     return r.returncode == 0 and ("APPLICATION PACKAGES" in r.stdout.upper() or "S-1-15-2-1" in r.stdout)
 
 

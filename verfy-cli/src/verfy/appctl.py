@@ -107,7 +107,7 @@ def _run_citool(args: list[str]) -> dict:
     exe = citool()
     if not exe:
         raise AppControlError("CiTool is not on this computer (Windows 11 22H2 or later has it)")
-    r = subprocess.run([exe, *args, "-json"], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)  # noqa: S603
+    r = subprocess.run([exe, *args, "-json"], capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)  # noqa: S603
     text = (r.stdout or "").strip()
     try:
         data = json.loads(text) if text else {}
@@ -204,7 +204,7 @@ NOT_LOOPBACK = ["0.0.0.0-126.255.255.255", "128.0.0.0-255.255.255.255", "::2-fff
 
 
 def _ps(script: str, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,  # noqa: S603,S607
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, errors="replace",  # noqa: S603,S607
                           timeout=timeout, stdin=subprocess.DEVNULL)
 
 
@@ -216,7 +216,7 @@ def _net_sid() -> str:
 def network_setup(home: Path | None = None, yes: bool = False) -> dict:
     _check_person(yes, "Setting up the contained network")
     sid = _net_sid()
-    r = subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-a", f"-p={sid}"], capture_output=True, text=True, timeout=60,  # noqa: S603,S607
+    r = subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-a", f"-p={sid}"], capture_output=True, text=True, errors="replace", timeout=60,  # noqa: S603,S607
                        stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         raise AppControlError("CheckNetIsolation could not exempt the container: " + (r.stdout + r.stderr).strip()[:200])
@@ -236,7 +236,7 @@ def network_setup(home: Path | None = None, yes: bool = False) -> dict:
 def network_remove(home: Path | None = None, yes: bool = False) -> dict:
     _check_person(yes, "Removing the contained network")
     sid = _net_sid()
-    subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-d", f"-p={sid}"], capture_output=True, text=True, timeout=60,  # noqa: S603,S607
+    subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-d", f"-p={sid}"], capture_output=True, text=True, errors="replace", timeout=60,  # noqa: S603,S607
                    stdin=subprocess.DEVNULL)
     _ps(f"Remove-NetFirewallRule -DisplayName \"{FW_NAME}\" -ErrorAction SilentlyContinue")
     st = load(home)
