@@ -148,6 +148,8 @@ class Connectors(unittest.TestCase):
         code = """import { Guard } from %s;
 const [url, key, cases] = JSON.parse(process.argv[1]);
 const out = {};
+// the first request starts Node's HTTP client, which took over half a second on a busy Windows machine (1 Jan 2027)
+await new Guard({ key, url, timeoutMs: 20000, log: () => {} }).ask("Divan qancha?", "warm");
 for (const onError of ["send", "stop"]) {
   out[onError] = [];
   for (const [m, a] of cases) {
