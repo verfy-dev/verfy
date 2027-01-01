@@ -27,13 +27,23 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      # 0.85.0: with the hook client without Python, as the published package has it
+      - name: The hook client for this system
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          (cd native/verfy-hook && cargo build --locked --release)
+          mkdir -p verfy-cli/src/verfy/native
+          case "$RUNNER_OS" in Linux) n=linux-x64;; macOS) n=macos;; *) n=windows-x64.exe;; esac
+          f=native/verfy-hook/target/release/verfy-hook; [ -f "$f" ] || f="$f.exe"
+          cp "$f" "verfy-cli/src/verfy/native/verfy-hook-$n"
       - name: Install this checkout
         run: python -m pip install --disable-pip-version-check ./verfy-cli
       - name: Measure
         shell: bash
         run: |
           verfy bench speed --json > speed-${{ matrix.os }}.json || true
-          python -c "import json,sys; d=json.load(open(sys.argv[1])); [print(k, {x: d[k].get(x) for x in ('p50','p95','p99','per_second','peak_kib','python_start_p50') if x in d[k]}) for k in ('in_process','parallel','recorder','hook_process','hook_daemon','memory') if k in d]" speed-${{ matrix.os }}.json
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); [print(k, {x: d[k].get(x) for x in ('p50','p95','p99','per_second','peak_kib','python_start_p50') if x in d[k]}) for k in ('in_process','parallel','recorder','hook_process','hook_daemon','hook_native','memory') if k in d]" speed-${{ matrix.os }}.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speed-${{ matrix.os }}

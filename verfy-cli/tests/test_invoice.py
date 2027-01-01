@@ -1,17 +1,20 @@
 """An invoice from a signed timesheet: the sheet's sum exactly, never twice, and "paid" only when the money is there."""
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from test_timesheet import Desk
-from verfy import cli_work, invoice, outcome, safehttp
-from verfy.money import Money
-from verfy.payments import ProviderRefused
-from verfy.team import TeamError
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]
+
+from test_timesheet import Desk  # noqa: E402
+from verfy import cli_work, invoice, outcome, safehttp  # noqa: E402
+from verfy.money import Money  # noqa: E402
+from verfy.payments import ProviderRefused  # noqa: E402
+from verfy.team import TeamError  # noqa: E402
 
 M = "2026-10"
 KEY = "MAXFIYKALIT"

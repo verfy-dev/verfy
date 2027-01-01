@@ -144,7 +144,7 @@ def cmd_init(args) -> int:
     if hook is None and agents and _interactive():
         # asked, never assumed: it changes the agents' own settings
         items = agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy",
-                              launch=agentlib.launcher(shutil.which("verfy")))
+                              launch=agentlib.launcher(shutil.which("verfy"), "plan"))
         print()
         _print_setup_plan(items)
         todo = [i for i in items if i["state"] in ("add", "wrap")]
@@ -155,7 +155,7 @@ def cmd_init(args) -> int:
         if agentlib.BY_KEY["claude-code"] not in agents:  # --hook always meant Claude Code's hook
             agents.insert(0, agentlib.BY_KEY["claude-code"])
         items = agentlib.apply(agentlib.plan(agents, Path.home(), Path.cwd(), args.project, shutil.which("verfy") or "verfy",
-                                             launch=agentlib.launcher(shutil.which("verfy"))))
+                                             launch=agentlib.launcher(shutil.which("verfy"), "write")))
         _print_setup_done(items)
         if any(i["kind"] == "hook" and i["state"] != "error" for i in items):
             _daemon_on(False)
@@ -2601,7 +2601,7 @@ def cmd_setup(args) -> int:
         return _setup_finish(args, items)
     agents = [agentlib.BY_KEY[k] for k in args.agent] if args.agent else agentlib.found(home)
     if args.refresh:  # 0.84.0: what an update runs; an agent Verfy was taken out of, or never was in, stays as it is
-        hooked = {i["agent"].key for i in agentlib.undo_plan(agents, home, cwd, args.project, hooks_only=True) if i["kind"] == "hook" and i["state"] == "add"}
+        hooked = {i["agent"].key for i in agentlib.undo_plan(agents, home, cwd, args.project, hooks_only=True) if i["kind"] == "hook" and i["state"] == "remove"}
         agents = [a for a in agents if a.key in hooked]
         if not agents:
             print("No agent here has Verfy's hook, so there is nothing to write again.")
@@ -2612,7 +2612,7 @@ def cmd_setup(args) -> int:
         return 0
     items = agentlib.plan(agents, home, cwd, args.project, "verfy" if args.project else (shutil.which("verfy") or "verfy"),
                           watch_servers=getattr(args, "watch_servers", False), contain_servers=getattr(args, "contain_servers", False),
-                          launch=agentlib.launcher(shutil.which("verfy")))
+                          launch=agentlib.launcher(shutil.which("verfy"), agentlib.stage(args)))
     if args.hooks_only or args.refresh:
         items = [i for i in items if i["kind"] == "hook"]
     return _setup_finish(args, items)
@@ -2777,7 +2777,7 @@ def _daemon_on(skip: bool) -> None:
     from . import hookd
     home = verfy_home()
     mark = home / hookd.ENABLED
-    if skip or os.environ.get("VERFY_HOOKD") == "off":
+    if skip or os.environ.get("VERFY_HOOKD") == "off" or (home / hookd.OFF).exists():
         return
     if mark.exists():
         return
@@ -2798,6 +2798,11 @@ def _daemon_off() -> None:
     try:
         mark.unlink()
         hookd.call(str(home), ["stop"], b"", op="stop", timeout=5)
+        for left in (hookd.native_path(home), home / hookd.OWN):  # 0.85.0: what setup put in
+            if os.path.exists(left):
+                os.unlink(left)
+        if (home / "bin").is_dir() and not any((home / "bin").iterdir()):
+            (home / "bin").rmdir()
     except OSError:
         pass
     try:
@@ -3013,6 +3018,11 @@ def cmd_doctor(args) -> int:
             problems.append(f"{lock_p} cannot be read: {e}")
     else:
         print(f"verfy.lock    none in this folder; `verfy lock check --update` pins this project's MCP tools")
+    from . import hookd
+    client = hookd.native_state(home)
+    print(f"Hook client   {client}")
+    if client.startswith(("not the one", "cannot be read")):
+        problems.append(f"the hook's client, {_short(Path(hookd.native_path(home)))}, is {client}")
     team = teamlib.load_team(home)
     if team:
         auto = "uploads on their own" if team.get("auto_sync") is True else "uploads only with `verfy sync`"
@@ -3276,8 +3286,20 @@ Docs: https://verfy.dev/docs"""
 
 # ---------------------------------------------------------------- main
 
+class _Parser(argparse.ArgumentParser):
+    """A public key in base64url can start with "-" (one in 64 does), which argparse takes for a flag and then says that the
+    option before it has no value. Forty-three such characters that are no option of ours are a key, after any option and on
+    their own (0.85.0; until then only after --pub). Subcommands are parsed by this class, too."""
+
+    def _parse_optional(self, arg_string):
+        if len(arg_string) == 43 and arg_string[0] == "-" and arg_string not in self._option_string_actions and \
+                all(c.isascii() and (c.isalnum() or c in "-_") for c in arg_string):
+            return None
+        return super()._parse_optional(arg_string)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = _Parser(
         prog="verfy",
         description="Verfy: scan MCP tools, pre-check agent actions, sign receipts.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -3831,11 +3853,6 @@ def main(argv: list[str] | None = None) -> int:
     if "--" in argv:
         i = argv.index("--")
         argv, cmd_after = argv[:i], argv[i + 1:]
-    # a base64url public key can start with "-", which argparse takes for a flag: `--pub -AbC...` -> `--pub=-AbC...`
-    for i in range(len(argv) - 2, -1, -1):
-        if argv[i] == "--pub" and len(argv[i + 1]) == 43 and argv[i + 1].startswith("-") and \
-                all(c.isascii() and (c.isalnum() or c in "-_") for c in argv[i + 1]):
-            argv[i:i + 2] = [f"--pub={argv[i + 1]}"]
     ap = build_parser()
     args = ap.parse_args(argv)
     args.cmd = cmd_after

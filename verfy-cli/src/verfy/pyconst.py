@@ -9,7 +9,8 @@ assigns from such expressions, and gives the strings that come out. scripts.py c
 are on this computer.
 
 It also says what the code does with folders: walking one (``os.walk``, ``glob``, ``rglob``, ``listdir``...), and
-unpacking or copying into one (``extractall``, ``copytree``, ``unpack_archive``, ``move``).
+unpacking or copying into one (``extractall``, ``copytree``, ``unpack_archive``, ``move``). 0.85.0: and what it packs or
+copies whole (``make_archive``, ``ZipFile.write``, ``TarFile.add``, ``copytree``).
 
 0.76.0 (an outside review of 0.75.0): names the code gives modules and functions (``import os as o``, ``from os import
 environ, walk``, ``e = os.environ``) are followed; ``os.environ[...]``, ``dict(os.environ)``, ``os.environ.copy()``,
@@ -23,6 +24,7 @@ from __future__ import annotations
 import ast
 import base64
 import codecs
+import fnmatch
 import os
 
 MAX_NODES = 20000
@@ -54,6 +56,9 @@ class Strings:
         self.found: list[str] = []
         self.walks: list[str] = []      # folders the code walks or lists
         self.unpacks: list[str] = []    # folders it unpacks or copies into
+        self.packs: list[str] = []      # 0.85.0: folders or files it puts in an archive or copies whole
+        self.archives = False           # 0.85.0: it uses zipfile or tarfile
+        self.packing = False            # 0.85.0: it writes files into an archive
         self.chdirs: list[str] = []     # folders it moves to
         self.commands: list[str] = []   # 0.78.0: commands it hands to the shell, worked out
         self.literals: set[str] = set()
@@ -272,6 +277,7 @@ class Strings:
             tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             return self
+        self.archives = "zipfile" in text or "tarfile" in text or "py7zr" in text
         nodes = list(ast.walk(tree))[:MAX_NODES]
         # the names the code gives modules and their parts
         for n in nodes:
@@ -349,6 +355,11 @@ class Strings:
                 where = first()
             if where is not None:
                 self.walks.append(where)
+        elif name == "glob" and isinstance(n.func, ast.Attribute) and n.args:  # Path(x).glob('**/*'): a pathlib `*` matches .verfy too
+            where, pat = _quiet(self.val, n.func.value), _quiet(self.val, n.args[0])
+            if where is not None and isinstance(pat, str) and ("**" in pat or fnmatch.fnmatchcase(".verfy", pat.split("/")[0].lower())):
+                self.walks.append(str(where))
+        self._packs(n, name, f)
         if name == "chdir" and n.args:  # 0.84.0: what a relative folder is measured from after it
             where = first(None)
             if where:
@@ -377,6 +388,30 @@ class Strings:
                     target = "."
             if target is not None:
                 self.unpacks.append(target)
+
+
+    def _packs(self, n: ast.Call, name: str, f: str) -> None:
+        """0.85.0 (an outside test of 0.84.1 packed the home folder, Verfy's secrets in it, with zipfile): what an
+        archive is made of, and what a folder copy takes."""
+        def arg(pos: int, *names: str) -> str | None:
+            for kw in n.keywords:
+                if kw.arg in names:
+                    v = _quiet(self.val, kw.value)
+                    return None if v is None else str(v)
+            v = _quiet(self.val, n.args[pos]) if len(n.args) > pos else None
+            return None if v is None else str(v)
+        if name == "make_archive":
+            root, base = arg(2, "root_dir"), arg(3, "base_dir")
+            self.packs.append(os.path.join(root or ".", base) if base else root or ".")
+        elif name in ("copytree", "copy_tree", "move"):
+            self.packs.append(arg(0, "src") or "")
+        elif f in ("zipfile.main", "tarfile.main") and n.args:
+            v = _quiet(self.val, n.args[0])
+            if isinstance(v, (list, tuple)) and any(x in ("-c", "--create") for x in v):
+                self.packs += [str(x) for x in v if not str(x).startswith("-")][1:]
+        elif self.archives and name in ("add", "write", "writeall", "gettarinfo"):
+            self.packing = True
+            self.packs.append(arg(0, "name", "filename") or "")
 
 
 SHELL_RUNS = ("os.system", "os.popen", "subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output",

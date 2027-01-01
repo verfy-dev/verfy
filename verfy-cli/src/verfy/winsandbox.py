@@ -27,6 +27,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,7 +39,7 @@ LOW = "S:(ML;OICI;NW;;;LW)"  # low, inherited by files and folders: a low proces
 KEEP = "S:(ML;OICI;NW;;;ME)"  # medium, so a low process may not write here
 NO_READ = "S:(ML;OICI;NWNR;;;ME)"  # medium, and a low process may not read here either
 LOW_SID = "S-1-16-4096"
-SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION = 1, 0x10
+SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION = 1, 0x4, 0x10
 TOKEN_QUERY, TOKEN_ADJUST_DEFAULT, TOKEN_INTEGRITY_LEVEL, SE_GROUP_INTEGRITY = 0x8, 0x80, 25, 0x20
 CREATE_SUSPENDED = 0x4
 JOB_EXTENDED_LIMITS, JOB_UI_LIMITS = 9, 4
@@ -105,6 +106,26 @@ def get_label(path: Path) -> str:
     finally:
         k32.LocalFree(sd)
     return "" if "(ML;" not in value or "ID;" in value.split("(ML;", 1)[1].split(")")[0] else value
+
+
+def packages(path: Path) -> tuple[bool, list[str]]:
+    """Who of the app containers the access list of ``path`` lets in: (all of them, the SIDs of single ones). Read from the
+    list itself, not from what ``icacls`` prints: that is in the language of the person's Windows (0.85.0)."""
+    adv, k32, _ = _api()
+    from ctypes import wintypes as W
+    dacl, sd, text = ctypes.c_void_p(), ctypes.c_void_p(), W.LPWSTR()
+    if adv.GetNamedSecurityInfoW(str(path), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, ctypes.byref(dacl), None, ctypes.byref(sd)):
+        return False, []
+    try:
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, DACL_SECURITY_INFORMATION, ctypes.byref(text), None):
+            return False, []
+        value = text.value or ""
+        k32.LocalFree(text)
+    finally:
+        k32.LocalFree(sd)
+    here = [who for flags, who in re.findall(r"\(A;([A-Z]*);[^;]*;[^;]*;[^;]*;(AC|S-1-15-2-[0-9-]+)\)", value)
+            if "IO" not in [flags[i:i + 2] for i in range(0, len(flags), 2)]]
+    return any(w in ("AC", "S-1-15-2-1") for w in here), [w for w in dict.fromkeys(here) if w.count("-") > 4]
 
 
 def set_label(path: Path, sddl: str) -> None:
@@ -326,8 +347,10 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
         if any(Path(r) == workspace for r in other.get("roots", [])):
             raise SandboxError(0, f"another `verfy run --native-sandbox` (process {other.get('pid')}) is running in {workspace}; wait for it to end")
     exe = shutil.which(command[0]) or command[0]
+    allowed = [Path(p).expanduser().resolve() for p in allow_write if Path(p).expanduser().exists()]
+    _not_in_a_container(state, [workspace, *allowed], exe)
     temp = Path(tempfile.mkdtemp(prefix="verfy-run-"))
-    roots = [workspace, temp] + [Path(p).expanduser().resolve() for p in allow_write if Path(p).expanduser().exists()]
+    roots = [workspace, temp] + allowed
     keep = control_paths(workspace)
     closed = credential_paths(home, policy)
     journal = {"pid": os.getpid(), "started": _started(os.getpid()), "roots": [str(r) for r in roots], "temp": str(temp), "labels": [], "created": []}
@@ -403,6 +426,21 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
                   + "; the next `verfy run --native-sandbox` tries again", file=out)
         else:
             jfile.unlink(missing_ok=True)
+
+
+def _not_in_a_container(state: Path, roots: list[Path], exe: str) -> None:
+    """0.85.0. Windows keeps a low process out of a folder whose access list lets in one app container and not all of
+    them: every file there is refused, and a Python in it stops with "a DLL was not found" before its first line. ``verfy
+    run --appcontainer`` lets its container into the program's folder while it runs, and a run that was killed left that
+    behind. What such a run left is taken back here; a folder that is still closed is named, with the way to open it."""
+    from . import appcontainer
+    appcontainer.recover(state)
+    for d in dict.fromkeys([*roots, Path(_self()[0]).parent, Path(__file__).resolve().parent, *(appcontainer.program_dirs(exe) if Path(exe).is_file() else [])]):
+        every, single = packages(d)
+        if single and not every:
+            raise SandboxError(0, f"Windows keeps a low-integrity program out of {d}, because one app container is let into it ({single[0]}). If a "
+                               "`verfy run --appcontainer` is running, wait for it to end; if none is, one that was stopped left this, and "
+                               "this takes it away: " + " & ".join(f'icacls "{d}" /remove:g "*{s}"' for s in single))
 
 
 LAUNCH = "__low_launch__"

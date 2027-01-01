@@ -2,6 +2,40 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
+## 0.85.0 (2027-01-01)
+
+What an outside test of 0.84.1 left open, and one error of ours that it did not see.
+
+- **Fixed: an update could leave Verfy refusing every command.** The hook command holds the SHA-256 of Verfy's own files, so
+  it has to be written again after an update. 0.84.1 was to do that only for the agents that have the hook, looked for the
+  wrong mark and did it for none: after `verfy update` each call was refused until you ran `verfy setup --write` yourself. If
+  that is where you are, run it once; updates to this version and later do it themselves. The standalone build's update
+  writes the hooks again, too: on Linux and macOS they went on starting the version before.
+- **The hook without Python is the normal one now.** `verfy-hook` (0.83.0) had to be downloaded and put in by hand. It now comes
+  in the package for Linux (x64, arm64; one static file for every distribution), macOS (Apple silicon and Intel) and Windows
+  x64, and `verfy setup --write` puts it in Verfy's folder and has each agent's hook start it. It decides nothing: it asks the
+  same daemon, and runs the Python hook when the daemon does not answer. Where it cannot run, the hook stays Python: under
+  Windows' Smart App Control, on other processors, and under an administrator's lock. `verfy hookd status` and `verfy doctor`
+  say which one is used; `verfy hookd native-off` keeps it out. Each file is built from `native/verfy-hook` by the release
+  itself, is the same file as on the release page, and is compared with the Python hook there.
+- **`verfy hookd disable` is remembered.** `verfy setup --write` turned the daemon on again.
+- **An agent cannot put in a hook client of its own.** `verfy hookd native FILE` was not among the commands only a person runs.
+- **The whole home folder in an archive is asked about, whatever makes it.** `zip -r x.zip ~` was; `python -m zipfile -c x.zip ~`,
+  `shutil.make_archive`, `tarfile.add`, a walk that puts each file in a zip, `jar cf`, and a copy of the home in Node or Ruby
+  went through, with the secret that seals your policy and the signing key inside. Verfy's own folder is refused.
+- **Build files of some seventy more tools are read when an agent writes them:** Meson, Bazel, Buck, Ninja, SCons, waf, Autotools,
+  MSBuild, sbt, Zig, dune, Mix, Nix shells, node-gyp, gulp and other JavaScript configs, `go generate`, Terraform's local-exec,
+  Composer, Deno, mise and others. Only the commands in them count. Tried on 125 build files of well-known projects: 121 are
+  written without a question. A Gradle or Maven wrapper that downloads its tool from elsewhere is asked about.
+- **Fixed: the two Windows sandboxes.** On a Windows in another language than English, `verfy run --appcontainer` could not
+  start `cmd`, PowerShell or npm, and after one try refused every command. A script in a folder with a space
+  (`C:\Program Files\nodejs\npm.cmd`) did not start in any language. A run that was killed, or two at once, left the
+  container's access on the folder of the program (Python's, for one), and `--native-sandbox` then stopped with "a DLL was
+  not found": that is taken back now, changes of access wait for one another, and a folder that is still closed is named
+  with the command that opens it. Of two runs in one project, the first to end leaves the other its access.
+- **Fixed:** one public key in 64 starts with `-`, and every option but `--pub` (`verfy scitt export --signer KEY`) took it for a flag.
+- The open benchmark has 157 attacks and 92 everyday commands, `verfy bench speed` measures the client without Python, too.
+
 ## 0.84.1 (2027-01-01)
 
 Until now Verfy looked at what an agent may do. This release looks at whether it was right: the money it paid, the things

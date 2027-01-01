@@ -24,13 +24,13 @@ class OddBytes(unittest.TestCase):
     def test_icacls_in_another_code_page(self):
         from verfy import appcontainer
         real = subprocess.run
-        says = "import sys; sys.stdout.buffer.write(b'C:\\\\x \\x91\\x92\\x81 BUILTIN\\\\Users:(RX) APPLICATION PACKAGES:(RX)')"
+        says = "import sys; sys.stdout.buffer.write(b'C:\\\\x \\x91\\x92\\x81 BUILTIN\\\\Users:(RX)')"
 
         def run(cmd, **kw):
             self.assertEqual(cmd[0], "icacls")
             return real([sys.executable, "-X", "utf8", "-c", says], **{**kw, "encoding": "utf-8"})
         with mock.patch("verfy.appcontainer.subprocess.run", run):
-            self.assertTrue(appcontainer.readable_by_containers(Path("x")))
+            self.assertTrue(appcontainer._icacls(Path("x"), "/grant", "*S-1-15-2-1:(RX)"))
 
 
 if __name__ == "__main__":

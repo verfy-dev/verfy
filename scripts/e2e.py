@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -169,6 +170,47 @@ def main() -> int:
           "the hook did not read the script the agent wrote before it ran", res)
     res = run(["verfy", "verify", "--json"], 0, **kw)
     check(json.loads(res.stdout)["count"] == 8, "verfy verify did not find exactly the 8 hook receipts", res)
+
+    # 0.85.0: `verfy setup --write` puts the client without Python (in the published wheel) in Verfy's folder, and the
+    # hook it writes starts it; the daemon answers; a client someone changed is reported; the off switches hold
+    res = run([sys.executable, "-c", "from verfy import hookd; print(hookd.packaged() or '')"], 0, **kw)
+    if res.stdout.strip():
+        run(["verfy", "setup", "--agent", "claude-code", "--hooks-only", "--write"], 0, **kw)
+        client = vhome / "bin" / ("verfy-hook.exe" if sys.platform == "win32" else "verfy-hook")
+        check(client.is_file(), "setup did not put the hook client in Verfy's folder")
+        settings = home / ".claude" / "settings.json"
+        command = json.loads(settings.read_text("utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        check("verfy-hook" in command and "--fallback" in command, f"setup wrote a hook without the client: {command[:200]}")
+        res = run([command], None, stdin=hook_payload(project, "rm -rf ~", session="e2e-native"), shell=True, **kw)
+        check(decision(res) == "deny", "the client without Python did not deny rm -rf ~", res)
+        for _ in range(60):
+            if json.loads(run(["verfy", "hookd", "status", "--json"], 0, **kw).stdout)["running"]:
+                break
+            time.sleep(0.5)
+        else:
+            fail("the first hook call did not start the daemon")
+        spent = []
+        for i in range(12):
+            t = time.perf_counter()
+            res = run([command], None, stdin=hook_payload(project, "npm test", session="e2e-native2"), shell=True, **kw)
+            spent.append((time.perf_counter() - t) * 1000)
+            check(decision(res) != "deny", "the client without Python denied npm test", res)
+        print(f"   the hook setup wrote, through the shell: {sorted(spent)[len(spent) // 2]:.1f} ms (median of {len(spent)})")
+        res = run(["verfy", "hookd", "status"], 0, **kw)
+        check("without Python" in res.stdout, "hookd status does not name the client", res)
+        good = client.read_bytes()
+        client.write_bytes(good + b"x")
+        check("not the one in this package" in run(["verfy", "doctor"], None, **kw).stdout, "doctor did not see the changed client")
+        run(["verfy", "setup", "--agent", "claude-code", "--hooks-only", "--write"], 0, **kw)
+        check(client.read_bytes() == good, "setup did not put the client back")
+        run(["verfy", "hookd", "native-off"], 0, **kw)
+        run(["verfy", "setup", "--agent", "claude-code", "--hooks-only", "--write"], 0, **kw)
+        check(not client.exists() and "verfy-hook" not in settings.read_text("utf-8"), "setup put the client back after native-off")
+        run(["verfy", "setup", "--agent", "claude-code", "--hooks-only", "--undo", "--write"], 0, **kw)
+        run(["verfy", "hookd", "disable"], 0, **kw)
+        print("ok the hook client without Python: installed by setup, answers, checked by doctor, switched off")
+    else:
+        print("-- this wheel has no hook client for this system (only the published one and native.yml's do)")
 
     # 8. the Claude Code plugin from this checkout, in a throwaway Claude config folder
     if args.plugin:

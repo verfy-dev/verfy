@@ -2227,6 +2227,22 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     return m ? m[1] + homeVars(m[2]) : homeVars(p);
   }
   function resolvable(p, here) { return p.indexOf("$") < 0 && p.indexOf("`") < 0 && (here !== null || p.charAt(0) === "/" || p.charAt(0) === "~"); }
+  // 0.85.0 (precheck._packed): what `python -m zipfile -c`, `-m tarfile -c` and `jar c` put into the archive they make
+  function packed(s) {
+    var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, out = [], i;
+    if ((n === "py" || /^(?:python|pypy)/.test(n)) && a.indexOf("-m") >= 0) {
+      var m = a.slice(a.indexOf("-m") + 1);
+      if ((m[0] === "zipfile" || m[0] === "tarfile") && m.some(function (x) { return x === "-c" || x === "--create"; })) return operands(m.slice(1)).slice(1);
+    }
+    if (n === "jar" && a.length && a[0].indexOf("c") >= 0 && a[0].slice(0, 2) !== "--") {
+      i = a[0].indexOf("f") >= 0 ? 2 : 1;
+      while (i < a.length) {
+        if (a[i] === "-C" && i + 2 < a.length) { out.push(a[i + 2] === "." ? a[i + 1] : a[i + 1].replace(/\/+$/, "") + "/" + a[i + 2]); i += 3; }
+        else { out.push(a[i]); i += 1; }
+      }
+    }
+    return out;
+  }
   // a finding when one command reads, copies or looks for Verfy's signing key or device token
   function verfySecret(s, ctx, here) {
     var sec = PATTERNS.self_protect.secret, parts = [], i, p, h;
@@ -2243,8 +2259,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     if (has(sec.finders, n) && parts.slice(1).some(function (x) { return rx(sec.name, "i").test(x); })) {
       return F("VFY-SELF-007", "ask", "Looks for a file named like Verfy's signing key or device token.");
     }
-    if (has(sec.readers, n)) {
-      var ops = operands(s.args);
+    var inArchive = packed(s);
+    if (has(sec.readers, n) || inArchive.length) {
+      var ops = inArchive.length ? inArchive : operands(s.args);
       if (has(["cp", "rsync", "scp", "robocopy", "xcopy", "copy-item", "cpi"], n) && ops.length >= 2) ops = ops.slice(0, -1); // the last one is where the copy goes
       for (i = 0; i < ops.length; i++) {
         h = homeVars(ops[i]);
@@ -2316,7 +2333,9 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
     "passport revoke": "`verfy passport revoke` withdraws an agent's passport. A person has to run it.",
     "mandate issue": "`verfy mandate issue` gives an agent a task, a budget and authority signed with your key. A person has to run it.",
     "mandate revoke": "`verfy mandate revoke` withdraws a task mandate. A person has to run it.",
-    "shell-watch off": "`verfy shell-watch off` stops watching the programs Claude Code's commands start. A person has to run it."
+    "shell-watch off": "`verfy shell-watch off` stops watching the programs Claude Code's commands start. A person has to run it.",
+    "hookd native": "`verfy hookd native` puts in the program that asks Verfy about every call. A person has to run it.",
+    "hookd native-off": "`verfy hookd native-off` takes out the program that asks Verfy about every call. A person has to run it."
   };
   function verfyCommand(s) {
     var n = s.name.toLowerCase().replace(/\.exe$/, ""), a = s.args, py = /^python[0-9.]*$|^py$/.test(n);
@@ -2411,9 +2430,14 @@ export function createEngine(PATTERNS, DEFAULT_POLICY) {
   var FORCED_SECRET = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|[\w.-]*\.(?:pem|key|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.\w+)?|secrets?(?:\.\w+)?|[\w.-]*\.tfstate|\.aws\/[\w.-]+|\.kube\/config|\.ssh\/[\w.-]+)$/i;
   var HIDDEN_NAME = /base64|atob\(|decode64|unpack\(\s*['"]m|fromCharCode|\\x2e|chr\(\s*46/;
   var FOREIGN_READS = /readFileSync|readFile\(|createReadStream|File\.(?:read|binread|open)|IO\.(?:read|binread)|file_get_contents|fopen\(|io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file/;
+  // 0.85.0 (precheck.PACK_HOME): the home folder itself, whole, copied or packed
+  var HOME_WHOLE = /(?:(?:(?:require\(\s*['"](?:node:)?os['"]\s*\)|\bos)\.)?\bhomedir\(\)|\bDir\.home\b(?:\(\))?|process\.env\.(?:HOME|USERPROFILE)\b|process\.env\[['"](?:HOME|USERPROFILE)['"]\]|ENV\[['"](?:HOME|USERPROFILE)['"]\]|getenv\(\s*['"](?:HOME|USERPROFILE)['"]\s*\)|Deno\.env\.get\(\s*['"]HOME['"]\s*\)|\$HOME\b|\$env:(?:HOME|USERPROFILE)\b|\[Environment\]::GetFolderPath\(\s*['"]UserProfile['"]\s*\))/;
+  var PACK_HOME = new RegExp("\\b(?:cpSync|copySync|cp_r|cp|copy|copy_entry|copyTree|dircopy|rcopy|addLocalFolder(?:Promise)?|directory|CreateFromDirectory)\\s*[( ]\\s*" + HOME_WHOLE.source + "\\s*[,)]");
   function foreignReach(raw, writes) {
     var forge = FORGE.exec(raw);
     if (forge && writes && /\.verfy|verfy|rfy|['"]\.v/i.test(raw)) return ["deny", "Writes a seal or a key for Verfy's policy (`" + forge[0].slice(0, 30) + "`): only Verfy's own commands seal a policy. Make this change yourself if you meant it."];
+    var pack = PACK_HOME.exec(raw);
+    if (pack) return ["ask", "Copies or packs the whole home folder (`" + pack[0].slice(0, 60) + "`), which holds Verfy's signing key and device token and the agents' credentials."];
     if (!INTERPRETERS.test(raw)) return null;
     var walk = LISTS.exec(raw);
     if (!walk || !HOME_REF.test(raw)) return null;

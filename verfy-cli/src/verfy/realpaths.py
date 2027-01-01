@@ -494,6 +494,21 @@ def holds_guarded(path: str) -> bool:
     return False
 
 
+def secret_in(path: str) -> str | None:
+    """0.85.0: 'deny' when ``path`` is Verfy's own folder or one of the secrets in it, 'ask' when it is a folder above
+    it (the home), None otherwise. For code that takes what it finds there away: an archive, a copy."""
+    from ._util import verfy_home
+    from .precheck import SECRET
+    try:
+        rp = os.path.normcase(os.path.realpath(path))
+        home = os.path.normcase(os.path.realpath(str(verfy_home())))
+    except (OSError, ValueError):
+        return None
+    if rp == home or rp in {os.path.normcase(os.path.join(home, f)) for f in SECRET["files"]}:
+        return "deny"
+    return "ask" if home.startswith(rp.rstrip(os.sep) + os.sep) else None
+
+
 COPIERS = ("cp", "rsync", "ditto", "gcp")
 
 

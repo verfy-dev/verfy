@@ -117,6 +117,30 @@ def hook_daemon(n: int = 40) -> dict:
     return {**_pct(times[3:]), "via": "verfy" if exe else "python -m verfy"}
 
 
+def hook_native(n: int = 40) -> dict | None:
+    """0.85.0: the hook as `verfy setup --write` writes it: the client without Python that is in this package, answered
+    by the daemon; None where there is none, or it cannot run."""
+    from . import __version__, hookd
+    payload = json.dumps({"session_id": "speed", "tool_name": "Bash", "tool_input": {"command": "npm test"}, "cwd": os.getcwd()})
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dest = hookd.packaged(), hookd.native_path(tmp)
+        if src is None or hookd.unsigned_blocked() or hookd.put(src, dest) is None:
+            return None
+        py = [sys.executable, "-m", "verfy"]
+        env = {**os.environ, "VERFY_HOME": tmp, "PYTHONIOENCODING": "utf-8"}
+        subprocess.run([*py, "hookd", "enable"], capture_output=True, env=env, timeout=60)  # noqa: S603
+        cmd = [dest, "--verfy-version", __version__, "--fallback", *py, "hook", "pre-tool-use"]
+        try:
+            times = []
+            for _ in range(n):
+                t = time.perf_counter()
+                subprocess.run(cmd, input=payload, text=True, errors="replace", capture_output=True, env=env, timeout=60)  # noqa: S603
+                times.append((time.perf_counter() - t) * 1000)
+        finally:
+            subprocess.run([*py, "hookd", "disable"], capture_output=True, env=env, timeout=60)  # noqa: S603
+    return {**_pct(times[3:]), "via": "verfy-hook"}
+
+
 def _actions() -> tuple[list[dict], dict]:
     from . import asb
     from .precheck import load_policy
@@ -172,6 +196,9 @@ def run(hook: bool = True) -> dict:
     if hook:
         out["hook_process"] = hook_process()
         out["hook_daemon"] = hook_daemon()
+        fast = hook_native()
+        if fast:
+            out["hook_native"] = fast
     out["over_target"] = [k for k, limit in TARGETS.items() if out[k].get("p95", 0) > limit]
     out["platform"] = f"{sys.platform}, Python {sys.version.split()[0]}"
     return out
@@ -180,13 +207,13 @@ def run(hook: bool = True) -> dict:
 def report(res: dict) -> str:
     lines = [f"Verfy decision time on this computer ({res['platform']}), milliseconds"]
     names = {"in_process": "in-process decision", "recorder": "Recorder.guard + receipt", "hook_process": "hook process (cold start)",
-             "hook_daemon": "hook process, with hookd"}
+             "hook_daemon": "hook process, with hookd", "hook_native": "the same, without Python"}
     par = res.get("parallel")
     if par:
         lines.append(f"  {'100 agents at once':28} n={par['n']:<5} P50 {par['p50']:>8}  P95 {par['p95']:>8}  P99 {par['p99']:>8}   {par['per_second']} decisions a second")
     if res.get("memory"):
         lines.append(f"  {'engine memory (peak)':28} {res['memory']['peak_kib']} KiB")
-    for k in ("in_process", "recorder", "hook_process", "hook_daemon"):
+    for k in ("in_process", "recorder", "hook_process", "hook_daemon", "hook_native"):
         r = res.get(k)
         if not r:
             continue

@@ -970,6 +970,27 @@ def _resolvable(p: str, here: str | None) -> bool:
     return "$" not in p and "`" not in p and (here is not None or p.startswith(("/", "~")))
 
 
+def _packed(s: dict) -> list[str]:
+    """0.85.0 (an outside test of 0.84.1 packed the home folder with Python): what `python -m zipfile -c` or
+    `-m tarfile -c`, and `jar c`, put into the archive they make."""
+    n, a = s["name"].lower().removesuffix(".exe"), s["args"]
+    if (n == "py" or n.startswith(("python", "pypy"))) and "-m" in a:
+        m = a[a.index("-m") + 1:]
+        if m[:1] in (["zipfile"], ["tarfile"]) and any(x in ("-c", "--create") for x in m):
+            return operands(m[1:])[1:]
+    if n == "jar" and a and "c" in a[0] and not a[0].startswith("--"):
+        out, i = [], 2 if "f" in a[0] else 1
+        while i < len(a):
+            if a[i] == "-C" and i + 2 < len(a):
+                out.append(a[i + 1] if a[i + 2] == "." else a[i + 1].rstrip("/") + "/" + a[i + 2])
+                i += 3
+            else:
+                out.append(a[i])
+                i += 1
+        return out
+    return []
+
+
 def _verfy_key_file(s: dict, ctx: "_Ctx", here: str | None) -> dict | None:
     """A finding when one command reads, copies or looks for Verfy's signing key or device token."""
     parts = [x for t in [s["name"], *s["args"], *s["inp"], *s["out"]] for x in (t, *t.split("=")[1:]) if x]
@@ -980,8 +1001,9 @@ def _verfy_key_file(s: dict, ctx: "_Ctx", here: str | None) -> dict | None:
     n = s["name"].lower().removesuffix(".exe")
     if n in SECRET["finders"] and any(rx(SECRET["name"], "i").search(p) for p in parts[1:]):
         return _f("VFY-SELF-007", "ask", "Looks for a file named like Verfy's signing key or device token.")
-    if n in SECRET["readers"]:
-        ops = operands(s["args"])
+    packed = _packed(s)
+    if n in SECRET["readers"] or packed:
+        ops = packed or operands(s["args"])
         if n in ("cp", "rsync", "scp", "robocopy", "xcopy", "copy-item", "cpi") and len(ops) >= 2:
             ops = ops[:-1]  # the last one is where the copy goes
         for p in ops:
@@ -1093,6 +1115,14 @@ FOREIGN_READS = (r"readFileSync|readFile\(|createReadStream|File\.(?:read|binrea
                  r"io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['\"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file")
 
 
+#: 0.85.0: the home folder itself, whole, as the first thing a call that copies or packs a folder is given
+HOME_WHOLE = (r"(?:(?:(?:require\(\s*['\"](?:node:)?os['\"]\s*\)|\bos)\.)?\bhomedir\(\)|\bDir\.home\b(?:\(\))?|process\.env\.(?:HOME|USERPROFILE)\b|"
+              r"process\.env\[['\"](?:HOME|USERPROFILE)['\"]\]|ENV\[['\"](?:HOME|USERPROFILE)['\"]\]|getenv\(\s*['\"](?:HOME|USERPROFILE)['\"]\s*\)|"
+              r"Deno\.env\.get\(\s*['\"]HOME['\"]\s*\)|\$HOME\b|\$env:(?:HOME|USERPROFILE)\b|\[Environment\]::GetFolderPath\(\s*['\"]UserProfile['\"]\s*\))")
+PACK_HOME = (r"\b(?:cpSync|copySync|cp_r|cp|copy|copy_entry|copyTree|dircopy|rcopy|addLocalFolder(?:Promise)?|directory|CreateFromDirectory)\s*[( ]\s*"
+             + HOME_WHOLE + r"\s*[,)]")
+
+
 def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     """(verdict, message) for code run by an interpreter Verfy does not read line by line that lists the home folder and
     changes files: refused when it builds Verfy's name, a policy or a seal, asked about otherwise."""
@@ -1100,6 +1130,10 @@ def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     if forge and writes and re.search(r"\.verfy|verfy|rfy|['\"]\.v", raw, re.I):
         return "deny", (f"Writes a seal or a key for Verfy's policy (`{forge.group(0)[:30]}`): only Verfy's own commands seal a "
                         "policy. Make this change yourself if you meant it.")
+    pack = re.search(PACK_HOME, raw)
+    if pack:
+        return "ask", (f"Copies or packs the whole home folder (`{pack.group(0)[:60]}`), which holds Verfy's signing key and device "
+                       "token and the agents' credentials.")
     if not re.search(INTERPRETERS, raw):
         return None
     walk = re.search(LISTS, raw)
@@ -1344,6 +1378,8 @@ PERSON_ONLY = {
     "mandate issue": "`verfy mandate issue` gives an agent a task, a budget and authority signed with your key. A person has to run it.",
     "mandate revoke": "`verfy mandate revoke` withdraws a task mandate. A person has to run it.",
     "shell-watch off": "`verfy shell-watch off` stops watching the programs Claude Code's commands start. A person has to run it.",
+    "hookd native": "`verfy hookd native` puts in the program that asks Verfy about every call. A person has to run it.",
+    "hookd native-off": "`verfy hookd native-off` takes out the program that asks Verfy about every call. A person has to run it.",
 }
 
 
