@@ -10,6 +10,6 @@
   },
   "overrides": {
     "zod": "^4.6.6",
-    "node-forge": "^1.7.0"
+    "node-forge": "^1.5.0"
   }
 }
