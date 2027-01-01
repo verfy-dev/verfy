@@ -62,7 +62,7 @@ def recorder(n: int = 300) -> dict:
         h = Path(tmp)
         Key.generate().save(h / "key.json")
         rec = Recorder("speed", home=h, key=h / "key.json", upload="off", policy=True,
-                       rules=[{"id": "cap", "kind": "payment", "amount": "amount", "over": 100, "then": "ask"}])
+                       rules=[{"id": "cap", "kind": "payment", "amount": "amount", "over": {"amount": 10000, "currency": "USD"}, "then": "ask"}])
         calls = [("search_docs", "other", {"query": "refund policy"}), ("pay", "payment", {"amount": 5, "currency": "USD"}),
                  ("read_file", "file_read", {"path": "README.md"})]
         times = []
