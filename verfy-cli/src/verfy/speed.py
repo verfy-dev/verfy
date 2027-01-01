@@ -129,12 +129,12 @@ def hook_native(n: int = 40) -> dict | None:
         py = [sys.executable, "-m", "verfy"]
         env = {**os.environ, "VERFY_HOME": tmp, "PYTHONIOENCODING": "utf-8"}
         subprocess.run([*py, "hookd", "enable"], capture_output=True, env=env, timeout=60)  # noqa: S603
+        cmd = [dest, "--verfy-version", __version__, "--fallback", *py, "hook", "pre-tool-use"]
         try:
             times = []
             for _ in range(n):
                 t = time.perf_counter()
-                subprocess.run([dest, "--verfy-version", __version__, "--fallback", *py, "hook", "pre-tool-use"], input=payload, text=True,  # noqa: S603
-                               errors="replace", capture_output=True, env=env, timeout=60)
+                subprocess.run(cmd, input=payload, text=True, errors="replace", capture_output=True, env=env, timeout=60)  # noqa: S603
                 times.append((time.perf_counter() - t) * 1000)
         finally:
             subprocess.run([*py, "hookd", "disable"], capture_output=True, env=env, timeout=60)  # noqa: S603
