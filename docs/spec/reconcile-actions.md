@@ -34,7 +34,7 @@ signed cart.
 [{"id": "p-1", "paid": 4000, "facts": {
   "mandate": {"merchants": ["Book Shop"], "items": null, "currency": "usd", "max_total": 5000,
               "expires": "2027-02-01T00:00:00Z", "spent_before": 0},
-  "cart":    {"merchant": "Book Shop", "items": ["atlas"], "currency": "usd", "total": 4000, "at": "2027-01-04T10:00:00Z"}}}]
+  "cart":    {"merchant": "Book Shop", "items": ["cookbook"], "currency": "usd", "total": 4000, "at": "2027-01-04T10:00:00Z"}}}]
 ```
 
 Due: the cart's total, while the merchant, the items, the currency and the time are inside the mandate and the budget
