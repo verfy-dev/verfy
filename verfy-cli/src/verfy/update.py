@@ -70,7 +70,7 @@ def latest(how: str, timeout: float = 5.0) -> str:
         # the standalone build's own TLS settings may not find this system's certificates; curl does
         try:
             r = subprocess.run(["curl", "-fsSIL", "--max-time", str(int(timeout) + 2), "-o", os.devnull, "-w", "%{url_effective}", url],
-                               capture_output=True, text=True, timeout=timeout + 5)
+                               capture_output=True, text=True, errors="replace", timeout=timeout + 5)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise UpdateError(f"could not reach github.com: {e}") from None
         if r.returncode != 0:

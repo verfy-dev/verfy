@@ -183,6 +183,6 @@ def check_file(path: Path, receipts: list[dict] | None = None, ca: Path | None =
     cmd = ["openssl", "ts", "-verify", "-digest", info["digest"], "-in", str(path)] + (["-CAfile", str(ca)] if ca else [])
     out["command"] = " ".join(cmd)
     if ca and shutil.which("openssl"):
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30)
         out["signature"] = "ok" if r.returncode == 0 and "Verification: OK" in (r.stdout + r.stderr) else "bad"
     return out

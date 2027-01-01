@@ -263,7 +263,7 @@ def check_click(payment: str, service: str, auth_env: str = "CLICK_AUTH", return
 
 
 def _git(args: list[str], cwd: str) -> tuple[int, str]:
-    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=60)  # noqa: S603, S607 - git, read-only commands
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace", timeout=60)  # noqa: S603, S607 - git, read-only commands
     return p.returncode, p.stdout.strip()
 
 

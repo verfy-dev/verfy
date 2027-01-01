@@ -360,7 +360,7 @@ def cmd_update(args) -> int:
     if refresh:
         # 0.80.0: the hook command pins the files it checks first; the new copy writes it again with its own
         try:
-            r = subprocess.run(refresh, capture_output=True, text=True, timeout=180)  # noqa: S603 - this Verfy
+            r = subprocess.run(refresh, capture_output=True, text=True, errors="replace", timeout=180)  # noqa: S603 - this Verfy
             ok = r.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
@@ -372,7 +372,7 @@ def cmd_update(args) -> int:
     # attestation), so an update that came from somewhere else is noticed now, not later by hand
     me = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "verfy"]
     try:
-        check = subprocess.run([*me, "self-verify"], capture_output=True, text=True, timeout=180)  # noqa: S603 - this Verfy
+        check = subprocess.run([*me, "self-verify"], capture_output=True, text=True, errors="replace", timeout=180)  # noqa: S603 - this Verfy
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"verfy update: could not run `verfy self-verify` on the new copy ({e}); run it yourself.", file=sys.stderr)
         return 4
@@ -3218,7 +3218,7 @@ def cmd_demo(args) -> int:
             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
     for i, (name, a) in enumerate(calls, 2):
         msgs.append({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": a}})
-    proc = subprocess.Popen(gateway, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, bufsize=1)
+    proc = subprocess.Popen(gateway, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", env=env, bufsize=1)
     replies = {}
 
     def ask(m: dict) -> None:

@@ -135,7 +135,7 @@ def _windows_kill(pid: int) -> None:
 
 
 def _mac_table() -> dict[int, tuple[int, str]]:
-    res = subprocess.run(["ps", "-axo", "pid=,ppid=,args="], capture_output=True, text=True, timeout=5)
+    res = subprocess.run(["ps", "-axo", "pid=,ppid=,args="], capture_output=True, text=True, errors="replace", timeout=5)
     out: dict[int, tuple[int, str]] = {}
     for line in res.stdout.splitlines():
         parts = line.strip().split(None, 2)

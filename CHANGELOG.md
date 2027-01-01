@@ -16,6 +16,9 @@ it bought, the work it billed and the answers it gave.
   actions that are not payments stay as they were. ([rules.md](docs/spec/rules.md#limits-on-money-name-their-currency))
 - **`verfy update` leaves out the agents you took Verfy out of.** It wrote its hook into every agent again; now it renews
   the hook only where it is.
+- **Fixed: no sandbox started on some Windows computers.** Where Windows' own tools print letters that are not UTF-8 and
+  Python reads UTF-8 (`PYTHONUTF8=1`, and every Python from 3.15), `verfy run --appcontainer` stopped with an error before
+  the program started. Every place that reads another program's output now takes such letters.
 
 **New**
 

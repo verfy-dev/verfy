@@ -62,7 +62,7 @@ def _windows() -> str | None:
 
 def _run(cmd: list[str]) -> str | None:
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=0.5, stdin=subprocess.DEVNULL)  # noqa: S603 - fixed tools
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=0.5, stdin=subprocess.DEVNULL)  # noqa: S603 - fixed tools
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
