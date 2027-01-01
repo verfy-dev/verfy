@@ -20,8 +20,13 @@ env:
   VERFY_UNATTENDED: "0"
 
 jobs:
+  native:
+    name: The hook client without Python
+    uses: ./.github/workflows/native.yml
+
   build:
     name: Build and test the package
+    needs: native
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,10 +47,16 @@ jobs:
       - name: Tests
         working-directory: verfy-cli
         run: python -m unittest discover -s tests
+      # 0.85.0: into the wheel, for `verfy setup --write`; the source package stays source only
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verfy-hook-*
+          path: verfy-cli/src/verfy/native
+          merge-multiple: true
       - name: Build
         run: |
           python -m pip install --disable-pip-version-check --require-hashes -r .github/requirements/build.txt
-          python -m build --no-isolation verfy-cli --outdir dist
+          python scripts/build_dist.py dist
           python -m twine check --strict dist/*
       - name: Install the wheel and run it
         run: |
@@ -109,6 +120,17 @@ jobs:
         with:
           name: dist
           path: dist/
+      # 0.85.0: the same hook clients that are in the wheel, each on its own, too
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verfy-hook-*
+          path: dist/
+          merge-multiple: true
+      - name: The clients here are the ones in the wheel
+        run: |
+          (cd dist && sha256sum verfy-hook-* | tee NATIVE-SHA256SUMS)
+          mkdir /tmp/wheel && python3 -m zipfile -e dist/verfy-*.whl /tmp/wheel
+          (cd /tmp/wheel/verfy/native && sha256sum -c "$GITHUB_WORKSPACE/dist/NATIVE-SHA256SUMS")
       # the JavaScript recorder as an npm tarball, installable without the npm registry:
       # npm install https://github.com/verfy-dev/verfy/releases/download/cli-vX.Y.Z/verfy-dev-receipts-X.Y.Z.tgz
       - name: Pack the JavaScript recorder
@@ -122,7 +144,7 @@ jobs:
       - run: cd dist && sha256sum verfy-* > SHA256SUMS && cat SHA256SUMS
       - uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
         with:
-          inputs: ./dist/verfy-* ./dist/SHA256SUMS
+          inputs: ./dist/verfy-* ./dist/SHA256SUMS ./dist/NATIVE-SHA256SUMS
           upload-signing-artifacts: false
           release-signing-artifacts: false
       - name: Create the release from CHANGELOG.md and attach the files

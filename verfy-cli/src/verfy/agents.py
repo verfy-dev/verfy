@@ -485,37 +485,51 @@ def python_launcher(python: str | None, folder: str | None, pins: list[tuple[str
     return f'{py} -I -S -c "import sys;p=r\'{where}\';sys.path.insert(0,p);{check}from verfy.entry import main;sys.exit(main())"'
 
 
-def launcher(exe: str | None = None) -> str:
+def launcher(exe: str | None = None, setup: str | None = None) -> str:
     """How a hook in the person's own settings starts Verfy. 0.77.0: by its full path, so another `verfy` earlier on
     PATH cannot stand in for it. 0.78.0: the standalone build by its own path (it reads no PYTHONPATH), Verfy installed
     with pip, pipx or uv through ``python -I -S`` (python_launcher); `exe` (the `verfy` found on PATH) or `verfy` when
-    neither can be written."""
+    neither can be written. 0.85.0: `setup` is "write" when setup is about to write the hooks (the client without Python
+    that comes in the package is put in Verfy's folder first), "plan" when it only shows what it would do."""
     if getattr(sys, "frozen", False):
         own = quoted(sys.executable)
         if own:
-            return with_native(own)
+            return with_native(own, setup)
     else:
         import os
         folder = os.path.dirname(os.path.dirname(os.path.abspath(hooks.__file__)))
         py = python_launcher(sys.executable, folder, anchors())
         if py:
-            return with_native(py)
-    return with_native(quoted(exe) or "verfy")
+            return with_native(py, setup)
+    return with_native(quoted(exe) or "verfy", setup)
 
 
-def with_native(launch: str) -> str:
+def with_native(launch: str, setup: str | None = None) -> str:
     """0.83.0: with `verfy hookd native` installed (and the daemon on), the hook starts the client without Python, which
     asks the daemon and runs `launch` itself whenever the daemon does not answer (verfy-hook, native/verfy-hook)."""
     from . import __version__
     from . import hookd
+    from ._util import verfy_home
     try:
-        path = hookd.native_prefix()
+        if setup == "write":
+            path = hookd.adopt(verfy_home())
+        elif setup == "plan" and hookd.why_python(verfy_home()) is None:
+            path = hookd.native_path(verfy_home())
+        else:
+            path = hookd.native_prefix()
     except OSError:
         path = None
     q = quoted(path) if path else None
     if not q or not re.fullmatch(r"[\w.+-]+", __version__):
         return launch
     return f"{q} --verfy-version {__version__} --fallback {launch}"
+
+
+def stage(args) -> str | None:
+    """launcher's `setup` for a command with --write and --no-daemon."""
+    if getattr(args, "no_daemon", False):
+        return None
+    return "write" if getattr(args, "write", False) else "plan"
 
 
 GATE_COMMANDS = {"verfy hook pre-tool-use", "verfy hook cursor", "verfy hook codex", "verfy hook gemini", "verfy hook copilot",

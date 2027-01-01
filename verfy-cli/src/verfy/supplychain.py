@@ -22,6 +22,9 @@ later without anyone naming it, and code written now that the agent itself runs 
   read before it runs. Here only what Verfy blocks counts: a call that writes code is not asked about for what the
   code might do, since the run is checked again (scripts.py) with every finding.
 
+* **Build files of some seventy other tools** (0.85.0, buildfiles.py): Meson, Bazel, Ninja, SCons, MSBuild, `go generate`,
+  Terraform's local-exec and the rest. Only the commands in them are checked.
+
 Policy: this follows ``"scripts": {"read": ...}``; ``off`` turns it off too.
 """
 
@@ -94,6 +97,7 @@ ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)", re.I)
 INDEX = re.compile(r"(?:--(?:extra-)?index-url|(?:^|\s)-i|--find-links|(?:^|\s)-f|--trusted-host|\bregistry\s*=|"
                    r"\bnpmRegistryServer\s*:|\bindex-url\s*=|\bextra-index-url\s*=|\[\[tool\.(?:uv\.index|poetry\.source)\]\]|"
                    r"\burl\s*=\s*[\"']https?://)(?:\s*=?\s*)(\S*)", re.I | re.M)
+READ_HERE = {*RUNS_LATER.values(), *(k for _, k in EDITOR_PATHS), "GitHub Actions", "CI"}
 KNOWN_INDEX = re.compile(r"^(?:https://)?(?:pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org|registry\.yarnpkg\.com|"
                          r"download\.pytorch\.org)(?:/|$)", re.I)
 
@@ -117,7 +121,37 @@ def kind_of(path: str) -> str | None:
             return "GitHub Actions" if "/.github/" in low else "CI"
     if INDEX_FILES.match(base):
         return "index"
-    return None
+    from .buildfiles import kind_of as build_kind  # 0.85.0: Meson, Bazel, Ninja, MSBuild, go generate and some sixty more
+    return build_kind(p.rsplit("/", 1)[-1], low)
+
+
+def _build_file(kind: str, show: str, added: str, whole: str | None, before: str | None, scan_factory, here: str) -> list[dict]:
+    """0.85.0: the commands a build file holds (buildfiles.py) that it did not hold before, checked as commands."""
+    from . import buildfiles
+    out: list[dict] = []
+    new = whole if whole is not None else added
+    lines, code = buildfiles.commands(kind, new)
+    had, had_code = buildfiles.commands(kind, before) if before and whole is not None else ([], [])
+    lines = [c for c in lines if c not in had]
+    for c in [*lines, *(ln for t, lang in code if lang == "sh" for ln in t.splitlines()), *buildfiles.strict_lines(kind, added)]:
+        why = risky(c)
+        if why and (c in lines or why[0] == "deny" and NET.search(c) and TO_SHELL.search(c)):
+            out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}, which {kind} runs later without being asked: {why[1]}."))
+            break
+    for verdict, url in buildfiles.wrapper_url(kind, added):
+        out.append(_f("VFY-SUPPLY-005", verdict, f"Makes {show} download the build tool itself from {url}: it runs on the next build, "
+                      "on this computer and on every one that builds the project."))
+    scan = scan_factory()
+    if lines:
+        scan.code("\n".join(lines), "sh", f"{show} (as written now)", True, 1, here)
+    for text, lang in code:
+        if (text, lang) not in had_code:
+            scan.code(text if lang == "sh" or whole is None else added, lang, f"{show} (as written now)", True, 1, here)
+    for f in scan.out:
+        if buildfiles.counts(f) and not any(g["message"] == f["message"] for g in out):
+            out.append(_f("VFY-SUPPLY-002", f["verdict"], f"Writes into {show}, which {kind} runs later: {f['message']}"))
+    out.sort(key=lambda f: -VERDICT_RANK[f["verdict"]])
+    return out[:4]
 
 
 def risky(text: str) -> tuple[str, str] | None:
@@ -276,6 +310,8 @@ def check_write(path: str, added: str, whole: str | None, before: str | None, sc
         if why:
             out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}: {why[1]}."))
         return out
+    if kind not in READ_HERE:
+        return _build_file(kind, show, added, whole, before, scan_factory, here)
     why = risky(added)
     if why:
         out.append(_f("VFY-SUPPLY-002", why[0], f"Writes into {show}, which {kind} runs later without being asked: {why[1]}."))

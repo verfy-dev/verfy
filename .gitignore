@@ -35,6 +35,8 @@ __pycache__/
 venv/
 build/
 dist/
+# the hook client's binaries: built in CI, never committed
+verfy-cli/src/verfy/native/
 *.verfy-backup
 *.lck
 

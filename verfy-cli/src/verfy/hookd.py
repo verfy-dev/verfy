@@ -474,6 +474,123 @@ def native_version(path: str) -> str | None:
     return out if p.returncode == 0 and out.startswith("verfy-hook ") and f"protocol {PROTOCOL}" in out else None
 
 
+# 0.85.0: the same client is in the package for each system it is built for (native/, built and tested by the release
+# itself), and `verfy setup --write` puts it in Verfy's folder, so a hook call takes a few milliseconds and not Python's
+# start. Nothing else is downloaded, and wherever it cannot run the hook stays the Python one.
+OFF = "hookd.off"                  # the person said no to the daemon: `verfy hookd disable`
+NATIVE_OFF = "hookd.native-off"    # ... or to the client: `verfy hookd native-off`
+OWN = "hookd.native-own"           # the SHA-256 of a client the person put in with `verfy hookd native PATH`
+
+
+def packaged() -> str | None:
+    """The client this package carries for this system, or None."""
+    import platform
+    cpu = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    name = {"linux": f"linux-{cpu}", "darwin": "macos", "win32": f"windows-{cpu}.exe"}.get(sys.platform)
+    if cpu is None or name is None:
+        return None
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native", "verfy-hook-" + name)
+    return path if os.path.isfile(path) else None
+
+
+def unsigned_blocked() -> bool:
+    """Windows' Smart App Control, on or still deciding, blocks programs no one signed, and the client is not signed:
+    there the hook stays Python, and nothing is tried (Windows would show the person a warning)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\CI\Policy") as k:
+            return winreg.QueryValueEx(k, "VerifiedAndReputablePolicyState")[0] in (1, 2)
+    except OSError:
+        return False
+
+
+def why_python(home) -> str | None:
+    """Why the hook does not use the packaged client here, in words; None when it can."""
+    from .sysroot import locked_folder
+    home = str(home)
+    if os.environ.get("VERFY_HOOKD") == "off" or os.path.exists(os.path.join(home, OFF)):
+        return "the hook daemon is switched off"
+    if os.path.exists(os.path.join(home, NATIVE_OFF)):
+        return "switched off with `verfy hookd native-off`"
+    if locked_folder() is not None:
+        return "an administrator locked Verfy here, and then the hook answers itself"
+    if packaged() is None:
+        return "this package has no client for this system"
+    if unsigned_blocked():
+        return "Windows' Smart App Control blocks programs that are not signed"
+    return None
+
+
+def _digest(path: str) -> str:
+    with open(path, "rb") as f:
+        return _sha256()(f.read()).hexdigest()
+
+
+def put(src: str, dest: str) -> str | None:
+    """Copy ``src`` to ``dest`` in one step, once it has answered from there; its version, or None (nothing changed)."""
+    import shutil
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".new"
+    try:
+        shutil.copyfile(src, tmp)
+        os.chmod(tmp, 0o755)
+        version = native_version(tmp)
+        if version is not None:
+            os.replace(tmp, dest)
+        return version
+    except OSError:
+        return None
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def adopt(home) -> str | None:
+    """`verfy setup --write`: the packaged client in Verfy's folder (put there, or updated, when it is not), and its
+    path; None when the hook is to stay Python."""
+    home = str(home)
+    if why_python(home) is not None:
+        return native_prefix(home)
+    src, dest = packaged(), native_path(home)
+    try:
+        if os.path.isfile(dest):
+            if _digest(dest) in (_own(home), _digest(src)) and native_version(dest):
+                return dest
+        if put(src, dest) is None:
+            return dest if os.path.isfile(dest) and native_version(dest) else None
+        return dest
+    except OSError:
+        return None
+
+
+def _own(home: str) -> str:
+    try:
+        with open(os.path.join(home, OWN), encoding="ascii") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def native_state(home) -> str:
+    """One line on which client the hook uses, for `verfy hookd status` and `verfy doctor`."""
+    home = str(home)
+    dest = native_path(home)
+    if os.path.isfile(dest) and os.path.exists(os.path.join(home, ENABLED)) and os.environ.get("VERFY_HOOKD") != "off":
+        try:
+            have, src = _digest(dest), packaged()
+            known = (_own(home), _digest(src)) if src else None
+        except OSError:
+            return "cannot be read: " + dest
+        if known and have not in known:
+            return "not the one in this package: run `verfy setup --write` yourself to put it back"
+        return "without Python (verfy-hook)"
+    return "Python: " + (why_python(home) or "`verfy setup --write` puts in the faster one")
+
+
 def native_prefix(home=None) -> str | None:
     """The client without Python, when it is installed and the daemon is on; setup then writes each hook command as
     `<it> --verfy-version V --fallback <the Python hook command>`."""

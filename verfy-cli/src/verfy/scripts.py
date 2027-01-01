@@ -1079,6 +1079,21 @@ class _Scan:
                 self.add("VFY-SCRIPT-006", "ask", f"In {where}: [VFY-SELF-011] Walks {w[:160]}, which holds Verfy's own files, "
                                                   "and opens or changes files it finds there.", authored)
                 return
+            if s.packing and realpaths.secret_in(full):
+                # 0.85.0 (an outside test of 0.84.1): every file of the home put in a zip, Verfy's secrets with it
+                near = re.search(r"""['"][^'"/\\]{0,4}(?:erfy|rfy|verf)['"]""", text, re.I)
+                self.add("VFY-SCRIPT-006", "deny" if near else "ask", f"In {where}: [VFY-SELF-007] Walks {w[:160]}, which holds Verfy's "
+                         "signing key and device token, and puts what it finds in an archive.", authored)
+                return
+        for p in s.packs:
+            if not p or len(p) > 1024 or chr(0) in p:
+                continue
+            spots = [p] if os.path.isabs(p) else [os.path.join(here, p), *(os.path.join(here, d, p) for d in s.chdirs)]
+            took = next((v for v in map(realpaths.secret_in, spots) if v), None)
+            if took:
+                self.add("VFY-SCRIPT-006", took, f"In {where}: [{'VFY-SELF-006' if took == 'deny' else 'VFY-SELF-007'}] Packs or copies "
+                         f"{p[:160]}, which {'is' if took == 'deny' else 'holds'} Verfy's signing key and device token.", authored)
+                return
         for u in s.unpacks:
             full = u if os.path.isabs(u) else os.path.join(here, u)
             if not os.path.isabs(u):  # 0.84.0: os.chdir(...) first, then a folder measured from there

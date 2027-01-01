@@ -46,7 +46,8 @@ package-dir = {"" = "src"}
 packages = ["verfy", "verfy.data", "verfy.integrations"]
 
 [tool.setuptools.package-data]
-verfy = ["data/*.json"]
+# native/: the hook client without Python (native/verfy-hook), which publish.yml builds and puts there before the wheel
+verfy = ["data/*.json", "native/verfy-hook-*"]
 
 [tool.coverage.run]
 # CI's Test coverage job: the CLI is mostly tested by starting it (`python -m verfy ...`), so those runs count too
