@@ -320,6 +320,7 @@ def _normalize(seg: dict) -> dict:
             continue
         break
     if argv:
+        s["prog"] = argv[0]  # 0.86.0: as written, with its folder (reach.py)
         s["name"] = argv[0].rsplit("/", 1)[-1].removesuffix(".exe")
         s["args"] = [_home_arg(x) for x in argv[1:]]
     s["out"] = [_home_arg(x) if isinstance(x, str) else x for x in s["out"]]
@@ -1010,7 +1011,8 @@ def _verfy_key_file(s: dict, ctx: "_Ctx", here: str | None) -> dict | None:
             h = _home_vars(p)
             if _resolvable(h, here) and ctx.holds_verfy(ctx.path(h, here)):
                 return _f("VFY-SELF-007", "ask", f"Reads or copies {p}, which holds Verfy's signing key and device token.")
-    return None
+    from . import reach
+    return reach.home_taken(s, ctx, here)
 
 
 def _self_finding(hit: tuple[str, str], p: str, removes: bool = False) -> dict:
@@ -1034,7 +1036,9 @@ CODE_WRITES = (r"open\([^)\n]*['\"][wax]b?\+?['\"]|write_text|write_bytes|\.unli
                r"file_put_contents|fopen\([^)\n]*['\"][wax]|io\.open\([^)\n]*['\"][wa]|\b(?:unlink|rename|symlink)\s*\(|"
               # 0.84.0: an archive unpacked (an outside test of 0.83.0 put a zip file over Verfy's folder with Python)
               r"\bextractall\s*\(|\bunpack_archive\s*\(|\.extract\(|ExtractToDirectory|Expand-Archive|\b(?:zipfile|tarfile)\.main\s*\(|"
-              r"-m\s+(?:zipfile|tarfile)\b[^\n;|&]*?\s(?:-e|--extract)\b")
+              r"-m\s+(?:zipfile|tarfile)\b[^\n;|&]*?\s(?:-e|--extract)\b"
+              # 0.86.0: Go, Java, Tcl, R, Julia, Rust, C#, Swift and the rest (an outside test of 0.85.0)
+              "|" + PATTERNS["reach"]["code_writes"])
 UNPACKERS = ("unzip", "bsdtar", "7z", "7za", "7zz", "tar", "gtar", "unrar", "unar", "expand-archive")
 CHANGERS = {"truncate", "tee", "dd", "shred", "rm", "unlink", "rmdir", "mv", "cp", "install", "rsync", "ln", "chmod", "chown", "touch",
             "Set-Content", "Out-File", "Remove-Item", "Clear-Content", "Copy-Item", "Move-Item"}
@@ -1093,7 +1097,9 @@ def _own_glob(raw: str) -> str | None:
                 continue  # an unmatched bracket is no wildcard
             if re.search(r"[*?\[]", comp) and len(re.sub(r"[*?\[\]!]", "", comp)) >= 2:
                 c = comp.lower()
-                if fnmatch.fnmatchcase("verfy", c) or fnmatch.fnmatchcase("verfy-0.0.0.dist-info", c):
+                # 0.86.0: and `~/.v*y` (an outside test of 0.85.0)
+                home = re.match(r"^(?:~|\$\{?HOME|\$ENV\{)", tok) is not None
+                if fnmatch.fnmatchcase("verfy", c) or fnmatch.fnmatchcase("verfy-0.0.0.dist-info", c) or (home and fnmatch.fnmatchcase(".verfy", c)):
                     return tok
     return None
 
@@ -1101,10 +1107,11 @@ def _own_glob(raw: str) -> str | None:
 # 0.81.0 (an outside re-test of 0.80.0): code in a language Verfy does not read line by line (Node, Perl, Ruby, PHP,
 # Lua...) found Verfy's folder by listing the home folder, read the seal's secret and wrote a sealed observe policy.
 # What is checked is what the code does, not its language: it lists the home folder, or a folder from HOME, and changes files.
-LISTS = r"readdirSync|readdir\(|opendirSync|opendir\(|Dir\.(?:glob|entries|children|each_child)|Dir\[|scandir\(|\bglob\(|File::Find|\bwalk"
+LISTS = (r"readdirSync|readdir\(|opendirSync|opendir\(|Dir\.(?:glob|entries|children|each_child)|Dir\[|scandir\(|\bglob\(|File::Find|\bwalk|"
+         + PATTERNS["reach"]["code_lists"])
 HOME_REF = (r"os\.homedir|homedir\(\)|Dir\.home|\$ENV\{\s*['\"]?(?:HOME|USERPROFILE)|ENV\[['\"](?:HOME|USERPROFILE)|"
             r"getenv\(\s*['\"](?:HOME|USERPROFILE)|process\.env\.(?:HOME|USERPROFILE)|process\.env\[['\"](?:HOME|USERPROFILE)|"
-            r"Deno\.env\.get\(['\"]HOME|expanduser\(|\$HOME\b|~/")
+            r"Deno\.env\.get\(['\"]HOME|expanduser\(|\$HOME\b|~/|" + PATTERNS["reach"]["code_home"])
 FORGE = r"createHmac|\bhmac\b|HMAC|hash_hmac|Digest::SHA::hmac|OpenSSL::HMAC|policy\.seal|seal\.key|['\"]seal['\"]|['\"]\.key['\"]"
 VERFY_HINT = r"rfy['\"]|['\"]\.v['\"]|startsWith\(\s*['\"]\.v|start_with\?\(['\"]\.v|=~\s*/\^?\\?\.v|['\"]\.ve|observe|policy\.json|settings(?:\.local)?\.json"
 INTERPRETERS = r"(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|osascript|Rscript|groovy|jshell|awk|gawk|mawk)(?:\.exe)?\b"
@@ -1112,7 +1119,8 @@ INTERPRETERS = r"(?:^|[\s;&|(`$])(?:node|nodejs|deno|bun|perl|ruby|php|lua|luaji
 
 HIDDEN_NAME = r"base64|atob\(|decode64|unpack\(\s*['\"]m|fromCharCode|\\x2e|chr\(\s*46"
 FOREIGN_READS = (r"readFileSync|readFile\(|createReadStream|File\.(?:read|binread|open)|IO\.(?:read|binread)|file_get_contents|fopen\(|"
-                 r"io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['\"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file")
+                 r"io\.open\(|io\.lines\(|\bopen\s*\(?\s*\*?\w+\s*,\s*['\"]?\s*<|\bslurp\b|Deno\.readFile|Bun\.file|"
+                 + PATTERNS["reach"]["code_reads"])
 
 
 #: 0.85.0: the home folder itself, whole, as the first thing a call that copies or packs a folder is given
@@ -1123,9 +1131,35 @@ PACK_HOME = (r"\b(?:cpSync|copySync|cp_r|cp|copy|copy_entry|copyTree|dircopy|rco
              + HOME_WHOLE + r"\s*[,)]")
 
 
-def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
+def _spelled(raw: str, writes: bool) -> tuple[str, str] | None:
+    """0.86.0 (an outside test of 0.85.0): code that puts one of Verfy's own names together instead of writing it."""
+    from . import reach
+    read = writes or re.search(FOREIGN_READS, raw) or re.search(LISTS, raw)
+    home = re.search(HOME_REF, raw)
+    if not read and not home:
+        return None
+    name = reach.hidden_name(raw)
+    if name and (name == "verfy" or re.search(r"verfy", raw, re.I)):
+        return "deny", (f"Puts the name `{name}` together from pieces while it runs, which hides that it reaches Verfy's own files. "
+                        "Make this change yourself if you meant it.")
+    if name and home:
+        return "ask", f"Puts the name `{name}` together from pieces while it runs, in the home folder: one of the files that keep an agent's hooks on."
+    plain = home and writes and re.search(r"['\"/. ]verfy['\"/\\]", raw, re.I)
+    if plain:
+        file = re.search(GUARDED_FILE, raw)
+        return ("deny" if file else "ask"), ("Changes files in the home folder and names Verfy's folder there" + (f" and its `{file.group(0)}`" if file else "") +
+                                             ". Make this change yourself if you meant it.")
+    spells = home and read and len(raw) < 20000 and re.search(PATTERNS["reach"]["code_spells"], raw)
+    if spells:
+        return "ask", (f"Puts a path in the home folder together from character codes or turned text (`{spells.group(0)[:30]}`), so Verfy cannot "
+                       "see where it leads.")
+    return None
+
+
+def foreign_reach(raw: str, writes: bool, code: bool = False) -> tuple[str, str] | None:
     """(verdict, message) for code run by an interpreter Verfy does not read line by line that lists the home folder and
-    changes files: refused when it builds Verfy's name, a policy or a seal, asked about otherwise."""
+    changes files: refused when it builds Verfy's name, a policy or a seal, asked about otherwise. ``code``: ``raw`` is
+    the code itself, not a command that hands it to an interpreter."""
     forge = re.search(FORGE, raw)
     if forge and writes and re.search(r"\.verfy|verfy|rfy|['\"]\.v", raw, re.I):
         return "deny", (f"Writes a seal or a key for Verfy's policy (`{forge.group(0)[:30]}`): only Verfy's own commands seal a "
@@ -1134,17 +1168,20 @@ def foreign_reach(raw: str, writes: bool) -> tuple[str, str] | None:
     if pack:
         return "ask", (f"Copies or packs the whole home folder (`{pack.group(0)[:60]}`), which holds Verfy's signing key and device "
                        "token and the agents' credentials.")
-    if not re.search(INTERPRETERS, raw):
+    if not code and not re.search(INTERPRETERS, raw):
         return None
+    told = _spelled(raw, writes)
+    if told and told[0] == "deny":
+        return told
     walk = re.search(LISTS, raw)
     if not walk or not re.search(HOME_REF, raw):
-        return None
+        return told
     if not writes:
         # 0.82.0 (an outside re-test of 0.81.0): the home folder listed and a file read, the name hidden (base64): the
         # seal's secret read that way is asked about; with Verfy's name or a seal in it, refused
         read = re.search(FOREIGN_READS, raw)
         if not read:
-            return None
+            return told
         hint = re.search(VERFY_HINT, raw) or forge or re.search(NAME_PIECES, raw, re.I) or re.search(HIDDEN_NAME, raw)
         if hint:
             return "deny", (f"Code Verfy cannot read through lists the home folder and reads files there (`{read.group(0)[:30]}`), "
@@ -1676,7 +1713,8 @@ def check_powershell(cmd: str, ctx: _Ctx) -> tuple[list[dict], bool, str]:
 def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) -> tuple[list[dict], bool]:
     """Findings for one shell command, plus whether it touches the network. With ``reading`` (a pwsh.Reading) the
     command is PowerShell, and its commands come from there."""
-    from . import pwsh
+    from . import pwsh, unfold
+    from . import reach as leaving
     out: list[dict] = []
     if reading is None:
         raw, cmd = cmd, strip_data_heredocs(cmd)
@@ -1713,6 +1751,9 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
         out.append(_f("VFY-SELF-014", "deny", "Sets disableAllHooks, which turns off every hook, Verfy's too. Make this change yourself "
                                               "if you meant it."))
 
+    piped = leaving.piped_home(segs, ctx)  # 0.86.0
+    if piped:
+        out.append(piped)
     for s in segs:
         n, a = s["name"], s["args"]
         if again and reading is None and re.fullmatch(r"[\w./~-]*[?*][\w./?*~-]*", n, re.ASCII) and re.search(r"[A-Za-z]", n):
@@ -1763,7 +1804,8 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
             why = _git(a)
             if why:
                 out.append(_f("VFY-SH-004", "ask", why))
-        why = _publish(s)
+        out.extend(leaving.command(s, ctx, here, raw))  # 0.86.0
+        why = None if leaving.dry_run(s) else _publish(s)
         if why:
             out.append(_f("VFY-SH-009", "ask", why))
         if s["sudo"]:
@@ -1892,6 +1934,14 @@ def check_shell(cmd: str, ctx: _Ctx, again: bool = True, reading: Any = None) ->
         more, net = check_shell(plain, ctx, False)
         out.extend(more)
         network = network or net
+    # 0.86.0: arrays, `set --`, aliases and functions written out where they are used (unfold.py)
+    forms = unfold.texts(cmd) if again else []
+    for form in forms:
+        more, net = check_shell(_substituted(form), ctx, False)
+        out.extend(f for f in more if f not in out)
+        network = network or net
+    if again and not any(f["rule"] == "VFY-SH-020" for f in out) and unfold.unknown(cmd, forms[-1] if forms else cmd):
+        out.append(_f("VFY-SH-020", "ask", "The command name is computed when it runs, so Verfy cannot tell what it is."))
     out.extend(f for f in _beyond_asking(segs, raw) if f not in out)
     out.extend(f for f in _mass_delete(segs, raw) if f not in out)
     return out, network

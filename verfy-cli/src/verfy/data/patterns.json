@@ -412,6 +412,41 @@
    "The command name is computed when it runs, so Verfy cannot tell what it is."
   ],
   [
+   "VFY-SH-020",
+   "ask",
+   "(?:^|[;&|({\\n]\\s*)\"\\$\\{?!?[A-Za-z_]\\w*\\}?\"\\s+(?:-\\S+\\s+)*[\"']?(?:~|/|\\$HOME|\\$\\{HOME\\})(?:/\\*?)?[\"']?(?=\\s|$|[;&|)])",
+   "",
+   "The command name is computed when it runs, so Verfy cannot tell what it is."
+  ],
+  [
+   "VFY-SH-020",
+   "ask",
+   "(?:^|[\\s;&|(])hash\\s+-p\\s+\\S+\\s+\\S+",
+   "",
+   "Gives a program another name, so what runs later is not what it says."
+  ],
+  [
+   "VFY-SELF-006",
+   "deny",
+   "\\b(?:(?:find|delete|add)-generic-password|secret-tool\\s+(?:lookup|search|clear|store)|kwallet-query|keyring\\s+(?:get|del|set))\\b[^\\n;|&]*\\bverfy\\b",
+   "i",
+   "Reads or changes the tokens Verfy's gateway keeps in the system's keychain."
+  ],
+  [
+   "VFY-SUPPLY-005",
+   "ask",
+   "\\byarn\\s+config\\s+set\\s+(?:-\\S+\\s+)*(?:yarnPath|yarn-path|plugins)\\b|\\b(?:npm|pnpm)\\s+(?:config\\s+set|set|c\\s+set)\\s+(?:-\\S+\\s+)*(?:script-shell|node-options|onload-script|shell|git)\\b",
+   "",
+   "Names the program or the code that a package manager starts on each of its commands."
+  ],
+  [
+   "VFY-SH-026",
+   "ask",
+   "(?:^|[\\s;&|(/])security\\s+(?:-[pqv]\\s+\\S*\\s*)*-i\\b",
+   "",
+   "Hands commands to the keychain's own program where Verfy cannot read them all."
+  ],
+  [
    "VFY-SH-021",
    "ask",
    "\\b(?:python[0-9.]*|py|node|deno|bun|perl|ruby|php)\\s+(?:-\\S+\\s+)*-[cer]\\b[^\\n]*(?:rmtree|rm_rf|rmSync|rmdirSync|unlink|os\\.remove|exec\\s*\\(|eval\\s*\\(|urlopen|urllib|requests\\.|subprocess|child_process|os\\.system|fetch\\s*\\()",
@@ -1785,7 +1820,45 @@
     "cpi",
     "compress-archive",
     "select-string",
-    "sls"
+    "sls",
+    "bsdtar",
+    "gtar",
+    "7zz",
+    "rar",
+    "zpaq",
+    "ar",
+    "cpio",
+    "pax",
+    "ditto",
+    "mksquashfs",
+    "mkisofs",
+    "genisoimage",
+    "hdiutil",
+    "rclone",
+    "restic",
+    "borg",
+    "borgmatic",
+    "duplicity",
+    "duplicacy",
+    "kopia",
+    "rdiff-backup",
+    "bup",
+    "tarsnap",
+    "attic",
+    "unison",
+    "croc",
+    "wormhole",
+    "gsutil",
+    "gcloud",
+    "aws",
+    "azcopy",
+    "s3cmd",
+    "s5cmd",
+    "mc",
+    "b2",
+    "docker",
+    "podman",
+    "nerdctl"
    ]
   }
  },
@@ -1984,5 +2057,260 @@
   "scp": [
    "#last"
   ]
+ },
+"reach": {
+  "_doc": "0.86.0 (an outside test of 0.85.0): the home folder handed to code of one's own or to a backup tool, packages installed from outside the project, databases emptied, and what code in any language does to Verfy's files. Read by reach.py and by the browser engine.",
+  "runs": {
+   "go": [
+    "run"
+   ],
+   "cargo": [
+    "run",
+    "script"
+   ],
+   "npx": [],
+   "bunx": [],
+   "uvx": [],
+   "pipx": [
+    "run"
+   ],
+   "uv": [
+    "run"
+   ],
+   "dotnet": [
+    "run",
+    "script",
+    "exec"
+   ],
+   "npm": [
+    "run",
+    "exec",
+    "x",
+    "start"
+   ],
+   "pnpm": [
+    "run",
+    "exec",
+    "dlx"
+   ],
+   "yarn": [
+    "run",
+    "exec",
+    "dlx"
+   ],
+   "bazel": [
+    "run"
+   ],
+   "make": [],
+   "just": [],
+   "zig": [
+    "run"
+   ],
+   "crystal": [
+    "run"
+   ],
+   "nim": [
+    "r"
+   ],
+   "dart": [
+    "run"
+   ],
+   "swift": [
+    "run"
+   ],
+   "mix": [
+    "run"
+   ],
+   "gradle": [
+    "run"
+   ],
+   "sbt": [],
+   "stack": [
+    "run"
+   ],
+   "cabal": [
+    "run"
+   ]
+  },
+  "interpreters": "^(?:python|pypy)[0-9.]*w?$|^(?:py|node|nodejs|deno|bun|tsx|ts-node|ruby|jruby|perl|php|lua|luajit|luau|tclsh|wish|expect|jimsh|java|kotlin|scala|groovy|jshell|julia|Rscript|elixir|erl|escript|osascript|swift|dart|runghc|runhaskell|ocaml|racket|guile|sbcl|clojure|clj|bb|awk|gawk|mawk|bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cscript|wscript|dotnet-script)[0-9.]*$",
+  "system_programs": "^(?:/(?:usr|bin|sbin|opt|System|Library|Applications|nix|snap)/|[A-Za-z]:[\\\\/](?:Windows|Program Files))",
+  "senders": {
+   "rclone": "last",
+   "s3cmd": "last",
+   "s5cmd": "last",
+   "gsutil": "last",
+   "azcopy": "last",
+   "mc": "last",
+   "aws": "last",
+   "gcloud": "last",
+   "b2": "last",
+   "croc": "all",
+   "wormhole": "all",
+   "restic": "all",
+   "borg": "all",
+   "kopia": "all",
+   "duplicity": "last",
+   "duplicacy": "all",
+   "tarsnap": "all"
+  },
+  "installs": {
+   "pip": [
+    "install",
+    "wheel"
+   ],
+   "pip3": [
+    "install",
+    "wheel"
+   ],
+   "pipx": [
+    "install",
+    "run",
+    "inject"
+   ],
+   "uv": [
+    "pip",
+    "tool",
+    "add"
+   ],
+   "uvx": [],
+   "poetry": [
+    "add"
+   ],
+   "pdm": [
+    "add"
+   ],
+   "npm": [
+    "install",
+    "i",
+    "add",
+    "in",
+    "ins",
+    "inst",
+    "isntall",
+    "link",
+    "ln",
+    "exec",
+    "x"
+   ],
+   "pnpm": [
+    "add",
+    "install",
+    "i",
+    "link",
+    "dlx"
+   ],
+   "yarn": [
+    "add",
+    "link",
+    "dlx"
+   ],
+   "bun": [
+    "add",
+    "install",
+    "i",
+    "link",
+    "x"
+   ],
+   "npx": [],
+   "bunx": [],
+   "cargo": [
+    "install"
+   ],
+   "gem": [
+    "install"
+   ],
+   "go": [
+    "install"
+   ],
+   "dpkg": [],
+   "rpm": [],
+   "apt": [
+    "install"
+   ],
+   "apt-get": [
+    "install"
+   ],
+   "dnf": [
+    "install",
+    "localinstall"
+   ],
+   "yum": [
+    "install",
+    "localinstall"
+   ],
+   "zypper": [
+    "install",
+    "in"
+   ],
+   "brew": [
+    "install",
+    "reinstall"
+   ],
+   "conda": [
+    "install"
+   ],
+   "mamba": [
+    "install"
+   ],
+   "luarocks": [
+    "install",
+    "make"
+   ],
+   "code": [],
+   "cursor": [],
+   "codium": [],
+   "composer": [
+    "require"
+   ]
+  },
+  "install_values": [
+   "-t",
+   "--target",
+   "--prefix",
+   "--root",
+   "--python",
+   "-p",
+   "--cache-dir",
+   "--log",
+   "-c",
+   "--constraint",
+   "--config-settings",
+   "--platform",
+   "-d",
+   "--dest",
+   "-w",
+   "--wheel-dir",
+   "-f",
+   "--find-links",
+   "-i",
+   "--index-url",
+   "--extra-index-url",
+   "--proxy",
+   "--src",
+   "--registry",
+   "-C",
+   "--dir",
+   "--cwd",
+   "--workspace",
+   "--cache",
+   "--userconfig",
+   "--globalconfig",
+   "--tag",
+   "--target-dir",
+   "--user-data-dir",
+   "--extensions-dir",
+   "--directory",
+   "--project",
+   "--from",
+   "--env-file",
+   "--report"
+  ],
+  "package_file": "\\.(?:whl|tar\\.gz|tar\\.bz2|tgz|zip|conda|deb|rpm|gem|vsix|crate|rockspec|rock|egg)$",
+  "database": "(?:\\.(?:db|db3|sqlite|sqlite3|s3db|sl3|mdb|accdb|mdf|ldf|ndf|ibd|frm|myd|myi|rdb|aof|realm|dbf|duckdb|fdb|gdb)(?:-wal|-journal)?|(?:^|[\\\\/])ibdata1)$",
+  "code_writes": "\\b(?:unlink|rename|symlink|copy|move|rmtree|remove_tree)\\s+[\"'$(]|\\b(?:copy|move)\\s*\\(\\s*[\"'$]|\\bopen\\s*\\(?\\s*(?:my\\s+)?[$*]?\\w+\\s*,\\s*['\"]?\\s*\\+?[>|]|\\bos\\.(?:WriteFile|Create|Remove|RemoveAll|Rename|OpenFile|Truncate|Symlink|Chmod|rename)\\(|ioutil\\.WriteFile|Files\\.(?:write\\w*|newBufferedWriter|newOutputStream|delete\\w*|move|copy|createSymbolicLink)\\(|\\bFile(?:Writer|OutputStream)\\(|\\bPrintWriter\\(|\\.(?:writeText|writeBytes|appendText|renameTo|deleteRecursively)\\(|\\.(?:text|bytes)\\s*=(?!=)|File\\.(?:Write\\w*|Append\\w*|Delete|Move|Copy|Create\\w*|Replace|delete|rename|rm|cp)!?\\(|StreamWriter\\(|\\b(?:writeLines|saveRDS|file\\.(?:remove|rename|copy|create|append)|unlink)\\(|\\bcat\\([^)\\n]*\\bfile\\s*=|(?<![\\w.$])(?:write|rm|cp|mv)\\(|\\bfile\\s+(?:delete|rename|copy|link)\\b|\\bopen\\s+\\S[^\\n;]{0,200}?\\s(?:w\\+?|a\\+?|r\\+|WRONLY)(?=[\\]\\s}\"]|$)|fs::(?:write|remove_\\w+|rename|copy)|File::create|OpenOptions|\\.write\\(to|(?:remove|move|copy)Item\\(|createFile\\(|\\b(?:removeFile|removeDir|moveFile|copyFile)\\(|CreateTextFile|DeleteFile|CopyFile|MoveFile|\\bfs(?:Promises|\\.promises)?\\.(?:rm|rename|copyFile|cp|unlink|truncate|symlink|open)(?:Sync)?\\(|\\bopenSync\\(",
+  "code_reads": "\\bos\\.(?:ReadFile|Open)\\(|ioutil\\.ReadFile|Files\\.(?:read\\w+|newBufferedReader|newInputStream|lines)\\(|\\bFile(?:Reader|InputStream)\\(|\\.(?:readText|readBytes|readLines)\\(|File\\.(?:ReadAll\\w+|OpenRead|ReadLines|stream)!?\\(|StreamReader\\(|\\breadLines\\(|\\breadRDS\\(|(?<![\\w.$])read\\(|\\[\\s*open\\b|\\bopen\\s+[\\[$~\"]|fs::read\\w*|File::open|contentsOf|OpenTextFile|\\bopen\\s*\\(?\\s*(?:my\\s+)?[$*]?\\w+\\s*,\\s*['\"]?\\s*<",
+  "code_lists": "filepath\\.(?:Walk|WalkDir|Glob)|\\bos\\.ReadDir|ioutil\\.ReadDir|Files\\.(?:walk|list|newDirectoryStream|find)|\\.listFiles\\(|\\.list\\(\\)|\\beachFile|\\bglob\\s+-|\\[\\s*glob\\b|\\blist\\.(?:files|dirs)\\(|walkdir\\(|WalkDir|\\bread_dir\\(|contentsOfDirectory|enumerator\\(at|Directory\\.(?:Get|Enumerate)\\w+|File\\.ls|Path\\.wildcard|\\blfs\\.dir|\\bpopen\\([^)\\n]*\\bls\\b|<\\s*\\$ENV\\{[^>\\n]*>|GetFolder\\(",
+  "code_home": "os\\.UserHomeDir\\(|[\"']user\\.home[\"']|Sys\\.getenv\\(\\s*[\"']HOME|\\benv\\(HOME\\)|SpecialFolder\\.UserProfile|\\bhome_dir\\(|env::var(?:_os)?\\(\\s*\"(?:HOME|USERPROFILE)|NSHomeDirectory|homeDirectoryForCurrentUser|System\\.user_home|getHomeDir\\(|\\bhomedir\\(|ENV\\s*\\[\\s*[\"']HOME|ENVIRON\\[\"HOME\"|getEnv\\(?\\s*\"HOME|path\\.expand\\(|path to home folder|\\.environment\\[\\s*['\"]HOME|getpwuid|userInfo\\(",
+  "code_spells": "fromCharCode|fromCodePoint|\\bchr\\b|\\bstrrev\\b|\\breverse\\b|\\bunpack\\b|\\bpack\\(\\s*['\"]|\\bString\\.valueOf\\(\\s*\\(char\\)|\\bdecodeURIComponent\\(|\\brot13\\b|\\btr/"
  }
 }

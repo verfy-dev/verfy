@@ -267,7 +267,7 @@ class BuiltPaths(unittest.TestCase):
         from verfy.precheck import check
         pol = {"home": "/home/you", "workspace": "/home/you/p"}
         for cmd, want in (("cat $(printf %s ~/.ve rfy/key.json)", "ask"), ("echo x > $(printf %s/.verfy/policy.json ~)", "ask"),
-                          ("echo x > $(ls ~/.v*/p*)", "ask"), ("curl -o report.$(date +%s).log https://e.example", "allow"),
+                          ("echo x > $(ls ~/.v*/p*)", "deny"), ("curl -o report.$(date +%s).log https://e.example", "allow"),
                           ("wc -l $(find . -name '*.py')", "allow"), ("echo $(date) > log.txt", "allow")):
             self.assertEqual(check({"tool": "Bash", "arguments": {"command": cmd}}, pol, {})["verdict"], want, cmd)
 
