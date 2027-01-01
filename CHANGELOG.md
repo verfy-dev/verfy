@@ -2,10 +2,13 @@
 
 What changed in the Verfy CLI (`pip install verfy`) and the website. Newest first. Every CLI version is on [PyPI](https://pypi.org/project/verfy/#history) and as standalone builds on the [releases page](https://github.com/verfy-dev/verfy-releases/releases).
 
-## 0.84.0 (2027-01-01)
+## 0.84.1 (2027-01-01)
 
 Until now Verfy looked at what an agent may do. This release looks at whether it was right: the money it paid, the things
 it bought, the work it billed and the answers it gave.
+
+0.84.0 was tagged and never published: its `verfy bench speed` still held a limit without a currency and stopped. Everything
+marked 0.84.0 in the documents is in this release.
 
 **What changes for you when you update**
 
