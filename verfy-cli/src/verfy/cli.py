@@ -3286,8 +3286,20 @@ Docs: https://verfy.dev/docs"""
 
 # ---------------------------------------------------------------- main
 
+class _Parser(argparse.ArgumentParser):
+    """A public key in base64url can start with "-" (one in 64 does), which argparse takes for a flag and then says that the
+    option before it has no value. Forty-three such characters that are no option of ours are a key, after any option and on
+    their own (0.85.0; until then only after --pub). Subcommands are parsed by this class, too."""
+
+    def _parse_optional(self, arg_string):
+        if len(arg_string) == 43 and arg_string[0] == "-" and arg_string not in self._option_string_actions and \
+                all(c.isascii() and (c.isalnum() or c in "-_") for c in arg_string):
+            return None
+        return super()._parse_optional(arg_string)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = _Parser(
         prog="verfy",
         description="Verfy: scan MCP tools, pre-check agent actions, sign receipts.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -3841,11 +3853,6 @@ def main(argv: list[str] | None = None) -> int:
     if "--" in argv:
         i = argv.index("--")
         argv, cmd_after = argv[:i], argv[i + 1:]
-    # a base64url public key can start with "-", which argparse takes for a flag: `--pub -AbC...` -> `--pub=-AbC...`
-    for i in range(len(argv) - 2, -1, -1):
-        if argv[i] == "--pub" and len(argv[i + 1]) == 43 and argv[i + 1].startswith("-") and \
-                all(c.isascii() and (c.isalnum() or c in "-_") for c in argv[i + 1]):
-            argv[i:i + 2] = [f"--pub={argv[i + 1]}"]
     ap = build_parser()
     args = ap.parse_args(argv)
     args.cmd = cmd_after

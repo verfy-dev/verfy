@@ -33,6 +33,7 @@ What an outside test of 0.84.1 left open, and one error of ours that it did not 
   container's access on the folder of the program (Python's, for one), and `--native-sandbox` then stopped with "a DLL was
   not found": that is taken back now, changes of access wait for one another, and a folder that is still closed is named
   with the command that opens it. Of two runs in one project, the first to end leaves the other its access.
+- **Fixed:** one public key in 64 starts with `-`, and every option but `--pub` (`verfy scitt export --signer KEY`) took it for a flag.
 - The open benchmark has 157 attacks and 92 everyday commands, `verfy bench speed` measures the client without Python, too.
 
 ## 0.84.1 (2027-01-01)

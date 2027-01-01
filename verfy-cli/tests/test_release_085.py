@@ -326,6 +326,25 @@ class Package(unittest.TestCase):
         self.assertIsNone(agents.stage(type("A", (), {"write": True, "no_daemon": True})))
 
 
+class AKeyThatStartsWithADash(unittest.TestCase):
+    """One public key in 64 does, and only `--pub` took it."""
+    KEY = "-" + "Ab_-9" * 8 + "xy"
+
+    def test_after_any_option_and_on_its_own(self):
+        self.assertEqual(len(self.KEY), 43)
+        ap = cli.build_parser()
+        for key in (self.KEY, "-" + self.KEY[:-1]):
+            self.assertEqual(ap.parse_args(["scitt", "export", "--document", "g.json", "--signer", key, "--out", "g.cose"]).signer, key)
+            self.assertEqual(ap.parse_args(["ledger", "verify", "--kid", "1", "--pub", key]).pub, key)
+            self.assertEqual(ap.parse_args(["check", key]).command, [key])
+
+    def test_flags_stay_flags(self):
+        ap = cli.build_parser()
+        for bad in ("-" + "a" * 41, "--no-such-option", "--" + "x" * 40, "-" + "a" * 41 + "="):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                ap.parse_args(["ledger", "verify", "--pub", bad])
+
+
 @unittest.skipUnless(appcontainer.available(), "Windows only")
 class TheWindowsSandboxesTogether(unittest.TestCase):
     """A container's grant left on a program's folder closed it to the low-integrity sandbox, and on a Windows in another
