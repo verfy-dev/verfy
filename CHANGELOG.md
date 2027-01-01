@@ -27,6 +27,12 @@ What an outside test of 0.84.1 left open, and one error of ours that it did not 
   MSBuild, sbt, Zig, dune, Mix, Nix shells, node-gyp, gulp and other JavaScript configs, `go generate`, Terraform's local-exec,
   Composer, Deno, mise and others. Only the commands in them count. Tried on 125 build files of well-known projects: 121 are
   written without a question. A Gradle or Maven wrapper that downloads its tool from elsewhere is asked about.
+- **Fixed: the two Windows sandboxes.** On a Windows in another language than English, `verfy run --appcontainer` could not
+  start `cmd`, PowerShell or npm, and after one try refused every command. A script in a folder with a space
+  (`C:\Program Files\nodejs\npm.cmd`) did not start in any language. A run that was killed, or two at once, left the
+  container's access on the folder of the program (Python's, for one), and `--native-sandbox` then stopped with "a DLL was
+  not found": that is taken back now, changes of access wait for one another, and a folder that is still closed is named
+  with the command that opens it. Of two runs in one project, the first to end leaves the other its access.
 - The open benchmark has 157 attacks and 92 everyday commands, `verfy bench speed` measures the client without Python, too.
 
 ## 0.84.1 (2027-01-01)

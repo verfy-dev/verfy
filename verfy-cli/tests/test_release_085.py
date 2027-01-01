@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from verfy import agents, buildfiles, cli, cli063, hookd, precheck, pyconst, realpaths, scripts, supplychain  # noqa: E402
+from verfy import agents, appcontainer, buildfiles, cli, cli063, hookd, precheck, pyconst, realpaths, scripts, supplychain, winsandbox  # noqa: E402
 from verfy.policy import load_policy  # noqa: E402
 
 POL = load_policy({"workspace": "/w"})
@@ -323,6 +324,98 @@ class Package(unittest.TestCase):
         self.assertEqual(agents.stage(type("A", (), {"write": True, "no_daemon": False})), "write")
         self.assertEqual(agents.stage(type("A", (), {"write": False, "no_daemon": False})), "plan")
         self.assertIsNone(agents.stage(type("A", (), {"write": True, "no_daemon": True})))
+
+
+@unittest.skipUnless(appcontainer.available(), "Windows only")
+class TheWindowsSandboxesTogether(unittest.TestCase):
+    """A container's grant left on a program's folder closed it to the low-integrity sandbox, and on a Windows in another
+    language, or for a script in a folder with a space, the container did not start at all."""
+
+    def setUp(self):
+        base = Path(tempfile.mkdtemp(prefix="verfy085-", dir=os.environ.get("USERPROFILE")))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        self.ws, self.state, self.home = base / "proj", base / "state", base / "home"
+        for d in (self.ws, self.state, self.home):
+            d.mkdir()
+
+    def contained(self, command):
+        with open(os.devnull, "w") as null:
+            return appcontainer.run(command, self.ws, self.state, out=null)
+
+    def low(self, command):
+        with open(os.devnull, "w") as null:
+            return winsandbox.run(command, self.ws, self.state, home=self.home, out=null)
+
+    def test_who_may_read_is_asked_of_the_list_and_not_of_words(self):
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        with mock.patch.object(appcontainer.subprocess, "run", side_effect=AssertionError("no text of icacls")):
+            self.assertTrue(appcontainer.readable_by_containers(system))
+            self.assertFalse(appcontainer.readable_by_containers(self.ws))
+        self.assertEqual(winsandbox.packages(system / "no-such-folder"), (False, []))
+        self.assertEqual(self.contained(["cmd", "/d", "/c", "exit 5"]), 5)
+
+    def test_a_script_in_a_folder_with_a_space(self):
+        tools = self.ws.parent / "with space"
+        tools.mkdir()
+        (tools / "say.cmd").write_text('@echo [%~1] [%~2]> "%CD%\\out.txt"\n@exit /b 7\n')
+        self.assertEqual(self.contained([str(tools / "say.cmd"), "one two", "three"]), 7)
+        self.assertEqual((self.ws / "out.txt").read_text().strip(), "[one two] [three]")
+        self.assertEqual(winsandbox.packages(tools), (False, []))  # let in for the run only
+
+    def test_a_folder_one_container_is_let_into_is_named(self):
+        sid = appcontainer.profile("verfy.sandbox.test085")
+        self.addCleanup(appcontainer.delete, "verfy.sandbox.test085")
+        self.assertTrue(appcontainer.grant(self.ws, sid, appcontainer.READ))
+        self.assertEqual(winsandbox.packages(self.ws), (False, [sid]))
+        with self.assertRaises(winsandbox.SandboxError) as e:
+            self.low([sys.executable, "-c", "pass"])
+        self.assertIn(f'icacls "{self.ws}" /remove:g "*{sid}"', str(e.exception))
+        # with the journal of a run that was killed it is taken back, and the command runs
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        (self.state / "sandbox").mkdir(exist_ok=True)
+        journal = self.state / "sandbox" / "appcontainer-1-a.json"
+        journal.write_text(json.dumps({"pid": gone.pid, "sid": sid, "name": "x", "grants": [{"path": str(self.ws), "rights": appcontainer.READ}]}))
+        self.assertEqual(self.low([sys.executable, "-c", "pass"]), 0)
+        self.assertFalse(journal.exists())
+        self.assertEqual(winsandbox.packages(self.ws), (False, []))
+
+    def test_what_was_never_granted_does_not_stop_later_runs(self):
+        with mock.patch.object(appcontainer, "_icacls", return_value=False):
+            self.assertTrue(appcontainer.revoke(self.ws, "S-1-15-2-1-2-3-4-5-6-7"))
+            self.assertFalse(appcontainer.grant(self.ws, "S-1-15-2-1-2-3-4-5-6-7", appcontainer.READ))
+
+    def test_two_at_once_leave_nothing(self):
+        for i in range(60):
+            (self.ws / f"f{i}.txt").write_text("x")
+        sids = [f"S-1-15-2-{n}-2-3-4-5-6-7" for n in (11, 12, 13)]
+        done = []
+
+        def work(sid):
+            for _ in range(3):
+                done.append(appcontainer.grant(self.ws, sid, appcontainer.READ) and appcontainer.revoke(self.ws, sid))
+        threads = [threading.Thread(target=work, args=(s,)) for s in sids]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(done, [True] * 9)
+        self.assertEqual(winsandbox.packages(self.ws), (False, []))
+
+    def test_the_first_of_two_runs_in_one_project_leaves_the_other_its_access(self):
+        sid = appcontainer.profile(appcontainer.name_for(self.ws.resolve()))
+        other = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        try:
+            (self.state / "sandbox").mkdir()
+            journal = self.state / "sandbox" / "appcontainer-2-b.json"
+            journal.write_text(json.dumps({"pid": other.pid, "sid": sid, "name": "x", "grants": [{"path": str(self.ws.resolve()), "rights": appcontainer.WRITE}]}))
+            self.assertEqual(self.contained(["cmd", "/d", "/c", "exit 0"]), 0)
+            self.assertEqual(winsandbox.packages(self.ws)[1], [sid])
+        finally:
+            other.communicate()
+        self.assertEqual(appcontainer.recover(self.state), [])
+        self.assertEqual(winsandbox.packages(self.ws), (False, []))
+        appcontainer.delete(appcontainer.name_for(self.ws.resolve()))
 
 
 if __name__ == "__main__":

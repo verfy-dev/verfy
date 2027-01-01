@@ -22,6 +22,7 @@ may not connect to this computer without an administrator's exemption.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -178,12 +179,54 @@ def _icacls(path: Path, *args: str) -> bool:
     return r.returncode == 0
 
 
+@contextlib.contextmanager
+def _alone():
+    """One change of access lists at a time (0.85.0). icacls reads a folder's list, changes it and writes it back: of two
+    runs at once in different projects that share a program's folder, the second wrote back what the first had just taken
+    away, and it stayed there with no journal naming it."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, W.BOOL, W.LPCWSTR]
+    k32.CreateMutexW.restype = W.HANDLE
+    k32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    k32.ReleaseMutex.argtypes = k32.CloseHandle.argtypes = [W.HANDLE]
+    h = k32.CreateMutexW(None, False, "Local\\verfy-container-grants")
+    held = bool(h) and k32.WaitForSingleObject(h, 120_000) in (0, 0x80)  # 0x80: the one that held it was killed
+    try:
+        yield
+    finally:
+        if held:
+            k32.ReleaseMutex(h)
+        if h:
+            k32.CloseHandle(h)
+
+
 def grant(path: Path, sid: str, rights: str, tree: bool = False) -> bool:
-    return _icacls(path, "/grant", f"*{sid}:{rights}", *(["/T", "/C"] if tree else []))
+    with _alone():
+        return _icacls(path, "/grant", f"*{sid}:{rights}", *(["/T", "/C"] if tree else []))
 
 
 def revoke(path: Path, sid: str, tree: bool = False) -> bool:
-    return _icacls(path, "/remove:g", f"*{sid}", *(["/T", "/C"] if tree else []))
+    with _alone():
+        if _icacls(path, "/remove:g", f"*{sid}", *(["/T", "/C"] if tree else [])):
+            return True
+    # a folder of the system's, which Windows did not let Verfy change: there is nothing to take back (0.85.0)
+    from .winsandbox import packages
+    return not tree and sid not in packages(path)[1]
+
+
+def _shared(state: Path, sid: str) -> set[str]:
+    """What other runs that are still going were granted for the same container, which two runs in one project folder share
+    (0.85.0): the one that ends first leaves it to the other."""
+    out: set[str] = set()
+    d = journal_dir(state)
+    for f in d.glob("appcontainer-*.json") if d.is_dir() else []:
+        try:
+            j = json.loads(f.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if j.get("sid") == sid and j.get("pid") != os.getpid() and isinstance(j.get("pid"), int) and _alive(j["pid"]):
+            out |= {g["path"] for g in j.get("grants", [])}
+    return out
 
 
 def _there(g: dict) -> bool:
@@ -192,9 +235,10 @@ def _there(g: dict) -> bool:
 
 
 def readable_by_containers(path: Path) -> bool:
-    """Windows already lets every container read it (ALL APPLICATION PACKAGES), as for the system's own folders."""
-    r = subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)  # noqa: S603,S607
-    return r.returncode == 0 and ("APPLICATION PACKAGES" in r.stdout.upper() or "S-1-15-2-1" in r.stdout)
+    """Windows already lets every container read it (ALL APPLICATION PACKAGES), as for the system's own folders. 0.85.0:
+    asked of the access list, not of icacls' words, which a Windows in another language writes in its own."""
+    from .winsandbox import packages
+    return packages(path)[0]
 
 
 def program_dirs(exe: str) -> list[Path]:
@@ -230,7 +274,8 @@ def recover(state: Path) -> list[str]:
         pid = j.get("pid")
         if isinstance(pid, int) and pid != os.getpid() and _alive(pid):
             continue  # that run is still going
-        bad = [g["path"] for g in j.get("grants", []) if _there(g) and not revoke(Path(g["path"]), j["sid"], bool(g.get("tree")))]
+        keep = _shared(state, j.get("sid", ""))
+        bad = [g["path"] for g in j.get("grants", []) if g["path"] not in keep and _there(g) and not revoke(Path(g["path"]), j["sid"], bool(g.get("tree")))]
         if bad:
             left += bad
         else:
@@ -269,7 +314,7 @@ def _env_block(env: dict) -> ctypes.Array:
     return ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in items) + "\0")
 
 
-def _start(argv: list[str], exe: str, cwd: Path, env: dict, sid: str, network: bool, job) -> ProcessInformation:
+def _start(line: str, exe: str, cwd: Path, env: dict, sid: str, network: bool, job) -> ProcessInformation:
     _, adv, k32, _ = _dlls()
     sid_ptr = ctypes.c_void_p()
     if not adv.ConvertStringSidToSidW(sid, ctypes.byref(sid_ptr)):
@@ -301,10 +346,10 @@ def _start(argv: list[str], exe: str, cwd: Path, env: dict, sid: str, network: b
             if all(handles):
                 si.StartupInfo.dwFlags = STARTF_USESTDHANDLES
                 si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError = (h.value for h in handles)
-            line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
+            text = ctypes.create_unicode_buffer(line)
             block = _env_block(env)
             flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
-            if not k32.CreateProcessW(exe, line, None, None, bool(real), flags, block, str(cwd), ctypes.byref(si), ctypes.byref(pi)):
+            if not k32.CreateProcessW(exe, text, None, None, bool(real), flags, block, str(cwd), ctypes.byref(si), ctypes.byref(pi)):
                 raise ContainerError(ctypes.get_last_error(), f"cannot start {Path(exe).name} in the container")
         finally:
             k32.DeleteProcThreadAttributeList(attrs)
@@ -340,12 +385,14 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
     exe = shutil.which(command[0]) or command[0]
     if not Path(exe).is_file():
         raise ContainerError(2, f"cannot find {command[0]}")
-    argv = list(command)
+    script = None
     if Path(exe).suffix.lower() in (".cmd", ".bat"):
         comspec = os.environ.get("ComSpec") or r"C:\Windows\System32\cmd.exe"
-        argv, exe = [comspec, "/d", "/s", "/c", subprocess.list2cmdline([exe, *command[1:]])], comspec
+        # cmd /s /c takes one pair of quotes off and reads the rest as it is; list2cmdline wrote \" for the quotes inside,
+        # which cmd does not know, so a script in a folder with a space (C:\Program Files\nodejs\npm.cmd) never started (0.85.0)
+        script, line, exe = exe, f'"{comspec}" /d /s /c "{subprocess.list2cmdline([exe, *command[1:]])}"', comspec
     else:
-        argv[0] = exe
+        line = subprocess.list2cmdline([exe, *command[1:]])
     name = name or name_for(workspace)
     sid = profile(name)
     jfile = journal_dir(state) / f"appcontainer-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
@@ -356,7 +403,9 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
         journal["grants"].append({"path": str(path), "rights": rights, **({"tree": True} if tree else {})})
         jfile.write_text(json.dumps(journal, indent=1), "utf-8")
         if not grant(path, sid, rights, tree):
-            raise ContainerError(5, f"cannot grant the container access to {path}")
+            raise ContainerError(5, f"cannot grant the container access to {path}" + (
+                f", which only an administrator may change; once, as an administrator: icacls \"{path}\" /grant \"*S-1-15-2-1:{READ}\" lets every "
+                "app container read it, as Windows does for C:\\Program Files" if rights == READ else ""))
 
     from .winsandbox import _job
     job = None
@@ -374,7 +423,7 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
                     give(w / pattern, "(RX)", tree=True)
             else:
                 give(w, WRITE)
-        for d in program_dirs(exe):
+        for d in [*program_dirs(exe), *(program_dirs(script) if script else [])]:
             if d.is_dir() and not any(_within(d, w) for w in writes) and not readable_by_containers(d):
                 give(d, READ)
         own = folder(sid)
@@ -392,7 +441,7 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
                 _icacls(temp, "/grant", f"*{sid}:(OI)(CI)({NOEXEC_RIGHTS})")
         env["VERFY_SANDBOX"] = "windows-appcontainer"
         job = _job()
-        pi = _start(argv, exe, workspace, env, sid, network, job)
+        pi = _start(line, exe, workspace, env, sid, network, job)
         print(f"verfy run: {Path(command[0]).name} runs in an AppContainer: it may write only in {workspace}"
               + "".join(f", {w}" for w in writes[1:]) + ", read none of your own folders, and "
               + ("connect only through Verfy's proxy" if proxied else "connect anywhere (--allow-net)" if network else "connect nowhere")
@@ -414,16 +463,18 @@ def run(command: list[str], workspace: Path, state: Path, allow_write: Iterable[
             k32.CloseHandle(pi.hProcess)
         if job:
             k32.CloseHandle(job)  # whatever the command left running stops here
+        with _alone():
+            others = _shared(state, sid)
         own_temp = folder(sid)
-        if noexec_temp and own_temp and (own_temp / "Temp").exists():
+        if noexec_temp and not others and own_temp and (own_temp / "Temp").exists():
             _icacls(own_temp / "Temp", "/reset", "/T")  # back to what the container's folder gives it
-        bad = [g["path"] for g in journal["grants"] if _there(g) and not revoke(Path(g["path"]), sid, bool(g.get("tree")))]
+        bad = [g["path"] for g in journal["grants"] if g["path"] not in others and _there(g) and not revoke(Path(g["path"]), sid, bool(g.get("tree")))]
         if bad:
             print("verfy run: could not take back the container's access to " + ", ".join(bad[:5])
                   + "; the next `verfy run --appcontainer` tries again", file=out)
         else:
             jfile.unlink(missing_ok=True)
-            if not keep_profile:
+            if not keep_profile and not others:
                 delete(name)
 
 
